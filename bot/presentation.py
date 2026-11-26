@@ -9,14 +9,16 @@ import shutil
 from bot.llm import LLMError
 from bot.source_images import MAX_PICTURES, Extracted, SourcePicture, extract_all, file_folder
 from bot.user_images import UserImage
-from bot.plan import plan_slides
+import dataclasses
+
+from bot.plan import MAX_PHOTO_SLIDES, PHOTO_TYPE, photo_numbers, photo_slide, plan_slides, reorder, slide_fields
 from bot.pipeline import (
     PLAN, SOURCE_PICTURES, PICTURE_PLACEMENTS, SOURCE_PICTURES_FOR, SOURCE_PICTURES_HIDDEN,
     SOURCE_PICTURES_OFF, OWN_PICTURES, user_image_kind,
     ASKED_QUESTIONS, DESCRIPTION, SOURCES_NOTE, SOURCES, STEPS, DATA, TZ,
     RESEARCH_ANSWER_KEY, search_declined, BACKGROUND_FIELDS, STYLE_REF, BACKGROUND,
     BACKGROUND_ALT, BACKGROUND_ALT_FIELDS, BACKGROUND_ATTEMPT, BACKGROUND_COMMENT,
-    ATTEMPT_EDIT, BackgroundFields,
+    ATTEMPT_EDIT, BackgroundFields, MAX_SLIDES,
 )
 from bot.runtime import load_image, save_image, session_ratio
 
@@ -159,3 +161,72 @@ async def draw_background(db, pipeline, files_dir, sid, *, change=False):
     path = save_image(files_dir, sid, 'Фон_2' if change else 'Фон', image)
     await db.save_artifact(sid, target, str(path), model)
     return image, path
+
+
+# The plan's composition (Mini App, step 3): slides moved, photo slides added and removed.
+# A slide's picture follows the slide; the missing-data notes follow it too (bot.plan.reorder).
+
+async def change_slides(db, sid, order) -> dict[int, int]:
+    """The plan in a new order (old slide numbers, or a new slide's text); returns {old: new}."""
+    a = await db.get_artifacts(sid)
+    plan, moved = reorder(a[PLAN.kind], order)
+    images = {n: a[user_image_kind(n)] for n in plan_slides(a[PLAN.kind]) if user_image_kind(n) in a}
+    for n in images:
+        await db.delete_artifact(sid, user_image_kind(n))
+    for old, value in images.items():
+        if old in moved:
+            await db.save_artifact(sid, user_image_kind(moved[old]), value, 'user')
+    await db.save_artifact(sid, PLAN.kind, plan, 'user')
+    return moved
+
+
+async def move_slide(db, sid, number: int, to: int) -> None:
+    order = list(plan_slides(await db.get_artifact(sid, PLAN.kind)))
+    if number not in order or not 1 <= to <= len(order):
+        raise ValueError('Слайд не найден')
+    order.remove(number)
+    order.insert(to - 1, number)
+    await change_slides(db, sid, order)
+
+
+async def add_photo_slide(db, sid, number: int) -> int:
+    """A photo slide right after slide N with N's picture on the whole slide; slide N stays, without
+    the picture. Only a horizontal picture; at most MAX_PHOTO_SLIDES and MAX_SLIDES in all.
+    Returns the new slide's number."""
+    a = await db.get_artifacts(sid)
+    slides = plan_slides(a[PLAN.kind])
+    if number not in slides:
+        raise ValueError('Слайд не найден')
+    if slide_fields(slides[number]).type == PHOTO_TYPE:
+        raise ValueError('Это уже фото-слайд')
+    if user_image_kind(number) not in a:
+        raise ValueError('У слайда нет изображения')
+    image = UserImage.from_json(a[user_image_kind(number)])
+    if image.width <= image.height:
+        raise ValueError('На весь слайд можно поставить только горизонтальное изображение')
+    if len(photo_numbers(a[PLAN.kind])) >= MAX_PHOTO_SLIDES:
+        raise ValueError(f'Фото-слайдов может быть не больше {MAX_PHOTO_SLIDES}')
+    if len(slides) >= MAX_SLIDES:
+        raise ValueError(f'В плане уже {MAX_SLIDES} слайдов, больше нельзя. '
+                         'Чтобы добавить фото-слайд, уберите один из слайдов или объедините два в один.')
+    order = list(slides)
+    order.insert(order.index(number) + 1, photo_slide(image.caption or slide_fields(slides[number]).title))
+    moved = await change_slides(db, sid, order)
+    new = moved[number] + 1
+    await db.delete_artifact(sid, user_image_kind(moved[number]))
+    await db.save_artifact(sid, user_image_kind(new), dataclasses.replace(image, fit='cover').to_json(), 'user')
+    return new
+
+
+async def remove_photo_slide(db, sid, number: int) -> None:
+    """The photo slide goes; its picture returns to the slide before it if that one has none."""
+    a = await db.get_artifacts(sid)
+    slides = plan_slides(a[PLAN.kind])
+    if number not in slides or slide_fields(slides[number]).type != PHOTO_TYPE:
+        raise ValueError('Фото-слайд не найден')
+    image = a.get(user_image_kind(number))
+    moved = await change_slides(db, sid, [n for n in slides if n != number])
+    before = number - 1
+    if (image and before in moved and slide_fields(slides[before]).type != PHOTO_TYPE
+            and await db.get_artifact(sid, user_image_kind(moved[before])) is None):
+        await db.save_artifact(sid, user_image_kind(moved[before]), image, 'user')

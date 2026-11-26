@@ -17,18 +17,18 @@ from google.genai import types
 from PIL import Image as PILImage
 
 from bot.pipeline import PLAN, TZ, DATA, STYLE, STYLE_PRESET, MAX_SLIDES
-from bot.plan import plan_slides
+from bot.plan import photo_numbers, plan_slides, slide_fields
 from bot.presets import PresetStore
 from bot.runtime import chosen_background, load_user_images, session_ratio
 from . import prompts
 from .browser import chrome_path, render
-from .html import (assemble, normalize_markup, package, slide_contract, text_fallback_markup, text_fallback_spec,
-                   validate_markup, validate_plan)
+from .html import (assemble, normalize_markup, package, photo_markup, photo_spec, slide_contract, text_fallback_markup,
+                   text_fallback_spec, validate_markup, validate_plan)
 from .models import SlideMarkup, SlideReview, VisualPlan
 
 log = logging.getLogger(__name__)
 
-EXPORT_VERSION = 12
+EXPORT_VERSION = 13
 THINKING = {'low': types.ThinkingLevel.LOW, 'medium': types.ThinkingLevel.MEDIUM, 'high': types.ThinkingLevel.HIGH}
 # Pro with deep reasoning spends a large part of the budget on thoughts.
 MAX_OUTPUT_TOKENS = 65536
@@ -328,11 +328,17 @@ class EditableService:
                 return final_html, final_pptx
 
         await status('Проектирую слайды для редактируемой презентации…')
-        plan = await self._json_stage(folder, 'visual-plan', instructions.PLAN + '\nINPUT\n' + json.dumps(context, ensure_ascii=False),
+        # Photo slides (a photo on the whole slide with a caption) are laid out by the code.
+        photos = {n for n in photo_numbers(artifacts[PLAN.kind]) if n in pictures}
+        photo_note = (f'\nФОТО-СЛАЙДЫ {sorted(photos)}: фото на весь слайд с подписью, их сверстает код. '
+                      'Для них visual_type "text", без узлов, связей, метрик и иллюстрации.' if photos else '')
+        plan = await self._json_stage(folder, 'visual-plan', instructions.PLAN + photo_note + '\nINPUT\n' + json.dumps(context, ensure_ascii=False),
                                       VisualPlan, lambda p: validate_plan(p, len(numbers)), background,
                                       planning=True,
                                       extra=[(f'Фото пользователя для слайда {n}.', *photo_preview(v.path))
-                                             for n, v in sorted(pictures.items())])
+                                             for n, v in sorted(pictures.items()) if n not in photos])
+        plan.slides = [photo_spec(s) if s.number in photos else s for s in plan.slides]
+        captions = {n: slide_fields(text).content for n, text in plan_slides(artifacts[PLAN.kind]).items() if n in photos}
 
         await status('Верстаю слайды…')
         layout_input = {k: v for k, v in context.items() if k not in LAYOUT_OMITS}
@@ -356,7 +362,8 @@ class EditableService:
             return base + slide_contract(spec, spec.number in pictures, pictures.get(spec.number)) + scheme_zone(spec) + extra
 
         self.simplified = set()
-        markups = await self._slides(folder, plan, numbers, prompt_for, pictures, background)
+        markups = await self._slides(folder, plan, [n for n in numbers if n not in photos], prompt_for, pictures, background)
+        markups.update({n: photo_markup(n, captions[n]) for n in photos})
         if self.simplified:
             await status(f'Слайды {", ".join(map(str, sorted(self.simplified)))}: схему сверстать не удалось — '
                          'они упрощены до текстовых.')
@@ -366,12 +373,14 @@ class EditableService:
             assets = await self._illustrations(folder, deck, instructions, context, background, status)
             write(final_html, anchor_svg_layers(await asyncio.to_thread(package, deck, plan, assets, user_assets, background,
                                                      width, height, session_id, context.get('font_policy'),
-                                                     {n for n, v in pictures.items() if v.fit == 'whole'})))
+                                                     {n for n, v in pictures.items() if v.fit == 'whole' and n not in photos})))
             await status('Собираю PowerPoint и проверяю вёрстку…')
             result = await render(final_html, final_pptx, len(numbers), width, height, previews=True)
-            issues = {int(k): list(v) for k, v in result['issues'].items()}
+            # A photo slide is the code's: nothing there for the model to repair.
+            issues = {int(k): list(v) for k, v in result['issues'].items() if int(k) not in photos}
             # First round: every slide; second: only the redone ones (the rest did not change).
-            review = await self._review(folder, plan, sorted(repaired) if round_ else numbers, instructions, round_)
+            review = await self._review(folder, plan, sorted(repaired) if round_ else [n for n in numbers if n not in photos],
+                                        instructions, round_)
             for n, problems in review.items():
                 issues.setdefault(n, []).extend('Визуальная проверка: ' + p for p in problems)
             result['review'], result['issues'] = review, issues

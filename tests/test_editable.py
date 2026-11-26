@@ -258,6 +258,30 @@ class ModeTests(unittest.IsolatedAsyncioTestCase):
         for call in llm.generate.await_args_list:
             self.assertEqual(call.args[1].thinking_config.thinking_level.name, 'MEDIUM')
 
+    async def test_photo_slide_is_laid_out_by_the_code(self):
+        bg = self.root/'bg.png'; PILImage.new('RGB', (160, 90), 'white').save(bg)
+        await self.db.save_artifact(self.sid, BACKGROUND, str(bg))
+        await self.db.save_artifact(self.sid, STYLE, 'light')
+        await self.db.save_artifact(self.sid, PLAN.kind, 'СЛАЙД 1\nЗАГОЛОВОК: Портфолио\nТИП: текст\nСОДЕРЖАНИЕ: Проверка 12,5%\n\n'
+                                    'СЛАЙД 2\nЗАГОЛОВОК: Цех\nТИП: фото\nСОДЕРЖАНИЕ: Цех №1 после ремонта')
+        await self.db.save_artifact(self.sid, user_image_kind(2), UserImage(str(bg),160,90).to_json())
+        plan, _ = fixtures()  # the model planned slide 2 as a process: the code makes it a photo slide
+        slide1 = SlideMarkup(css='h1{font-size:48px}', html='<section class="slide" data-slide="1" data-visual-type="cover">'
+                             '<h1>Проверка</h1></section>')
+        llm = SimpleNamespace(generate=AsyncMock(side_effect=[(plan.model_dump_json(), 'fake'), (slide1.model_dump_json(), 'fake')]))
+        service = EditableService(llm, SimpleNamespace(generate=AsyncMock()), prompt_set=PromptSet('test plan', 'test html', 'test image', ''),
+                                  parallel=1)
+        async def render_ok(source, output, *_, **__):
+            output.write_bytes(b'pptx')
+            return {'issues': {'2': ['Содержимое занимает 11% высоты']}, 'textBounds': []}  # not for the model to repair
+        with patch('bot.editable.service.chrome_path', return_value='/fake'), patch('bot.editable.service.render', AsyncMock(side_effect=render_ok)):
+            await service.generate(self.db, self.sid, self.root, AsyncMock())
+        self.assertEqual(llm.generate.await_count, 2)          # the plan and slide 1 only
+        self.assertIn('ФОТО-СЛАЙДЫ [2]', llm.generate.await_args_list[0].args[0][0])
+        page = (self.root/str(self.sid)/'editable'/'presentation.html').read_text(encoding='utf-8')
+        self.assertIn('data-full-bleed', page)
+        self.assertIn('Цех №1 после ремонта', page)
+
     async def test_cached_generation_retries_export_without_model_calls(self):
         bg = self.root/'bg.png'; PILImage.new('RGB', (160, 90), 'white').save(bg)
         await self.db.save_artifact(self.sid, BACKGROUND, str(bg))

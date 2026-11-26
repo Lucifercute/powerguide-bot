@@ -244,6 +244,25 @@ def text_fallback_markup(spec, user_slide=False, picture=None) -> SlideMarkup:
               f"<div class='fb-row'><ul class='fb-list'>{body}</ul>{picture}</div></section>"))
 
 
+def photo_spec(spec):
+    """A photo slide in the visual plan: laid out by the code, nothing for the model to draw."""
+    return spec.model_copy(update={'visual_type': 'text', 'form': None, 'illustration': '', 'nodes': [], 'edges': [],
+                                   'metrics': [], 'composition': 'Фото на весь слайд с подписью.'})
+
+
+def photo_markup(number: int, caption: str) -> SlideMarkup:
+    """A photo on the whole slide (cropped at the centre to fill it) and its caption on a backing
+    in the lower left corner. data-full-bleed: the exporter keeps the crop (no fallback to contain)."""
+    return SlideMarkup(
+        css=('.slide{padding:0}'
+             '.pg-photo{position:absolute;left:0;top:0;width:100%;height:100%;object-fit:cover}'
+             '.pg-caption{position:absolute;left:6%;bottom:8%;max-width:64%;margin:0;padding:22px 32px;'
+             'background:rgba(20,22,30,.74);color:#fff;font-size:30px;line-height:1.3;border-radius:8px}'),
+        html=(f"<section class='slide' data-slide='{number}' data-visual-type='text'>"
+              f"<img data-user-slide='{number}' data-full-bleed='1' class='pg-photo' alt=''>"
+              + (f"<p class='pg-caption'>{escape(caption)}</p>" if caption.strip() else '') + '</section>'))
+
+
 _ROOT = re.compile(r':root\s*\{[^{}]*\}')
 _SELF = re.compile(r'(^|[{},;])(\s*)(?:section)?\.slide(?:\[data-slide=["\']?\d+["\']?\])?(?=[\s.:{,\[>+~#]|$)')
 

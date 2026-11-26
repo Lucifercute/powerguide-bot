@@ -532,6 +532,7 @@ const USER_MAX_CROP=.15,USER_TOLERANCE=.1,USER_MIN_AREA=.35;
 function measureUserPhotos(slide){
  const found=[];
  for(const img of slide.querySelectorAll('img[data-user-slide]')){
+  if(img.hasAttribute('data-full-bleed'))continue; // a photo slide: cropped to fill it on purpose
   const r=img.getBoundingClientRect();if(!img.naturalWidth||r.width<2||r.height<2)continue;
   const own=img.naturalWidth/img.naturalHeight,frame=r.width/r.height,off=1-Math.min(own/frame,frame/own);
   let fit=getComputedStyle(img).objectFit;

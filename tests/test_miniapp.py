@@ -299,6 +299,34 @@ class MiniAppTests(unittest.IsolatedAsyncioTestCase):
         p=await self.command(p,'delete_image',number=1)
         self.assertIsNone(p['slides'][0]['image'])
 
+    async def test_plan_order_and_photo_slides(self):
+        from test_source_pictures import photo
+        p=await self.to_plan()
+        async def put(number,data,caption=''):
+            r=await self.client.post(f'/api/v1/projects/{p["id"]}/uploads?kind=slide&number={number}&caption={caption}&revision={p["revision"]}',files={'file':('p.png',data,'image/png')})
+            self.assertEqual(r.status_code,200,r.text); return r.json()
+        async def refused(p,action,**values):
+            r=await self.client.post(f'/api/v1/projects/{p["id"]}/commands',json={'revision':p['revision'],'action':action,**values})
+            self.assertNotEqual(r.status_code,200,r.text)
+        p=await put(1,photo(1200,800,1),'Цех')
+        p=await put(2,photo(600,900,2))
+        await refused(p,'add_photo_slide',number=2)  # vertical: not on the whole slide
+        p=await self.command(p,'add_photo_slide',number=1)
+        self.assertEqual([(s['title'],s['type'],bool(s['image'])) for s in p['slides']],
+                         [('Проверка 1','текст',False),('Цех','фото',True),('Проверка 2','текст',True)])
+        await refused(p,'delete_image',number=2)  # a photo slide goes whole
+        await refused(p,'edit_slide',number=2,title='Цех',slide_type='текст',content='Цех')
+        await refused(p,'edit_slide',number=1,title='А',slide_type='фото',content='А')
+        await refused(p,'use_picture',number=2,picture='nope')
+        p=await self.command(p,'edit_slide',number=2,title='Новый цех',slide_type='фото',content='Новый цех')
+        self.assertEqual(p['slides'][1]['content'],'Новый цех')
+        p=await self.command(p,'move_slide',number=2,to=1)  # the picture follows its slide
+        self.assertEqual([(s['type'],bool(s['image'])) for s in p['slides']],[('фото',True),('текст',False),('текст',True)])
+        p=await self.command(p,'move_slide',number=1,to=2)
+        p=await self.command(p,'remove_photo_slide',number=2)  # its picture returns to the slide before
+        self.assertEqual([(s['title'],bool(s['image'])) for s in p['slides']],[('Проверка 1',True),('Проверка 2',True)])
+        self.assertEqual(p['slides'][0]['width'],1200)
+
     async def test_step1_pictures_from_sources_and_own_pictures_reach_placement(self):
         from test_source_pictures import photo
         p=await self.create()

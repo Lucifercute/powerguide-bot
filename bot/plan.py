@@ -9,6 +9,10 @@ import re
 from dataclasses import dataclass
 
 SLIDE_TYPES = ("титульный", "текст", "таблица", "диаграмма", "схема", "текст + иллюстрация")
+# A photo on the whole slide with a caption: added by the user in the plan (Mini App), laid out by the code.
+# Not one of SLIDE_TYPES: the plan model never writes it and the user does not pick it from the list.
+PHOTO_TYPE = "фото"
+MAX_PHOTO_SLIDES = 2
 FIELDS = ("ЗАГОЛОВОК", "ТИП", "СОДЕРЖАНИЕ")
 
 _SLIDE_HEADER = re.compile(r"^[ \t#*_]*СЛАЙД[ \t]+(\d+)[^\n]*$", re.MULTILINE | re.IGNORECASE)
@@ -17,6 +21,7 @@ _SECTION_HEADER = re.compile(
 )
 _MISSING_SECTION = "НЕ ХВАТАЕТ ДАННЫХ"
 _MISSING_SLIDE = re.compile(r"^Слайд\s+(\d+)\s*[,:.—–-]?\s*(.*)$", re.IGNORECASE)
+_STRUCTURE_SLIDE = re.compile(r"^([ \t\-•*\[]*Слайд[ \t]+)(\d+)", re.IGNORECASE)
 _SEPARATOR = re.compile(r"^[ \t]*[-—–_*=]{3,}[ \t]*$", re.MULTILINE)  # «---» the model may put between slides
 _FIELD = re.compile(r"^[ \t*_]*(ЗАГОЛОВОК|ТИП|СОДЕРЖАНИЕ)[ \t*_]*:[ \t*_]*(.*)$", re.MULTILINE | re.IGNORECASE)
 
@@ -110,7 +115,7 @@ def _slide_type(raw: str) -> str:
 @dataclass
 class SlideFields:
     title: str
-    type: str  # one of SLIDE_TYPES, or "" when the model wrote an unknown type
+    type: str  # one of SLIDE_TYPES or PHOTO_TYPE, or "" when the model wrote an unknown type
     content: str
 
 
@@ -126,25 +131,76 @@ def slide_fields(text: str) -> SlideFields:
         return SlideFields("", "", text.strip())
     title = text[fields["ЗАГОЛОВОК"].start(2) : fields["ТИП"].start()].strip()
     kind = _slide_type(fields["ТИП"].group(2))
-    return SlideFields(" ".join(title.split()), kind if kind in SLIDE_TYPES else "",
+    return SlideFields(" ".join(title.split()), kind if kind in SLIDE_TYPES or kind == PHOTO_TYPE else "",
                        text[fields["СОДЕРЖАНИЕ"].start(2) :].strip())
 
 
-def compose_slide(title: str, kind: str, content: str, number: int) -> str:
-    """Slide text from the form fields, checked like a hand-edited slide."""
+def compose_slide(title: str, kind: str, content: str, number: int, photo: bool = False) -> str:
+    """Slide text from the form fields, checked like a hand-edited slide.
+    photo: the slide is a photo slide; its type stays PHOTO_TYPE."""
     title = " ".join(title.split())
     content = content.strip()
     if not title:
         raise SlideFormatError("заголовок пустой.")
-    if kind not in SLIDE_TYPES:
+    if kind not in ((PHOTO_TYPE,) if photo else SLIDE_TYPES):
         raise SlideFormatError("выберите тип слайда из списка.")
     if not content:
         raise SlideFormatError("содержание пустое.")
     body = f"\n{content}" if "\n" in content else f" {content}"
-    return parse_slide_edit(f"ЗАГОЛОВОК: {title}\nТИП: {kind}\nСОДЕРЖАНИЕ:{body}", number)
+    return parse_slide_edit(f"ЗАГОЛОВОК: {title}\nТИП: {kind}\nСОДЕРЖАНИЕ:{body}", number, photo)
 
 
-def parse_slide_edit(text: str, number: int) -> str:
+def photo_slide(caption: str) -> str:
+    """Text of a photo slide: the caption is its title and its content (the code shows it once)."""
+    caption = " ".join(caption.split()) or "Фото"
+    return f"ЗАГОЛОВОК: {caption}\nТИП: {PHOTO_TYPE}\nСОДЕРЖАНИЕ: {caption}"
+
+
+def reorder(plan: str, order: list) -> tuple[str, dict[int, int]]:
+    """The plan with its slides in a new order: order holds old slide numbers, or the text of a
+    new slide (str). Slides not in order are removed. Slides are numbered from 1 again, and the
+    missing-data notes «Слайд N» follow their slides (a removed slide's notes go).
+    Returns the plan and {old number: new number}."""
+    blocks = _slide_blocks(plan)
+    if not blocks:
+        raise ValueError("В плане нет слайдов")
+    first, last = min(b.start for b in blocks.values()), max(b.end for b in blocks.values())
+    moved, parts = {}, []
+    for new, item in enumerate(order, start=1):
+        if not isinstance(item, str):
+            moved[item] = new
+        parts.append(f"СЛАЙД {new}\n{item if isinstance(item, str) else blocks[item].text}\n\n")
+    plan = plan[:first] + "".join(parts) + plan[last:]
+    missing = _missing_block(plan)
+    if missing:
+        kept = []
+        for line in _missing_lines(missing.text):
+            match = _MISSING_SLIDE.match(line)
+            if match:
+                if int(match.group(1)) not in moved:
+                    continue
+                line = line[: match.start(1)] + str(moved[int(match.group(1))]) + line[match.end(1) :]
+            kept.append(line)
+        section = f"{_MISSING_SECTION}\n" + ("\n".join(f"[{line}]" for line in kept) or "нет") + "\n\n"
+        plan = plan[: missing.start] + section + plan[missing.end :]
+    # «ОПОРА НА СТРУКТУРУ» (for the model): its lines «Слайд N: …» follow their slides too.
+    sections = list(_SECTION_HEADER.finditer(plan))
+    for i, header in enumerate(sections):
+        if header.group(1).upper() == _MISSING_SECTION:
+            continue
+        end = sections[i + 1].start() if i + 1 < len(sections) else len(plan)
+        lines = []
+        for line in plan[header.end() : end].split("\n"):
+            match = _STRUCTURE_SLIDE.match(line)
+            if match and int(match.group(2)) not in moved:
+                continue
+            lines.append(line[: match.start(2)] + str(moved[int(match.group(2))]) + line[match.end(2) :] if match else line)
+        plan = plan[: header.end()] + "\n".join(lines) + plan[end:]
+        break
+    return plan, moved
+
+
+def parse_slide_edit(text: str, number: int, photo: bool = False) -> str:
     """The user's edited slide N, checked: ЗАГОЛОВОК, ТИП and СОДЕРЖАНИЕ in this order, a known
     type and nonempty content. Schemes may use ordinary prose: visual structure is
     developed by the generation stage. The «СЛАЙД N» line may be kept or removed.
@@ -169,7 +225,9 @@ def parse_slide_edit(text: str, number: int) -> str:
     if not fields["ЗАГОЛОВОК"].group(2).strip():
         raise SlideFormatError("заголовок пустой.")
     kind = _slide_type(fields["ТИП"].group(2))
-    if kind not in SLIDE_TYPES:
+    if photo and kind != PHOTO_TYPE:
+        raise SlideFormatError(f"у фото-слайда тип «{PHOTO_TYPE}».")
+    if not photo and kind not in SLIDE_TYPES:
         raise SlideFormatError(
             f"тип «{fields['ТИП'].group(2).strip()}» не подходит. Возможные типы: " + ", ".join(SLIDE_TYPES) + "."
         )
@@ -177,6 +235,11 @@ def parse_slide_edit(text: str, number: int) -> str:
     if not content:
         raise SlideFormatError("содержание пустое.")
     return text
+
+
+def photo_numbers(plan: str) -> set[int]:
+    """Numbers of the photo slides."""
+    return {n for n, text in plan_slides(plan).items() if slide_fields(text).type == PHOTO_TYPE}
 
 
 def keep_slides(plan: str, count: int) -> str:

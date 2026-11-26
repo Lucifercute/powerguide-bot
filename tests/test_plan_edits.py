@@ -1,7 +1,8 @@
 """User-authored plans do not require the model's internal scheme notation."""
 import unittest
 
-from bot.plan import parse_slide_edit, SlideFormatError
+from bot.plan import (PHOTO_TYPE, SlideFormatError, compose_slide, missing_data, parse_slide_edit, photo_numbers,
+                      photo_slide, plan_slides, reorder, slide_fields)
 
 
 class PlanEditTests(unittest.TestCase):
@@ -39,3 +40,25 @@ class SlideFormTests(unittest.TestCase):
                          "текст + иллюстрация")
         broken = slide_fields("Просто текст без полей")
         self.assertEqual((broken.title, broken.type, broken.content), ("", "", "Просто текст без полей"))
+
+
+class ReorderTests(unittest.TestCase):
+    PLAN = ("СЛАЙД 1\nЗАГОЛОВОК: A\nТИП: текст\nСОДЕРЖАНИЕ: a\n\nСЛАЙД 2\nЗАГОЛОВОК: B\nТИП: текст\nСОДЕРЖАНИЕ: b\n\n"
+            "СЛАЙД 3\nЗАГОЛОВОК: C\nТИП: схема\nСОДЕРЖАНИЕ: c\n\nНЕ ХВАТАЕТ ДАННЫХ\n[Слайд 3, цифры]\n[Слайд 2: дата]\n"
+            "[общее]\n\nОПОРА НА СТРУКТУРУ\nСлайд 1: 1.0\nСлайд 2: 1.2\n- Слайд 3: 1.1\n")
+
+    def test_slides_moved_inserted_removed_with_their_notes(self):
+        plan, moved = reorder(self.PLAN, [3, 1, photo_slide("Цех  №1")])
+        self.assertEqual(moved, {3: 1, 1: 2})
+        self.assertEqual([slide_fields(t).title for t in plan_slides(plan).values()], ["C", "A", "Цех №1"])
+        self.assertEqual(missing_data(plan), ({1: ["цифры"]}, ["общее"]))  # slide 2 removed with its note
+        self.assertIn("ОПОРА НА СТРУКТУРУ\nСлайд 2: 1.0\n- Слайд 1: 1.1", plan)
+        self.assertEqual(photo_numbers(plan), {3})
+
+    def test_photo_slide_keeps_its_type(self):
+        self.assertEqual(slide_fields(photo_slide("Подпись")).type, PHOTO_TYPE)
+        self.assertIn("ТИП: фото", compose_slide("Новая", PHOTO_TYPE, "Новая", 2, photo=True))
+        with self.assertRaises(SlideFormatError):
+            compose_slide("Новая", "текст", "Новая", 2, photo=True)
+        with self.assertRaises(SlideFormatError):  # an ordinary slide does not become a photo slide by hand
+            parse_slide_edit("ЗАГОЛОВОК: Х\nТИП: фото\nСОДЕРЖАНИЕ: х", 1)

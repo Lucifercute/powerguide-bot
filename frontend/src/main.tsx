@@ -177,7 +177,7 @@ function App() {
               {project.origin === 'chat' && project.status === 'in_progress' ? <section className="card empty"><h2>Продолжите в чате бота</h2><p>Эта презентация начата в Telegram-чате. Здесь появятся её готовые результаты.</p><button className="secondary" onClick={() => void create()}>Создать новую в приложении</button></section> : <>
                 {project.stage === 'sources' && <Sources key={project.id} project={project} command={command} upload={upload}/>}
                 {project.stage === 'survey' && <Survey key={project.id+':survey'} project={project} command={command} maxSlides={config?.max_slides ?? 10}/>}
-                {project.stage === 'plan' && <Plan project={project} command={command} upload={upload} slideTypes={config?.slide_types ?? []}/>}
+                {project.stage === 'plan' && <Plan project={project} command={command} upload={upload} slideTypes={config?.slide_types ?? []} limits={{slides: config?.max_slides ?? 6, photos: config?.max_photo_slides ?? 2}}/>}
                 {project.stage === 'style' && <section className="card form-card"><span className="eyebrow">ШАГ 4 / ДИЗАЙН</span><h2>Выберите настроение</h2><p>Готовый стиль задаст оформление всех слайдов. Или загрузите свой референс.</p>
                   <div className="preset-grid">{presets.map(p => <button key={p.number} className="preset" onClick={() => void command('select_style',{preset:p.number})}><img src={p.preview} alt={`Пример оформления стиля ${p.number}`}/><span>Стиль {p.number} →</span></button>)}</div>
                   <label className="upload-box">＋ Загрузить референс <small>JPG, PNG или WebP, до 10 МБ</small><input type="file" accept="image/jpeg,image/png,image/webp" onChange={e => { void upload('reference',e.currentTarget.files); e.currentTarget.value=''; }}/></label>
@@ -389,22 +389,27 @@ type SlideDraft = { title: string; type: string; content: string };
 const sameSlide = (draft: SlideDraft, slide: Project['slides'][number]) =>
   draft.title === slide.title && draft.type === slide.type && draft.content === slide.content;
 
-function Plan({project,command,upload,slideTypes}: Props & Upload & {slideTypes: string[]}) {
+const PHOTO = 'фото';
+type Limits = { slides: number; photos: number };
+type Slide = Project['slides'][number];
+
+function Plan({project,command,upload,slideTypes,limits}: Props & Upload & {slideTypes: string[]; limits: Limits}) {
   const [drafts,setDrafts] = useState<Record<number,SlideDraft>>({});
   const [captions,setCaptions] = useState<Record<number,string>>({});
   const [saveErrors,setSaveErrors] = useState<Record<number,string>>({});
+  const [dragged,setDragged] = useState<number | null>(null);
   const dirtyNumbers = project.slides.filter(s => drafts[s.number] && !sameSlide(drafts[s.number], s)).map(s => s.number);
   const dirty = dirtyNumbers.length > 0;
   const discard = (number: number) => {
     setDrafts(current => { const next = {...current}; delete next[number]; return next; });
     setSaveErrors(current => ({...current,[number]:''}));
   };
-  const change = (slide: Project['slides'][number], field: keyof SlideDraft, value: string) => {
+  const change = (slide: Slide, field: keyof SlideDraft, value: string) => {
     setDrafts(current => ({...current, [slide.number]: {...(current[slide.number] ?? {title: slide.title, type: slide.type, content: slide.content}), [field]: value}}));
     setSaveErrors(current => ({...current,[slide.number]:''}));
   };
-  const save = async (number: number) => {
-    const draft = drafts[number];
+  const save = async (number: number, values?: SlideDraft) => {
+    const draft = values ?? drafts[number];
     setSaveErrors(current => ({...current,[number]:''}));
     const result = await command('edit_slide',{number,title:draft.title,slide_type:draft.type,content:draft.content});
     if (result.project) {
@@ -415,14 +420,34 @@ function Plan({project,command,upload,slideTypes}: Props & Upload & {slideTypes:
       setSaveErrors(current => ({...current,[number]:result.error!}));
     }
   };
+  // Drafts are kept by slide number: the order changes only when nothing is left unsaved.
+  const move = (number: number, to: number) => { if (!dirty && to !== number) void command('move_slide', {number, to}); };
   const placed = project.slides.some(s => s.reason);
-  return <section className="plan-editor"><div className="card form-card"><span className="eyebrow">ШАГ 3 / СТРУКТУРА</span><h2>Сначала — правильная история</h2><p>Проверьте каждый слайд: заголовок, тип и содержание. {placed ? 'Где изображение уместно, мы его уже поставили — проверьте и поменяйте, если нужно.' : 'Добавьте изображения, которые нужно использовать.'}</p>{project.notes.map((n,i)=><p className="note" key={i}>{n}</p>)}<Unused project={project}/></div>
+  const count = project.slides.length;
+  return <section className="plan-editor"><div className="card form-card"><span className="eyebrow">ШАГ 3 / СТРУКТУРА</span><h2>Сначала — правильная история</h2><p>Проверьте каждый слайд: заголовок, тип и содержание. {placed ? 'Где изображение уместно, мы его уже поставили — проверьте и поменяйте, если нужно.' : 'Добавьте изображения, которые нужно использовать.'} Порядок слайдов меняется стрелками или перетаскиванием за ⠿.</p>{project.notes.map((n,i)=><p className="note" key={i}>{n}</p>)}<Unused project={project}/></div>
     {project.slides.map(s=>{
       const draft = drafts[s.number] ?? {title: s.title, type: s.type, content: s.content};
       const changed = !!drafts[s.number] && !sameSlide(drafts[s.number], s);
       const error = saveErrors[s.number];
       const describedBy = error ? `slide-error-${s.number}` : undefined;
-      return <article className="card slide-editor" key={s.number}><div className="slide-number">{String(s.number).padStart(2,'0')}<small>СЛАЙД</small></div><div className="slide-body">
+      const photo = s.type === PHOTO;
+      const number = <div className="slide-number">{String(s.number).padStart(2,'0')}<small>{photo ? 'ФОТО' : 'СЛАЙД'}</small>
+        <div className="reorder">
+          <span className="drag-handle" draggable={!dirty} title={dirty ? 'Сначала сохраните изменения слайдов' : 'Перетащите, чтобы поменять порядок'} aria-hidden="true"
+            onDragStart={e => { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', String(s.number)); setDragged(s.number); }}
+            onDragEnd={() => setDragged(null)}>⠿</span>
+          <button type="button" aria-label={`Переместить слайд ${s.number} выше`} disabled={dirty || s.number === 1} onClick={() => move(s.number, s.number - 1)}>↑</button>
+          <button type="button" aria-label={`Переместить слайд ${s.number} ниже`} disabled={dirty || s.number === count} onClick={() => move(s.number, s.number + 1)}>↓</button>
+        </div></div>;
+      const drop = {
+        onDragOver: (e: React.DragEvent) => { if (dragged !== null && dragged !== s.number) e.preventDefault(); },
+        onDrop: (e: React.DragEvent) => { e.preventDefault(); const from = Number(e.dataTransfer.getData('text/plain')); setDragged(null); if (from) move(from, s.number); },
+      };
+      const className = 'card slide-editor' + (photo ? ' photo-slide' : '') + (dragged !== null && dragged !== s.number ? ' drop-target' : '') + (dragged === s.number ? ' dragging' : '');
+      if (photo) return <article className={className} key={s.number} {...drop}>{number}<div className="slide-body">
+        <PhotoSlide project={project} slide={s} command={command} upload={upload} save={values => save(s.number, values)} error={error}/>
+      </div></article>;
+      return <article className={className} key={s.number} {...drop}>{number}<div className="slide-body">
         <label>Заголовок<input aria-label={`Заголовок слайда ${s.number}`} aria-invalid={!!error} aria-describedby={describedBy} maxLength={1000} value={draft.title} onChange={e=>change(s,'title',e.target.value)}/></label>
         <label>Тип слайда<select aria-label={`Тип слайда ${s.number}`} aria-invalid={!!error} aria-describedby={describedBy} value={draft.type} onChange={e=>change(s,'type',e.target.value)}>
           {!draft.type && <option value="">— выберите тип —</option>}
@@ -432,13 +457,36 @@ function Plan({project,command,upload,slideTypes}: Props & Upload & {slideTypes:
         {s.missing.map((n,i)=><p className="note" key={i}>Не хватает данных: {n}</p>)}
         {changed && <div className="form-actions"><button className="secondary" disabled={!draft.title.trim() || !draft.type || !draft.content.trim()} onClick={()=>void save(s.number)}>Сохранить слайд</button><button className="text-button" onClick={()=>discard(s.number)}>Отменить правки</button></div>}
         {error && <div className="alert error" id={`slide-error-${s.number}`} role="alert">{error}</div>}
-        <SlidePicture project={project} slide={s} command={command} upload={upload} caption={captions[s.number]||''} setCaption={value=>setCaptions({...captions,[s.number]:value})}/>
+        <SlidePicture project={project} slide={s} command={command} upload={upload} limits={limits} caption={captions[s.number]||''} setCaption={value=>setCaptions({...captions,[s.number]:value})}/>
       </div></article>;
     })}
     <div className="card form-card"><div className="form-actions">{dirty&&<span className="hint" role="status">Несохранённые слайды: {dirtyNumbers.join(', ')}. Нажмите «Сохранить слайд» под каждой изменённой карточкой.</span>}<button className="primary" disabled={dirty||!project.slides.length||project.slides.some(s=>!s.type)} onClick={()=>void command('accept_plan')}>План подходит, перейти к дизайну →</button></div>
       {project.slides.some(s=>!s.type) && <p className="hint">Выберите тип для слайдов: {project.slides.filter(s=>!s.type).map(s=>s.number).join(', ')}.</p>}</div>
   </section>;
 }
+
+function PhotoSlide({project, slide: s, command, upload, save, error}: Props & Upload & {slide: Slide; save: (values: SlideDraft) => Promise<void>; error?: string}) {
+  const [caption, setCaption] = useState(s.content);
+  const [open, setOpen] = useState(false);
+  useEffect(() => setCaption(s.content), [s.content]);
+  const changed = caption.trim() !== s.content.trim();
+  const photos = new Set(project.slides.filter(x => x.type === PHOTO).map(x => x.picture));
+  const choices = project.pictures.filter(p => p.use && p.width > p.height && p.key !== s.picture && !photos.has(p.key));
+  return <>
+    <div className="photo-preview">{s.image && <img src={s.image} alt={`Фото на весь слайд ${s.number}`}/>}{caption.trim() && <span>{caption}</span>}</div>
+    <p className="hint">Фото на весь слайд: края по длинной стороне могут обрезаться, главное держите ближе к центру. Подпись — на подложке внизу.</p>
+    <label>Подпись к фото<input aria-label={`Подпись к фото слайда ${s.number}`} maxLength={200} value={caption} onChange={e => setCaption(e.target.value)}/></label>
+    {changed && <div className="form-actions"><button className="secondary" disabled={!caption.trim()} onClick={() => void save({title: caption, type: PHOTO, content: caption})}>Сохранить подпись</button><button className="text-button" onClick={() => setCaption(s.content)}>Отменить</button></div>}
+    {error && <div className="alert error" role="alert">{error}</div>}
+    <div className="acts"><button type="button" className="text-button" aria-expanded={open} onClick={() => setOpen(!open)}>Заменить фото</button><button type="button" className="text-button danger" onClick={() => void command('remove_photo_slide', {number: s.number})}>Убрать фото-слайд</button></div>
+    {open && <div className="picker">
+      {!!choices.length && <div className="mini">{choices.map(p => <button type="button" key={p.key} title={p.source} aria-label={`Поставить ${p.source}`} onClick={() => { void command('use_picture', {number: s.number, picture: p.key}); setOpen(false); }}><img src={p.url} alt="" loading="lazy"/></button>)}</div>}
+      <p className="hint">Только горизонтальные изображения.</p>
+      <label className="upload-link">＋ Загрузить новое<input type="file" accept="image/jpeg,image/png,image/webp" onChange={e => { void upload('slide', e.currentTarget.files, s.number, ''); e.currentTarget.value=''; setOpen(false); }}/></label>
+    </div>}
+  </>;
+}
+
 function Unused({project}: {project: Project}) {
   const [open, setOpen] = useState(false);
   const chosen = project.pictures.filter(p => p.use);
@@ -449,20 +497,30 @@ function Unused({project}: {project: Project}) {
   </div>;
 }
 
-function SlidePicture({project, slide: s, command, upload, caption, setCaption}: Props & Upload & {slide: Project['slides'][number]; caption: string; setCaption: (value: string) => void}) {
+function SlidePicture({project, slide: s, command, upload, limits, caption, setCaption}: Props & Upload & {slide: Slide; limits: Limits; caption: string; setCaption: (value: string) => void}) {
   const [open, setOpen] = useState(false);
-  const choices = project.pictures.filter(p => p.use && p.key !== s.picture);
+  const photoSlides = project.slides.filter(x => x.type === PHOTO);
+  const onPhotoSlide = new Set(photoSlides.map(x => x.picture));
+  const choices = project.pictures.filter(p => p.use && p.key !== s.picture && !onPhotoSlide.has(p.key));
   const where = (key: string) => project.slides.find(x => x.picture === key)?.number;
   const pick = async (key: string) => { await command('use_picture', {number: s.number, picture: key}); setOpen(false); };
   const from = s.source ? (s.source.startsWith('ваше изображение') ? 'Ваше изображение' : `Из материалов: ${s.source}`) : 'Ваше изображение';
+  const wide = !!s.width && !!s.height && s.width > s.height;
+  const full = photoSlides.length >= limits.photos ? `Фото на весь слайд — не больше ${limits.photos} на презентацию.`
+    : project.slides.length >= limits.slides ? `В плане уже ${limits.slides} слайдов: фото на весь слайд добавляет ещё один.` : '';
   return <div className={'slot' + (s.image ? '' : ' empty')}>
     {s.image ? <>
       <img src={s.image} alt={`Изображение слайда ${s.number}`}/>
       <div>
         <div className="why"><b>{from}</b>{s.caption && <> · {s.caption}</>}{s.reason && <><br/>Почему здесь: {s.reason}</>}</div>
+        {wide && <div className="opts" role="group" aria-label={`Место изображения слайда ${s.number}`}>
+          <button type="button" className="chip on" aria-pressed="true">Рядом с текстом</button>
+          <button type="button" className="chip" aria-pressed="false" disabled={!!full} title={full || 'Отдельный слайд с этим фото на весь экран сразу после этого слайда'} onClick={() => void command('add_photo_slide', {number: s.number})}>На весь слайд</button>
+        </div>}
         <div className="opts" role="group" aria-label={`Обрезка изображения слайда ${s.number}`}>
           {(['cover', 'whole'] as const).map(fit => <button type="button" key={fit} className={'chip' + (s.fit === fit ? ' on' : '')} aria-pressed={s.fit === fit} onClick={() => s.fit !== fit && void command('set_fit', {number: s.number, fit})}>{fit === 'cover' ? 'Можно обрезать края' : 'Только целиком'}</button>)}
         </div>
+        {wide && full && <p className="hint">{full}</p>}
         <div className="acts"><button type="button" className="text-button" aria-expanded={open} onClick={() => setOpen(!open)}>Заменить</button><button type="button" className="text-button danger" onClick={() => void command('delete_image', {number: s.number})}>Убрать</button></div>
       </div></>
       : <div>Без изображения. <button type="button" className="text-button" aria-expanded={open} onClick={() => setOpen(!open)}>＋ Добавить изображение</button></div>}

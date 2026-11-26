@@ -1,5 +1,6 @@
 """Same-origin Mini App API. No model calls are made in HTTP handlers."""
 import asyncio
+import hashlib
 import json
 import logging
 import mimetypes
@@ -25,10 +26,12 @@ from bot.pipeline import (
     SOURCE_PICTURES, SOURCE_PICTURES_HIDDEN, SOURCE_PICTURES_OFF, OWN_PICTURES, MAX_OWN_PICTURES,
 )
 from bot.source_images import for_slide
-from bot.presentation import refresh_source_pictures, load_pictures, turned_off, hidden_pictures, pool
+from bot.presentation import (refresh_source_pictures, load_pictures, turned_off, hidden_pictures, pool,
+                              move_slide, add_photo_slide, remove_photo_slide)
 import dataclasses
 from bot.source_images import SourcePicture
-from bot.plan import plan_slides, parse_slide_edit, replace_slide, missing_data, slide_fields, compose_slide, SLIDE_TYPES
+from bot.plan import (plan_slides, parse_slide_edit, replace_slide, missing_data, slide_fields, compose_slide, SLIDE_TYPES,
+                      MAX_PHOTO_SLIDES, photo_numbers)
 from bot.presets import PresetStore
 from bot.questions import QuestionBank
 from bot.user_images import UserImage
@@ -60,7 +63,8 @@ class Command(BaseModel):
     action: Literal['save_sources', 'analyze', 'confirm_survey', 'edit_slide', 'accept_plan',
                     'select_style', 'change_background', 'accept_background', 'generate',
                     'retry', 'cancel', 'deliver', 'delete_image', 'delete_source',
-                    'toggle_picture', 'delete_picture', 'set_fit', 'use_picture']
+                    'toggle_picture', 'delete_picture', 'set_fit', 'use_picture',
+                    'move_slide', 'add_photo_slide', 'remove_photo_slide']
     description: str = Field(default='', max_length=20000)
     note: str | None = Field(default=None, max_length=20000)
     source_position: int | None = Field(default=None, ge=1)
@@ -79,6 +83,7 @@ class Command(BaseModel):
     choice: Literal['1', '2'] = '1'
     mode: Literal['standard', 'editable'] = 'standard'
     fit: Literal['cover', 'whole'] = 'cover'
+    to: int = Field(default=1, ge=1, le=10)  # move_slide: the slide's new number
     # Step 1 pictures (toggle_picture, delete_picture): SourcePicture.key and whether to use it.
     picture: str | None = Field(default=None, max_length=64)
     use: bool = True
@@ -186,7 +191,7 @@ def create_app(settings: WebSettings | None = None):
     async def config(request: Request):
         return {'dev_login': settings.dev_auth and is_loopback(request),
                 'modes': [m for m, enabled in [('standard', settings.standard_enabled), ('editable', settings.editable_enabled)] if enabled],
-                'max_slides': MAX_SLIDES, 'daily_limit': settings.daily_limit, 'slide_types': list(SLIDE_TYPES)}
+                'max_slides': MAX_SLIDES, 'max_photo_slides': MAX_PHOTO_SLIDES, 'daily_limit': settings.daily_limit, 'slide_types': list(SLIDE_TYPES)}
 
     @app.post('/api/v1/auth/telegram')
     async def login(body: Login, request: Request):
@@ -240,7 +245,7 @@ def create_app(settings: WebSettings | None = None):
         actions = []
         if p['status'] == 'in_progress' and p['origin'] == 'miniapp' and not busy:
             actions = {'sources': ['save_sources','analyze','delete_source','toggle_picture','delete_picture'], 'survey': ['confirm_survey'],
-                       'plan': ['edit_slide','delete_image','set_fit','use_picture','accept_plan'], 'style': ['select_style'],
+                       'plan': ['edit_slide','delete_image','set_fit','use_picture','move_slide','add_photo_slide','remove_photo_slide','accept_plan'], 'style': ['select_style'],
                        'background': ['change_background','accept_background'], 'mode': ['generate']}.get(stage, [])
         if job and job['status'] in ('failed', 'interrupted'):
             if (p['origin'] == 'miniapp' and p['status'] == 'in_progress') or (p['status'] == 'completed' and job['action']=='deliver'):
@@ -263,10 +268,15 @@ def create_app(settings: WebSettings | None = None):
 
         def slide_image(n):
             if user_image_kind(n) not in a:
-                return {'image': None, 'caption': '', 'source': None, 'fit': None, 'reason': None, 'picture': None}
+                return {'image': None, 'caption': '', 'source': None, 'fit': None, 'reason': None, 'picture': None,
+                        'width': None, 'height': None}
             image = UserImage.from_json(a[user_image_kind(n)])
-            return {'image': root+f'/assets/{user_image_kind(n)}', 'caption': image.caption or '', 'source': image.source,
-                    'fit': image.fit, 'reason': image.reason, 'picture': by_path.get(image.path)}
+            # The address names the slide, not the picture: the version makes the browser load the new one
+            # after a slide is moved or its picture replaced.
+            version = hashlib.sha1(image.path.encode()).hexdigest()[:10]
+            return {'image': root+f'/assets/{user_image_kind(n)}?v={version}', 'caption': image.caption or '', 'source': image.source,
+                    'fit': image.fit, 'reason': image.reason, 'picture': by_path.get(image.path),
+                    'width': image.width, 'height': image.height}
         return {
             'id': sid, 'title': p['title'] or a.get(DESCRIPTION, '')[:80] or f'Презентация {sid}',
             'origin': p['origin'], 'status': p['status'], 'stage': stage, 'revision': p['revision'],
@@ -409,12 +419,15 @@ def create_app(settings: WebSettings | None = None):
                 elif action == 'edit_slide' and stage == 'plan':
                     if body.number not in plan_slides(a[PLAN.kind]):
                         raise ValueError('Слайд не найден')
+                    photo = body.number in photo_numbers(a[PLAN.kind])  # a photo slide stays one
                     if body.title is not None or body.slide_type is not None or body.content is not None:
-                        text = compose_slide(body.title or '', body.slide_type or '', body.content or '', body.number)
+                        text = compose_slide(body.title or '', body.slide_type or '', body.content or '', body.number, photo)
                     else:
-                        text = parse_slide_edit(body.text, body.number)
+                        text = parse_slide_edit(body.text, body.number, photo)
                     await db.save_artifact(sid, PLAN.kind, replace_slide(a[PLAN.kind], body.number, text), 'user')
                 elif action == 'delete_image' and stage == 'plan':
+                    if body.number in photo_numbers(a[PLAN.kind]):
+                        raise ValueError('Это фото-слайд: уберите его целиком')
                     await db.delete_artifact(sid, user_image_kind(body.number))
                 elif action == 'set_fit' and stage == 'plan':
                     if user_image_kind(body.number) not in a:
@@ -427,11 +440,22 @@ def create_app(settings: WebSettings | None = None):
                     picture = next((pic for pic in pool(a) if pic.key == body.picture), None)
                     if picture is None:
                         raise ValueError('Изображение не найдено')
+                    photos = photo_numbers(a[PLAN.kind])
+                    if body.number in photos and picture.width <= picture.height:
+                        raise ValueError('На фото-слайд можно поставить только горизонтальное изображение')
                     for n in plan_slides(a[PLAN.kind]):  # one picture is on one slide: it moves here
                         if n != body.number and user_image_kind(n) in a and UserImage.from_json(a[user_image_kind(n)]).path == picture.path:
+                            if n in photos:
+                                raise ValueError(f'Это изображение — на фото-слайде {n}. Сначала уберите фото-слайд.')
                             await db.delete_artifact(sid, user_image_kind(n))
                     image = UserImage(picture.path, picture.width, picture.height, None, picture.source, body.fit)
                     await db.save_artifact(sid, user_image_kind(body.number), image.to_json(), 'user')
+                elif action == 'move_slide' and stage == 'plan':
+                    await move_slide(db, sid, body.number, body.to)
+                elif action == 'add_photo_slide' and stage == 'plan':
+                    await add_photo_slide(db, sid, body.number)
+                elif action == 'remove_photo_slide' and stage == 'plan':
+                    await remove_photo_slide(db, sid, body.number)
                 elif action == 'accept_plan' and stage == 'plan':
                     untyped = [n for n, text in plan_slides(a[PLAN.kind]).items() if not slide_fields(text).type]
                     if untyped:
@@ -556,6 +580,8 @@ def create_app(settings: WebSettings | None = None):
                     own.append(SourcePicture(f'u{n}', str(path), *dimensions, f'ваше изображение «{name}»', path.stem[:16]))
                     await db.save_artifact(sid, OWN_PICTURES, json.dumps([pic.to_dict() for pic in own], ensure_ascii=False), 'user')
                 else:
+                    if number in photo_numbers(await db.get_artifact(sid, PLAN.kind) or '') and dimensions[0] <= dimensions[1]:
+                        raise ValueError('На фото-слайд можно поставить только горизонтальное изображение')
                     await db.save_artifact(sid, user_image_kind(number), UserImage(str(path), *dimensions, caption or None).to_json(), 'user')
                 await update_project(db, sid, stage=p['stage'])
         except BaseException:
