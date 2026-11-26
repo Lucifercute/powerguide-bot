@@ -48,6 +48,11 @@ def load_pictures(text: str | None) -> list[SourcePicture]:
     return [SourcePicture(**item) for item in json.loads(text or '[]')]
 
 
+def pool(artifacts) -> list[SourcePicture]:
+    """The pictures of step 1 that may go on slides: the user's own, then the ones found in the sources."""
+    return load_pictures(artifacts.get(OWN_PICTURES)) + load_pictures(artifacts.get(SOURCE_PICTURES))
+
+
 def turned_off(artifacts) -> set[str]:
     return set(json.loads(artifacts.get(SOURCE_PICTURES_OFF) or '[]'))
 
@@ -105,7 +110,7 @@ async def place_source_pictures(db, pipeline, sid, progress):
         await refresh_source_pictures(db, sid, Path(sources[0].path).parent.parent)
         artifacts = await db.get_artifacts(sid)
     off = turned_off(artifacts)
-    pictures = [p for p in load_pictures(artifacts.get(OWN_PICTURES)) + load_pictures(artifacts.get(SOURCE_PICTURES))
+    pictures = [p for p in pool(artifacts)
                 if not (p.key and p.key in off)][:MAX_PICTURES]
     placements = []
     if pictures:
@@ -119,7 +124,7 @@ async def place_source_pictures(db, pipeline, sid, progress):
         if user_image_kind(p.slide) in artifacts:  # the user's own picture stays
             continue
         picture = by_id[p.picture]
-        image = UserImage(picture.path, picture.width, picture.height, None, picture.source, p.fit)
+        image = UserImage(picture.path, picture.width, picture.height, None, picture.source, p.fit, p.reason.strip() or None)
         await db.save_artifact(sid, user_image_kind(p.slide), image.to_json(), 'auto')
     await db.save_artifact(sid, PICTURE_PLACEMENTS,
                            json.dumps([p.model_dump() for p in placements], ensure_ascii=False), 'auto')

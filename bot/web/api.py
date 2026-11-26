@@ -25,7 +25,8 @@ from bot.pipeline import (
     SOURCE_PICTURES, SOURCE_PICTURES_HIDDEN, SOURCE_PICTURES_OFF, OWN_PICTURES, MAX_OWN_PICTURES,
 )
 from bot.source_images import for_slide
-from bot.presentation import refresh_source_pictures, load_pictures, turned_off, hidden_pictures
+from bot.presentation import refresh_source_pictures, load_pictures, turned_off, hidden_pictures, pool
+import dataclasses
 from bot.source_images import SourcePicture
 from bot.plan import plan_slides, parse_slide_edit, replace_slide, missing_data, slide_fields, compose_slide, SLIDE_TYPES
 from bot.presets import PresetStore
@@ -59,7 +60,7 @@ class Command(BaseModel):
     action: Literal['save_sources', 'analyze', 'confirm_survey', 'edit_slide', 'accept_plan',
                     'select_style', 'change_background', 'accept_background', 'generate',
                     'retry', 'cancel', 'deliver', 'delete_image', 'delete_source',
-                    'toggle_picture', 'delete_picture']
+                    'toggle_picture', 'delete_picture', 'set_fit', 'use_picture']
     description: str = Field(default='', max_length=20000)
     note: str | None = Field(default=None, max_length=20000)
     source_position: int | None = Field(default=None, ge=1)
@@ -77,6 +78,7 @@ class Command(BaseModel):
     change: Literal['edit', 'redraw'] = 'redraw'
     choice: Literal['1', '2'] = '1'
     mode: Literal['standard', 'editable'] = 'standard'
+    fit: Literal['cover', 'whole'] = 'cover'
     # Step 1 pictures (toggle_picture, delete_picture): SourcePicture.key and whether to use it.
     picture: str | None = Field(default=None, max_length=64)
     use: bool = True
@@ -238,7 +240,7 @@ def create_app(settings: WebSettings | None = None):
         actions = []
         if p['status'] == 'in_progress' and p['origin'] == 'miniapp' and not busy:
             actions = {'sources': ['save_sources','analyze','delete_source','toggle_picture','delete_picture'], 'survey': ['confirm_survey'],
-                       'plan': ['edit_slide','delete_image','accept_plan'], 'style': ['select_style'],
+                       'plan': ['edit_slide','delete_image','set_fit','use_picture','accept_plan'], 'style': ['select_style'],
                        'background': ['change_background','accept_background'], 'mode': ['generate']}.get(stage, [])
         if job and job['status'] in ('failed', 'interrupted'):
             if (p['origin'] == 'miniapp' and p['status'] == 'in_progress') or (p['status'] == 'completed' and job['action']=='deliver'):
@@ -257,6 +259,14 @@ def create_app(settings: WebSettings | None = None):
                      'height': pic.height, 'own': own, 'use': own or pic.key not in off}
                     for own, text in ((True, a.get(OWN_PICTURES)), (False, a.get(SOURCE_PICTURES)))
                     for pic in load_pictures(text) if pic.key]
+        by_path = {pic.path: pic.key for pic in pool(a)}
+
+        def slide_image(n):
+            if user_image_kind(n) not in a:
+                return {'image': None, 'caption': '', 'source': None, 'fit': None, 'reason': None, 'picture': None}
+            image = UserImage.from_json(a[user_image_kind(n)])
+            return {'image': root+f'/assets/{user_image_kind(n)}', 'caption': image.caption or '', 'source': image.source,
+                    'fit': image.fit, 'reason': image.reason, 'picture': by_path.get(image.path)}
         return {
             'id': sid, 'title': p['title'] or a.get(DESCRIPTION, '')[:80] or f'Презентация {sid}',
             'origin': p['origin'], 'status': p['status'], 'stage': stage, 'revision': p['revision'],
@@ -266,8 +276,7 @@ def create_app(settings: WebSettings | None = None):
             'sources_confirmed': a.get(SOURCES_CONFIRMED) == str(len(sources)),
             'pictures': pictures, 'pictures_hidden': hidden_pictures(a),
             'slides': [{'number': n, 'text': text, **vars(slide_fields(text)), 'missing': missing.get(n, []),
-                        'image': root+f'/assets/{user_image_kind(n)}' if user_image_kind(n) in a else None,
-                        'caption': UserImage.from_json(a[user_image_kind(n)]).caption if user_image_kind(n) in a else ''} for n, text in slides.items()],
+                        **slide_image(n)} for n, text in slides.items()],
             'notes': general, 'job': {k: job[k] for k in ('id','action','status','progress','error')} if job else None,
             'busy': busy, 'actions': actions,
             'backgrounds': [{'choice': choice, 'url': root+f'/assets/{kind}'} for choice, kind in [('1',BACKGROUND),('2',BACKGROUND_ALT)] if a.get(kind)],
@@ -407,6 +416,22 @@ def create_app(settings: WebSettings | None = None):
                     await db.save_artifact(sid, PLAN.kind, replace_slide(a[PLAN.kind], body.number, text), 'user')
                 elif action == 'delete_image' and stage == 'plan':
                     await db.delete_artifact(sid, user_image_kind(body.number))
+                elif action == 'set_fit' and stage == 'plan':
+                    if user_image_kind(body.number) not in a:
+                        raise ValueError('У слайда нет изображения')
+                    image = UserImage.from_json(a[user_image_kind(body.number)])
+                    await db.save_artifact(sid, user_image_kind(body.number), dataclasses.replace(image, fit=body.fit).to_json(), 'user')
+                elif action == 'use_picture' and stage == 'plan':
+                    if body.number not in plan_slides(a[PLAN.kind]):
+                        raise ValueError('Слайд не найден')
+                    picture = next((pic for pic in pool(a) if pic.key == body.picture), None)
+                    if picture is None:
+                        raise ValueError('Изображение не найдено')
+                    for n in plan_slides(a[PLAN.kind]):  # one picture is on one slide: it moves here
+                        if n != body.number and user_image_kind(n) in a and UserImage.from_json(a[user_image_kind(n)]).path == picture.path:
+                            await db.delete_artifact(sid, user_image_kind(n))
+                    image = UserImage(picture.path, picture.width, picture.height, None, picture.source, body.fit)
+                    await db.save_artifact(sid, user_image_kind(body.number), image.to_json(), 'user')
                 elif action == 'accept_plan' and stage == 'plan':
                     untyped = [n for n, text in plan_slides(a[PLAN.kind]).items() if not slide_fields(text).type]
                     if untyped:

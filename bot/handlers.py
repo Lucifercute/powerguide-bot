@@ -1,3 +1,4 @@
+import dataclasses
 import asyncio
 import json
 import logging
@@ -1284,7 +1285,7 @@ async def on_answer(
             )
             return
         image = UserImage.from_json(await db.get_artifact(session_id, user_image_kind(caption_for)))
-        image = UserImage(image.path, image.width, image.height, caption)
+        image = dataclasses.replace(image, caption=caption)  # source, fit and reason stay
         await db.save_artifact(session_id, user_image_kind(caption_for), image.to_json(), model="user")
         await db.set_waiting_for(session_id, None)
         await update_slide_card(message, db, session_id, caption_for)

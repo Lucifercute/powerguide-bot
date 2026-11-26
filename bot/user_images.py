@@ -42,6 +42,8 @@ class UserImage:
     # "cover": a photo, its edges may be trimmed a little to fill the frame;
     # "whole": a scheme, drawing, chart or screenshot, shown entirely.
     fit: str = "cover"
+    # Why the model put this picture on this slide; the user sees it in the plan.
+    reason: str | None = None
 
     @property
     def ratio(self) -> str:

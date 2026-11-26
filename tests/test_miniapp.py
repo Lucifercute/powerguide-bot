@@ -17,7 +17,7 @@ from PIL import Image as PILImage
 
 from bot.db import Database
 from bot.llm import Image
-from bot.pipeline import BackgroundFields, Pipeline, PLAN
+from bot.pipeline import BackgroundFields, Pipeline, PLAN, PicturePlacement
 from bot.questions import QuestionBank
 from bot.web.api import create_app
 from bot.web.auth import telegram_user, issue_session
@@ -42,6 +42,7 @@ def fake_pipeline(image):
         analyze_survey=AsyncMock(return_value=({'about.type':'Компания'},'fake')),
         run_step=AsyncMock(side_effect=lambda step,*a: (PLAN_TEXT if step.kind=='plan' else 'Тестовые данные','fake')),
         find_sources=AsyncMock(return_value=''),
+        place_pictures=AsyncMock(return_value=[]),  # pictures of step 1: none placed unless a test says so
         background_fields=AsyncMock(return_value=BackgroundFields(topic='test',palette='white',style='simple',mood='calm')),
         background=AsyncMock(return_value=(image,'fake')),
         edit_background=AsyncMock(return_value=(image,'fake')),
@@ -321,12 +322,25 @@ class MiniAppTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([(x['source'],x['use']) for x in p['pictures'] if not x['own']],[('a.png',False),('b.png',True)])
         seen=[]
         async def place_pictures(plan,pictures):
-            seen.extend(x.source for x in pictures); return []
+            seen.extend(x.source for x in pictures)
+            return [PicturePlacement(slide=1,picture=next(x.id for x in pictures if x.source=='b.png'),fit='whole',reason='схема процесса')]
         self.pipeline.place_pictures=place_pictures
         p=await self.command(p,'analyze',description='Описание')
         await self.work();p=await self.get(p);p=await self.command(p,'confirm_survey',answers={})
         await self.work()
         self.assertEqual(seen,['ваше изображение «IMG_2.png»','b.png'])
+        # Step 3: the card of the placed picture, its fit, a picture from the set put on another slide.
+        p=await self.get(p);self.assertEqual(p['stage'],'plan');self.assertGreaterEqual(len(p['slides']),2)
+        found={x['source']:x['key'] for x in p['pictures']}
+        first=p['slides'][0]
+        self.assertEqual((first['source'],first['fit'],first['reason'],first['picture']),('b.png','whole','схема процесса',found['b.png']))
+        p=await self.command(p,'set_fit',number=1,fit='cover');self.assertEqual(p['slides'][0]['fit'],'cover')
+        p=await self.command(p,'use_picture',number=2,picture=found['ваше изображение «IMG_2.png»'])
+        self.assertEqual((p['slides'][1]['picture'],p['slides'][1]['reason']),(found['ваше изображение «IMG_2.png»'],None))
+        p=await self.command(p,'use_picture',number=2,picture=found['b.png'])  # moves from slide 1
+        self.assertEqual((p['slides'][0]['image'],p['slides'][1]['picture']),(None,found['b.png']))
+        r=await self.client.post(f'/api/v1/projects/{p["id"]}/commands',json={'revision':p['revision'],'action':'set_fit','number':1,'fit':'whole'})
+        self.assertNotEqual(r.status_code,200)  # no picture on slide 1 now
 
     async def test_failed_and_interrupted_resume_reuse_artifacts_and_quota(self):
         p=await self.to_mode();p=await self.command(p,'generate',mode='standard')

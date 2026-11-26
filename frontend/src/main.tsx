@@ -415,7 +415,8 @@ function Plan({project,command,upload,slideTypes}: Props & Upload & {slideTypes:
       setSaveErrors(current => ({...current,[number]:result.error!}));
     }
   };
-  return <section className="plan-editor"><div className="card form-card"><span className="eyebrow">ШАГ 3 / СТРУКТУРА</span><h2>Сначала — правильная история</h2><p>Проверьте каждый слайд: заголовок, тип и содержание. Добавьте изображения, которые нужно использовать.</p>{project.notes.map((n,i)=><p className="note" key={i}>{n}</p>)}</div>
+  const placed = project.slides.some(s => s.reason);
+  return <section className="plan-editor"><div className="card form-card"><span className="eyebrow">ШАГ 3 / СТРУКТУРА</span><h2>Сначала — правильная история</h2><p>Проверьте каждый слайд: заголовок, тип и содержание. {placed ? 'Где изображение уместно, мы его уже поставили — проверьте и поменяйте, если нужно.' : 'Добавьте изображения, которые нужно использовать.'}</p>{project.notes.map((n,i)=><p className="note" key={i}>{n}</p>)}<Unused project={project}/></div>
     {project.slides.map(s=>{
       const draft = drafts[s.number] ?? {title: s.title, type: s.type, content: s.content};
       const changed = !!drafts[s.number] && !sameSlide(drafts[s.number], s);
@@ -431,14 +432,48 @@ function Plan({project,command,upload,slideTypes}: Props & Upload & {slideTypes:
         {s.missing.map((n,i)=><p className="note" key={i}>Не хватает данных: {n}</p>)}
         {changed && <div className="form-actions"><button className="secondary" disabled={!draft.title.trim() || !draft.type || !draft.content.trim()} onClick={()=>void save(s.number)}>Сохранить слайд</button><button className="text-button" onClick={()=>discard(s.number)}>Отменить правки</button></div>}
         {error && <div className="alert error" id={`slide-error-${s.number}`} role="alert">{error}</div>}
-        {s.image && <div className="attached-image"><img src={s.image} alt={`Ваше изображение для слайда ${s.number}`}/><span>{s.caption||'Без подписи'}</span><button className="text-button danger" onClick={()=>void command('delete_image',{number:s.number})}>Убрать</button></div>}
-        <div className="slide-photo-form"><label>Подпись к новому изображению<input maxLength={100} value={captions[s.number]||''} onChange={e=>setCaptions({...captions,[s.number]:e.target.value})} placeholder="Необязательно, до 100 символов"/></label><label className="upload-link">＋ {s.image?'Заменить':'Добавить'} изображение<input type="file" accept="image/jpeg,image/png,image/webp" onChange={e=>{void upload('slide',e.currentTarget.files,s.number,captions[s.number]);e.currentTarget.value='';}}/></label></div>
+        <SlidePicture project={project} slide={s} command={command} upload={upload} caption={captions[s.number]||''} setCaption={value=>setCaptions({...captions,[s.number]:value})}/>
       </div></article>;
     })}
     <div className="card form-card"><div className="form-actions">{dirty&&<span className="hint" role="status">Несохранённые слайды: {dirtyNumbers.join(', ')}. Нажмите «Сохранить слайд» под каждой изменённой карточкой.</span>}<button className="primary" disabled={dirty||!project.slides.length||project.slides.some(s=>!s.type)} onClick={()=>void command('accept_plan')}>План подходит, перейти к дизайну →</button></div>
       {project.slides.some(s=>!s.type) && <p className="hint">Выберите тип для слайдов: {project.slides.filter(s=>!s.type).map(s=>s.number).join(', ')}.</p>}</div>
   </section>;
 }
+function Unused({project}: {project: Project}) {
+  const [open, setOpen] = useState(false);
+  const chosen = project.pictures.filter(p => p.use);
+  const unused = chosen.filter(p => !project.slides.some(s => s.picture === p.key));
+  if (!unused.length) return null;
+  return <div className="unused"><p>Не использованы: {unused.length} из {chosen.length} выбранных изображений. <button type="button" className="text-button" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? 'Скрыть' : 'Показать'}</button></p>
+    {open && <><div className="mini">{unused.map(p => <img key={p.key} src={p.url} alt={p.source} title={p.source} loading="lazy"/>)}</div><p className="hint">Поставить на слайд — кнопкой «Заменить» или «Добавить изображение» у нужного слайда.</p></>}
+  </div>;
+}
+
+function SlidePicture({project, slide: s, command, upload, caption, setCaption}: Props & Upload & {slide: Project['slides'][number]; caption: string; setCaption: (value: string) => void}) {
+  const [open, setOpen] = useState(false);
+  const choices = project.pictures.filter(p => p.use && p.key !== s.picture);
+  const where = (key: string) => project.slides.find(x => x.picture === key)?.number;
+  const pick = async (key: string) => { await command('use_picture', {number: s.number, picture: key}); setOpen(false); };
+  const from = s.source ? (s.source.startsWith('ваше изображение') ? 'Ваше изображение' : `Из материалов: ${s.source}`) : 'Ваше изображение';
+  return <div className={'slot' + (s.image ? '' : ' empty')}>
+    {s.image ? <>
+      <img src={s.image} alt={`Изображение слайда ${s.number}`}/>
+      <div>
+        <div className="why"><b>{from}</b>{s.caption && <> · {s.caption}</>}{s.reason && <><br/>Почему здесь: {s.reason}</>}</div>
+        <div className="opts" role="group" aria-label={`Обрезка изображения слайда ${s.number}`}>
+          {(['cover', 'whole'] as const).map(fit => <button type="button" key={fit} className={'chip' + (s.fit === fit ? ' on' : '')} aria-pressed={s.fit === fit} onClick={() => s.fit !== fit && void command('set_fit', {number: s.number, fit})}>{fit === 'cover' ? 'Можно обрезать края' : 'Только целиком'}</button>)}
+        </div>
+        <div className="acts"><button type="button" className="text-button" aria-expanded={open} onClick={() => setOpen(!open)}>Заменить</button><button type="button" className="text-button danger" onClick={() => void command('delete_image', {number: s.number})}>Убрать</button></div>
+      </div></>
+      : <div>Без изображения. <button type="button" className="text-button" aria-expanded={open} onClick={() => setOpen(!open)}>＋ Добавить изображение</button></div>}
+    {open && <div className="picker">
+      {!!choices.length && <div className="mini">{choices.map(p => <button type="button" key={p.key} title={p.source} aria-label={`Поставить ${p.source}`} onClick={() => void pick(p.key)}><img src={p.url} alt="" loading="lazy"/>{where(p.key) && <em>сл. {where(p.key)}</em>}</button>)}</div>}
+      {!!choices.length && <p className="hint">Изображение с другого слайда перейдёт сюда.</p>}
+      <div className="slide-photo-form"><label>Подпись к новому изображению<input maxLength={100} value={caption} onChange={e => setCaption(e.target.value)} placeholder="Необязательно, до 100 символов"/></label><label className="upload-link">＋ Загрузить новое<input type="file" accept="image/jpeg,image/png,image/webp" onChange={e => { void upload('slide', e.currentTarget.files, s.number, caption); e.currentTarget.value=''; setOpen(false); }}/></label></div>
+    </div>}
+  </div>;
+}
+
 type DownloadLink = { path: string; file_name: string; at: number };
 // Inside Telegram a click must reach downloadFile/openLink right away, so signed links
 // (valid 5 minutes on the server) are fetched in advance and refreshed after 4 minutes.

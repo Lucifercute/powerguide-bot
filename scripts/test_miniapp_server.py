@@ -31,6 +31,13 @@ if __name__ == '__main__':
         from test_miniapp import fake_pipeline
         raw=io.BytesIO();PILImage.new('RGB',(320,180),'white').save(raw,format='PNG')
         pipeline=fake_pipeline(Image(raw.getvalue(),'image/png'))
+        from bot.pipeline import PicturePlacement
+
+        async def place_pictures(plan, pictures):
+            # TEST stand-in for the model: the first two pictures of step 1 on slides 1 and 2.
+            return [PicturePlacement(slide=n, picture=p.id, fit='whole' if n == 2 else 'cover', reason=reason)
+                    for n, p, reason in zip((1, 2), pictures, ('ТЕСТ: вид объекта', 'ТЕСТ: схема к тексту слайда'))]
+        pipeline.place_pictures = place_pictures
 
         async def editable(db,sid,folder,status):
             # Deterministic stand-in for the editable PPTX service (same mode as production).
