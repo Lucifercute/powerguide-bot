@@ -9,6 +9,7 @@ import asyncio
 import hashlib
 import io
 import json
+import logging
 import mimetypes
 from pathlib import Path
 
@@ -21,8 +22,11 @@ from bot.presets import PresetStore
 from bot.runtime import chosen_background, load_user_images, session_ratio
 from . import prompts
 from .browser import chrome_path, render
-from .html import assemble, normalize_markup, package, slide_contract, validate_markup, validate_plan
+from .html import (assemble, normalize_markup, package, slide_contract, text_fallback_markup, text_fallback_spec,
+                   validate_markup, validate_plan)
 from .models import SlideMarkup, SlideReview, VisualPlan
+
+log = logging.getLogger(__name__)
 
 EXPORT_VERSION = 12
 THINKING = {'low': types.ThinkingLevel.LOW, 'medium': types.ThinkingLevel.MEDIUM, 'high': types.ThinkingLevel.HIGH}
@@ -30,6 +34,22 @@ THINKING = {'low': types.ThinkingLevel.LOW, 'medium': types.ThinkingLevel.MEDIUM
 MAX_OUTPUT_TOKENS = 65536
 # Facts are checked when the visual plan is made; slide layout needs only the plan and the style.
 LAYOUT_OMITS = ('technical_brief', 'factual_data')
+
+
+SCHEME_TYPES = {'process', 'timeline', 'network'}
+
+
+def anchor_svg_layers(html):
+    """ТЕСТ 25.11 (страховка): слой SVG (не иконка) прижат к левому верхнему углу блока, без центрирования."""
+    import re
+
+    def fix(m):
+        tag = m.group(0)
+        if 'data-icon' in tag or 'viewbox' not in tag.lower():
+            return tag
+        tag = re.sub(r'''\spreserveAspectRatio=(?:"[^"]*"|'[^']*')''', '', tag, flags=re.I)
+        return tag[:-1] + ' preserveAspectRatio="xMinYMin meet">'
+    return re.sub(r'<svg\b[^>]*>', fix, html)
 
 
 def sha(data):
@@ -131,19 +151,40 @@ class EditableService:
             return value
         raise ValueError(f'Не удалось проверить этап {name}; сохранены запросы и ответы')
 
-    async def _slides(self, folder, plan, numbers, prompt_for, pictures, background, suffix='', extra_for=None):
-        """Lay out the given slides in parallel; returns {number: SlideMarkup}."""
+    async def _slides(self, folder, plan, numbers, prompt_for, pictures, background, suffix='', extra_for=None,
+                      simplify=True):
+        """Lay out the given slides in parallel; returns {number: SlideMarkup}.
+        A slide the model cannot lay out does not stop the deck: on the first layout (simplify) it becomes a plain
+        text slide and its plan entry is replaced; a failed repair is left out, so the previous version stays."""
         gate = asyncio.Semaphore(self.parallel)
         specs = {s.number: s for s in plan.slides}
+
+        async def stage(spec, name, prompt, extra):
+            n = spec.number
+            return await self._json_stage(
+                folder, name, prompt, SlideMarkup, lambda m: validate_markup(m, spec, n in pictures), background,
+                normalize=lambda m: normalize_markup(m, spec), extra=extra)
 
         async def one(n):
             spec = specs[n]
             async with gate:
-                return n, await self._json_stage(
-                    folder, f'slide-{n}{suffix}', prompt_for(spec), SlideMarkup,
-                    lambda m: validate_markup(m, spec, n in pictures), background,
-                    normalize=lambda m: normalize_markup(m, spec), extra=extra_for(n) if extra_for else ())
-        return dict(await asyncio.gather(*(one(n) for n in numbers)))
+                try:
+                    return n, await stage(spec, f'slide-{n}{suffix}', prompt_for(spec), extra_for(n) if extra_for else ())
+                except ValueError as error:
+                    log.warning('Slide %s%s failed: %s', n, suffix, error)
+                    if not simplify:
+                        return n, None
+                    text = text_fallback_spec(spec)
+                    plan.slides[[s.number for s in plan.slides].index(n)] = text
+                    self.simplified.add(n)
+                    try:
+                        return n, await stage(text, f'slide-{n}-text', prompt_for(text, '\nСХЕМУ ЭТОГО СЛАЙДА СВЕРСТАТЬ '
+                                              'НЕ УДАЛОСЬ: сверстай его как простой текстовый слайд — заголовок и пункты '
+                                              'из nodes списком, без схемы, иконок и иллюстрации.'), ())
+                    except ValueError as error:
+                        log.warning('Text fallback of slide %s failed: %s', n, error)
+                        return n, text_fallback_markup(text, n in pictures)
+        return {n: m for n, m in await asyncio.gather(*(one(n) for n in numbers)) if m is not None}
 
     async def _review(self, folder, plan, numbers, instructions, round_):
         """A vision model looks at each rendered slide; returns {number: [problems]}. Cached per render."""
@@ -278,16 +319,33 @@ class EditableService:
         base = (instructions.HTML + '\nINPUT\n' + json.dumps(layout_input, ensure_ascii=False)
                 + '\nVISUAL_PLAN\n' + plan.model_dump_json())
 
-        def prompt_for(spec, extra=''):
-            return base + slide_contract(spec, spec.number in pictures) + extra
+        # ТЕСТ 25.11: схемы — одна система координат для узлов и связей; размер зоны задаёт код.
+        zone_w, zone_h = width - 2 * round(width * 0.09), round(height * 0.58)
 
+        def scheme_zone(spec):
+            if spec.visual_type not in SCHEME_TYPES:
+                return ''
+            return (f'\nСИСТЕМА КООРДИНАТ СХЕМЫ: вся схема — один блок ровно {zone_w}×{zone_h} px (width и height в px, '
+                    'position: relative, без flex-растяжения). Узлы — position: absolute с left, top, width, height в px '
+                    f'этого блока. Связи — один SVG на весь блок: width {zone_w}, height {zone_h}, viewBox="0 0 {zone_w} {zone_h}". '
+                    'Концы линий и наконечники вычисляй из тех же чисел, что заданы узлам: линия начинается и кончается '
+                    'на краю узла, наконечник направлен по линии. Фигуры постоянной формы (круг, шестиугольник) — в px '
+                    'с пропорциями самой фигуры, блок их не растягивает. Текст внутри узла переносится в его ширине.')
+
+        def prompt_for(spec, extra=''):
+            return base + slide_contract(spec, spec.number in pictures) + scheme_zone(spec) + extra
+
+        self.simplified = set()
         markups = await self._slides(folder, plan, numbers, prompt_for, pictures, background)
+        if self.simplified:
+            await status(f'Слайды {", ".join(map(str, sorted(self.simplified)))}: схему сверстать не удалось — '
+                         'они упрощены до текстовых.')
         result = None
         for round_ in range(2):
             deck = assemble(plan, markups, context.get('style_description', ''))
             assets = await self._illustrations(folder, deck, instructions, context, background, status)
-            write(final_html, await asyncio.to_thread(package, deck, plan, assets, user_assets, background,
-                                                     width, height, session_id, context.get('font_policy')))
+            write(final_html, anchor_svg_layers(await asyncio.to_thread(package, deck, plan, assets, user_assets, background,
+                                                     width, height, session_id, context.get('font_policy'))))
             await status('Собираю PowerPoint и проверяю вёрстку…')
             result = await render(final_html, final_pptx, len(numbers), width, height, previews=True)
             issues = {int(k): list(v) for k, v in result['issues'].items()}
@@ -313,7 +371,7 @@ class EditableService:
                 return [('Image 2: current render of this slide.',
                          (folder / f'preview-slide-{n}.png').read_bytes(), 'image/png')]
             redone = await self._slides(folder, plan, repaired, repair_prompt, pictures,
-                                        background, suffix='-repair', extra_for=render_of)
+                                        background, suffix='-repair', extra_for=render_of, simplify=False)
             # A layout repair keeps the illustration: same prompt, so the cached picture is reused
             # (only its box on the slide may change).
             for n, markup in redone.items():
@@ -326,7 +384,7 @@ class EditableService:
             raise ValueError('Текст выходит за границы слайдов: ' + json.dumps(result['textBounds'], ensure_ascii=False)[:3000])
         write(completed, {'html_sha256': sha(final_html.read_bytes()), 'pptx_sha256': sha(final_pptx.read_bytes()),
                           'slides': len(numbers), 'width': width, 'height': height, 'export_version': EXPORT_VERSION,
-                          'unresolved_issues': result['issues']})
+                          'unresolved_issues': result['issues'], 'simplified_slides': sorted(self.simplified)})
         await db.save_artifact(session_id, 'editable_html', str(final_html))
         await db.save_artifact(session_id, 'editable_pptx', str(final_pptx))
         return final_html, final_pptx

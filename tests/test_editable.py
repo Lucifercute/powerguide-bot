@@ -132,7 +132,7 @@ class ModeTests(unittest.IsolatedAsyncioTestCase):
         p.mkdir(parents=True)
         for name in ('preview.jpg', 'background.png'):
             PILImage.new('RGB', (160, 90), 'white').save(p/name)
-        (p/'style.md').write_text('Стиль')
+        (p/'style.md').write_text('Стиль', encoding='utf-8')
         presets = PresetStore(self.root/'presets')
         # Follow the real preceding dialogue step. It persists slide_images_done
         # even when the user did not attach any photos.

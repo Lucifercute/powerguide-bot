@@ -44,6 +44,8 @@ def slide_contract(spec, user_slide=False) -> str:
     return ('\nTARGET_SLIDE\n' + json.dumps(row, ensure_ascii=False)
             + '\nСверстай только этот слайд. В data-visual-type и data-infographic — visual_type, НЕ код формы. '
             'Каждая иконка из icons — <svg data-icon="ID узла" viewBox="0 0 24 24">. '
+            "Внутри html и css ставь ТОЛЬКО одинарные кавычки: class='slide', viewBox='0 0 24 24', "
+            "font-family:'Inter'. Двойная кавычка внутри строки JSON обрывает ответ. "
             'Сохраняй все эти требования при исправлении любой ошибки.')
 
 
@@ -166,6 +168,11 @@ def asset_id(number: int) -> str:
 
 def validate_markup(markup: SlideMarkup, spec, user_slide=False) -> None:
     """One slide answer: a single section, safe markup, the slide contract."""
+    # A cut answer: the model closed the JSON string at an unescaped double quote and stopped.
+    if not re.search(r'</section\s*>', markup.html, re.I) or markup.css.count('{') != markup.css.count('}'):
+        tail = (markup.html or markup.css)[-80:]
+        raise ValueError(f'Ответ оборван на полуслове (конец: {tail!r}). Причина — двойная кавычка внутри '
+                         'строки JSON. Пришли слайд целиком; в html и css ставь только одинарные кавычки.')
     fragment = html.document_fromstring(
         f'<html><head><style>{markup.css}</style></head><body>{markup.html}</body></html>')
     sections = fragment.xpath('//section')
@@ -182,6 +189,31 @@ def validate_markup(markup: SlideMarkup, spec, user_slide=False) -> None:
     errors = slide_issues(sections[0], spec, user_slide, asset_id(spec.number) if wants_image else None)
     if errors:
         raise ValueError('\n'.join(errors))
+
+
+def text_fallback_spec(spec):
+    """The slide as plain text: the same title, message and points, no scheme, icons or illustration."""
+    nodes = [n.model_copy(update={'icon': ''}) for n in spec.nodes]
+    return spec.model_copy(update={'visual_type': 'text', 'form': None, 'illustration': '', 'nodes': nodes, 'edges': [],
+                                   'composition': 'Простой текстовый слайд: заголовок и пункты списком.'})
+
+
+def text_fallback_markup(spec, user_slide=False) -> SlideMarkup:
+    """Last resort when the model cannot lay the slide out: title and points made by code."""
+    points = ([f'<b>{escape(n.label)}</b>' + (f' — {escape(n.detail)}' if n.detail.strip() else '') for n in spec.nodes]
+              or [f'{escape(m.label)}: <b>{escape(m.value)}</b>' for m in spec.metrics] or [escape(spec.message)])
+    picture = (f"<img data-user-slide='{spec.number}' style='width:34%;height:60%;object-fit:contain'>"
+               if user_slide else '')
+    body = ''.join(f'<li>{p}</li>' for p in points)
+    return SlideMarkup(
+        css=('.slide{padding:7% 9%;display:flex;flex-direction:column;gap:4%}'
+             '.fb-title{font-size:52px;line-height:1.15;margin:0}'
+             '.fb-row{display:flex;gap:4%;flex:1;align-items:flex-start}'
+             '.fb-list{font-size:28px;line-height:1.4;margin:0;padding-left:1.2em;flex:1}'
+             '.fb-list li{margin-bottom:.6em}'),
+        html=(f"<section class='slide' data-slide='{spec.number}' data-visual-type='text'>"
+              f"<h2 class='fb-title'>{escape(spec.title)}</h2>"
+              f"<div class='fb-row'><ul class='fb-list'>{body}</ul>{picture}</div></section>"))
 
 
 _ROOT = re.compile(r':root\s*\{[^{}]*\}')

@@ -512,7 +512,18 @@ function measureCollisions(slide){
    dangling.push([Math.round(free[0]-root.left),Math.round(free[1]-root.top)]);
   }
  }
- return {text,panels:panelHits,dangling};
+ // Text spilling out of its own panel (fixed-height card too small for the text). Text inside an
+ // absolutely positioned child is skipped: such labels are placed outside the panel on purpose.
+ // Over half a line outside counts: tall display numerals overhang their box by a few px by design.
+ const spill=[],spillSeen=new Set();
+ for(const l of lines){
+  let p=null,free=false;
+  for(let e=l.n.parentElement;e&&e!==slide;e=e.parentElement){if(panels.includes(e)){p=e;break;}if(/absolute|fixed/.test(getComputedStyle(e).position))free=true;}
+  if(!p||free)continue;
+  const r=p.getBoundingClientRect(),out=Math.max(l.b.bottom-r.bottom,r.top-l.b.top,l.b.right-r.right,r.left-l.b.left);
+  if(out>Math.max(6,l.b.height*.5)){const key=short(l.n.textContent);if(!spillSeen.has(key)){spillSeen.add(key);spill.push([key,Math.round(out)]);}}
+ }
+ return {text,panels:panelHits,dangling,spill};
 }
 async function collectSlides(options={}){
  normalizeFonts();

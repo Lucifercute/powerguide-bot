@@ -70,6 +70,10 @@ def slide_issues(result) -> dict:
             add(row['slide'], f'Соединительные линии обрываются в пустоте, свободные концы (x, y): {row["dangling"][:4]}. '
                 'Каждая линия должна идти от узла к узлу; координаты линий бери из той же сетки, что и узлы, '
                 'в одной системе координат (SVG viewBox = размеру схемы).')
+        if row.get('spill'):
+            add(row['slide'], 'Текст выходит за край своей плашки (текст, на сколько px): '
+                + json.dumps(row['spill'][:4], ensure_ascii=False)
+                + '. Дай плашке высоту по содержимому или больше места; кегль не ниже минимума, текст не сокращай.')
     for issue in result.get('layoutIssues', []):
         add(issue['slide'], issue['hint'])
     for issue in result.get('compositionIssues', []):

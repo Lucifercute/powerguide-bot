@@ -94,7 +94,8 @@ class TextLLM:
 
         contents is a prompt string, or a list of parts, e.g. [image Part, prompt].
         A passed usage dict receives token counts and seconds of the successful call."""
-        return await _generate_with_fallback(self.targets, contents, config, lambda r: r.text or None, usage=usage)
+        return await _generate_with_fallback(self.targets, contents, config, lambda r: r.text or None, usage=usage,
+                                             retry_empty=True)
 
     async def upload(self, path: Path, mime_type: str) -> types.Part:
         """Upload a file to the Gemini File API (kept there 48 hours) and return a Part
@@ -134,6 +135,7 @@ async def _generate_with_fallback(
     extract: Callable[[types.GenerateContentResponse], T | None],
     retry_delays: tuple[int, ...] = RETRY_DELAYS,
     usage: dict | None = None,
+    retry_empty: bool = False,
 ) -> tuple[T, str]:
     """Try each model in order with retries; return (extract(response), model name).
 
@@ -168,9 +170,13 @@ async def _generate_with_fallback(
                     usage.update(_usage_dict(response), model=target.name,
                                  seconds=round(time.monotonic() - started, 1))
                 return result, target.name
-            log.warning(
-                "Gemini %s returned an empty result (finish reason: %s)", target.name, _finish_reason(response)
-            )
+            reason = _finish_reason(response)
+            log.warning("Gemini %s returned an empty result (finish reason: %s)", target.name, reason)
+            # A text model sometimes answers nothing with a normal STOP: the same request usually works next time.
+            # Safety blocks and empty images are not retried on the same model.
+            if retry_empty and reason and reason.endswith('STOP') and attempt < len(retry_delays):
+                await asyncio.sleep(retry_delays[attempt])
+                continue
             break
     raise LLMError(
         f"all models failed, last error: {last_error}",
