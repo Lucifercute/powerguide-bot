@@ -6,6 +6,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 
 import img2pdf
 from PIL import Image, ImageDraw
@@ -15,7 +16,7 @@ from pptx.util import Inches
 from bot.db import Database
 from bot.pipeline import PLAN, PICTURE_PLACEMENTS, SOURCE_PICTURES, PicturePlacement, user_image_kind, valid_placements
 from bot.presentation import place_source_pictures
-from bot.source_images import extract
+from bot.source_images import extract, extract_all
 from bot.sources import SourceFile
 from bot.user_images import UserImage
 
@@ -65,6 +66,38 @@ class ExtractTests(unittest.TestCase):
             on_slide = next(p for p in pictures if p.source == 'deck.pptx, слайд 2')
             self.assertEqual((on_slide.width, on_slide.height), (640, 480))
             self.assertEqual(Path(on_slide.path).read_bytes(), big)  # unchanged
+
+    def test_large_picture_made_smaller_and_file_scanned_once(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / 'big.png').write_bytes(photo(3000, 2000, 9))
+            sources = [SimpleNamespace(name='big.png', path=root / 'big.png')]
+            first = extract_all(sources, root / 'out')
+            picture = first.pictures[0]
+            self.assertEqual((picture.width, picture.height), (1500, 1000))
+            with Image.open(picture.path) as image:
+                self.assertEqual(image.size, (1500, 1000))
+            with patch('bot.source_images._pictures_of', side_effect=AssertionError('scanned again')):
+                self.assertEqual(extract_all(sources, root / 'out').pictures, first.pictures)
+
+    def test_limit_counts_distinct_large_pictures_only(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            logo, big_logo = photo(120, 60, 10), photo(600, 400, 11)
+            deck = Presentation()
+            for i in range(6):
+                slide = deck.slides.add_slide(deck.slide_layouts[6])
+                for data in (logo, big_logo, photo(640, 480, 20 + i)):
+                    slide.shapes.add_picture(io.BytesIO(data), Inches(1), Inches(1))
+            deck.save(root / 'deck.pptx')
+            sources = [SimpleNamespace(name='deck.pptx', path=root / 'deck.pptx')]
+            with patch('bot.source_images.MAX_SCANNED', 7):  # 6 photos + the large logo, counted once
+                found = extract_all(sources, root / 'out')
+            self.assertEqual((len(found.pictures), found.unread), (6, 0))
+            self.assertEqual(found.dropped, 2)  # the small logo and the large one repeated on every slide
+            with patch('bot.source_images.MAX_SCANNED', 4):
+                found = extract_all(sources, root / 'other')
+            self.assertEqual((len(found.pictures), found.unread), (3, 3))
 
 
 class PlacementTests(unittest.IsolatedAsyncioTestCase):

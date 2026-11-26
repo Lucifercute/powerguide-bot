@@ -3,7 +3,7 @@ export type Project = Summary & {
   revision: number; stage: string; description: string;
   answers: Record<string, string>; questions: { key: string; text: string }[];
   sources: { position: number; name: string; comment: string }[]; sources_confirmed: boolean; notes: string[];
-  pictures: Picture[]; pictures_hidden: number;
+  pictures: Picture[]; pictures_hidden: {dropped: number; over: number; unread: number};
   slides: { number: number; text: string; title: string; type: string; content: string; missing: string[]; image: string | null; caption: string | null }[];
   job: { id: number; action: string; status: string; progress: string; error: string | null } | null;
   busy: boolean; actions: string[]; backgrounds: { choice: string; url: string }[];

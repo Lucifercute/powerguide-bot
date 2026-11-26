@@ -286,7 +286,9 @@ function Pictures({project,command,upload}: Props & Upload) {
       {p.own ? <button type="button" className="text-button danger" onClick={() => void command('delete_picture', {picture: p.key})}>Убрать</button>
         : <label className="switch"><input type="checkbox" checked={p.use} onChange={e => void command('toggle_picture', {picture: p.key, use: e.currentTarget.checked})}/><i aria-hidden="true"/>{p.use ? 'использовать' : 'не использовать'}</label>}
     </figure>)}</div>}
-    {project.pictures_hidden > 0 && <p className="hint">Не показаны {project.pictures_hidden} мелких, однотонных и повторяющихся изображений: логотипы в колонтитулах, иконки, полосы.</p>}
+    {!!project.pictures_hidden.over && <p className="hint">Ещё {project.pictures_hidden.over} подходящих не поместились: показаны {found.length} самых крупных. Нужное можно добавить ниже как своё изображение.</p>}
+    {!!project.pictures_hidden.unread && <p className="hint">В материалах очень много изображений: {project.pictures_hidden.unread} крупных не просмотрены.</p>}
+    {!!project.pictures_hidden.dropped && <p className="hint">Отсеяно {project.pictures_hidden.dropped}: мелкие, однотонные и повторяющиеся — логотипы в колонтитулах, иконки, полосы.</p>}
     <label className="upload-box">＋ Добавить свои фото и изображения<small>Не обязательно к конкретному слайду — распределим сами. JPG, PNG или WebP, до 10 МБ</small><input type="file" multiple accept="image/jpeg,image/png,image/webp" onChange={e => { void upload('picture', e.currentTarget.files); e.currentTarget.value=''; }}/></label>
   </section>;
 }

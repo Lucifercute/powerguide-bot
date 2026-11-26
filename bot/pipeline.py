@@ -54,7 +54,7 @@ SOURCE_PICTURES = "source_pictures"  # artifact: JSON list of SourcePicture take
 PICTURE_PLACEMENTS = "picture_placements"  # artifact: JSON of the model's placements; marks the stage done
 # The pictures are taken out on step 1, when a file is added or removed, so the user sees them there.
 SOURCE_PICTURES_FOR = "source_pictures_for"  # artifact: which source files SOURCE_PICTURES came from
-SOURCE_PICTURES_HIDDEN = "source_pictures_hidden"  # artifact: how many were dropped as small or repeated
+SOURCE_PICTURES_HIDDEN = "source_pictures_hidden"  # artifact: JSON {dropped, over, unread}: how many are not shown and why
 SOURCE_PICTURES_OFF = "source_pictures_off"  # artifact: JSON list of SourcePicture.key the user turned off
 OWN_PICTURES = "own_pictures"  # artifact: JSON list of SourcePicture the user added on step 1, for any slide
 MAX_OWN_PICTURES = 10

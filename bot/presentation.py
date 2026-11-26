@@ -4,11 +4,10 @@ from pathlib import Path
 
 import asyncio
 import logging
-import secrets
 import shutil
 
 from bot.llm import LLMError
-from bot.source_images import MAX_PICTURES, SourcePicture, extract_counted
+from bot.source_images import MAX_PICTURES, Extracted, SourcePicture, extract_all, file_folder
 from bot.user_images import UserImage
 from bot.plan import plan_slides
 from bot.pipeline import (
@@ -61,26 +60,36 @@ def pictures_folder(session_dir: Path) -> Path:
     return session_dir / 'source-pictures'
 
 
+_refreshing: dict[int, asyncio.Lock] = {}
+
+
 async def refresh_source_pictures(db, sid, session_dir: Path) -> None:
-    """Take the pictures out of the source files again if the files changed since the last time
-    (one added or removed): the user sees them on step 1 and turns off what should not be used.
-    Each run writes a new folder; the previous ones are removed after the new list is saved."""
-    sources = await db.get_source_files(sid)
-    artifacts = await db.get_artifacts(sid)
-    if SOURCE_PICTURES in artifacts and artifacts.get(SOURCE_PICTURES_FOR) == _signature(sources):
-        return
-    root = pictures_folder(session_dir)
-    folder = root / secrets.token_hex(8)
-    pictures, hidden = await asyncio.to_thread(extract_counted, sources, folder) if sources else ([], 0)
-    if _signature(await db.get_source_files(sid)) != _signature(sources):
-        shutil.rmtree(folder, ignore_errors=True)  # the files changed meanwhile: that run saves its own list
-        return
-    await db.save_artifact(sid, SOURCE_PICTURES, json.dumps([p.to_dict() for p in pictures], ensure_ascii=False), 'code')
-    await db.save_artifact(sid, SOURCE_PICTURES_HIDDEN, str(hidden), 'code')
-    await db.save_artifact(sid, SOURCE_PICTURES_FOR, _signature(sources), 'code')
-    for old in root.iterdir() if root.is_dir() else ():
-        if old.is_dir() and old != folder:
-            shutil.rmtree(old, ignore_errors=True)
+    """Put the pictures of the source files together again if the files changed since the last
+    time (one added or removed): the user sees them on step 1 and turns off what should not be used.
+    Each file is scanned once into its own folder; a removed file's folder is removed."""
+    async with _refreshing.setdefault(sid, asyncio.Lock()):  # two uploads at once: one after another
+        sources = await db.get_source_files(sid)
+        artifacts = await db.get_artifacts(sid)
+        if SOURCE_PICTURES in artifacts and artifacts.get(SOURCE_PICTURES_FOR) == _signature(sources):
+            return
+        root = pictures_folder(session_dir)
+        found = await asyncio.to_thread(extract_all, sources, root) if sources else Extracted([], 0, 0, 0)
+        if _signature(await db.get_source_files(sid)) != _signature(sources):
+            return  # the files changed meanwhile: the run for them saves its own list
+        await db.save_artifact(sid, SOURCE_PICTURES, json.dumps([p.to_dict() for p in found.pictures], ensure_ascii=False), 'code')
+        await db.save_artifact(sid, SOURCE_PICTURES_HIDDEN, json.dumps(
+            {'dropped': found.dropped, 'over': found.over, 'unread': found.unread}), 'code')
+        await db.save_artifact(sid, SOURCE_PICTURES_FOR, _signature(sources), 'code')
+        keep = {file_folder(root, s.path) for s in sources if Path(s.path).is_file()}
+        for old in root.iterdir() if root.is_dir() else ():
+            if old.is_dir() and old not in keep:
+                shutil.rmtree(old, ignore_errors=True)
+
+
+def hidden_pictures(artifacts) -> dict:
+    """How many pictures of the sources are not shown, and why (a number alone before 26.11.2026)."""
+    value = json.loads(artifacts.get(SOURCE_PICTURES_HIDDEN) or '0')
+    return value if isinstance(value, dict) else {'dropped': value, 'over': 0, 'unread': 0}
 
 
 async def place_source_pictures(db, pipeline, sid, progress):

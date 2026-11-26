@@ -3,20 +3,29 @@
 The code takes them out of PDF, Word and PowerPoint files (and image files sent as sources),
 and drops what is not a picture for a slide: small images, icons, thin lines and banners, flat
 fills, duplicates, and anything repeated on many pages (logos, headers, page backgrounds).
-Which of the remaining pictures go on which slides, the model decides after the plan; the
-pictures themselves are never changed.
+Which of the remaining pictures go on which slides, the model decides after the plan.
+A picture is only made smaller (shorter side MAX_SHORT_SIDE: enough for a full slide) and turned
+upright by its EXIF tag; nothing else in it changes.
+
+Each source file is scanned once: scan_file() keeps its result in the file's own folder, and
+merge() puts the files together (duplicates across files, the limit) without opening a picture.
+At most MAX_SCANNED pictures are looked at in all the files together. Only distinct large ones
+count: a logo repeated on every page is the same bytes (counted once), and an icon is too small
+(dropped by the size in its header, before it is decoded).
 """
 
 import hashlib
 import io
+import json
 import logging
+import os
 import re
 import zipfile
 from dataclasses import asdict, dataclass
 from pathlib import Path, PurePosixPath
 
 from PIL import Image as PILImage
-from PIL import ImageStat
+from PIL import ImageOps, ImageStat
 
 log = logging.getLogger(__name__)
 
@@ -26,10 +35,13 @@ MAX_RATIO = 4.0  # longer side / shorter side: past it a line, a strip or a bann
 MIN_SPREAD = 12  # brightness standard deviation: below it a flat fill
 REPEATED_ON = 3  # the same picture on this many pages or slides is a logo or a page decoration
 MAX_PICTURES = 20  # the model looks at all of them: the largest are kept
+MAX_SCANNED = 300  # distinct large pictures looked at in all the files: bounds the time of a huge file
 MAX_PIXELS = 40_000_000
+MAX_SHORT_SIDE = 1000  # px: a larger picture is made smaller on extraction
 _ZIP_MEDIA = re.compile(r"^(word|ppt|xl)/media/[^/]+\.(png|jpe?g|gif|bmp|tiff?|webp)$", re.IGNORECASE)
 _SLIDE_RELS = re.compile(r"^ppt/slides/_rels/slide(\d+)\.xml\.rels$")
 _TARGET = re.compile(r'Target="([^"]+)"')
+_INDEX = "index.json"
 
 
 @dataclass(frozen=True)
@@ -47,53 +59,123 @@ class SourcePicture:
         return asdict(self)
 
 
-@dataclass
-class _Found:
-    data: bytes
-    place: str  # "стр. 3", "слайд 2" or ""
-    pages: set
-    key: str
+@dataclass(frozen=True)
+class Extracted:
+    pictures: list[SourcePicture]
+    dropped: int  # small, flat, thin or repeated: not for a slide
+    over: int  # good for a slide but past MAX_PICTURES (the largest are kept)
+    unread: int  # large pictures not looked at: past MAX_SCANNED
+
+
+def file_folder(root: Path, path) -> Path:
+    """Folder of one source file's pictures: another file (or the same name uploaded again) gets another."""
+    stat = os.stat(path)
+    return root / hashlib.sha1(f"{path}|{stat.st_size}|{stat.st_mtime_ns}".encode()).hexdigest()[:16]
 
 
 def extract(sources, folder: Path) -> list[SourcePicture]:
     """Pictures for slides from the source files, saved to folder. Never raises on a bad file."""
-    return extract_counted(sources, folder)[0]
+    return extract_all(sources, folder).pictures
 
 
-def extract_counted(sources, folder: Path) -> tuple[list[SourcePicture], int]:
-    """extract(), and how many pictures were dropped as small, repeated or decorative
-    (the user sees the number: nothing is lost without a word)."""
-    found: dict[str, _Found] = {}  # by content hash: the same picture twice is one picture
+def extract_all(sources, root: Path) -> Extracted:
+    """All the source files in order, each kept in its own folder under root (scanned only once)."""
+    scans, used = [], 0
     for source in sources:
-        try:
-            for data, page in _pictures_of(Path(source.path)):
-                key = _fingerprint(data)
-                if key is None:
-                    continue
-                place = f"{source.name}, {page}" if page else source.name
-                if key in found:
-                    found[key].pages.add((source.name, page))
-                else:
-                    found[key] = _Found(data, place, {(source.name, page)}, key)
-        except Exception as error:  # a broken or unusual file only loses its pictures
-            log.warning("No pictures taken from %s: %s", source.name, error)
-    kept = []
-    for item in found.values():
-        if len(item.pages) >= REPEATED_ON:
-            continue
-        size = _usable(item.data)
-        if size:
-            kept.append((size, item))
-    kept.sort(key=lambda pair: pair[0][0] * pair[0][1], reverse=True)
+        scan = scan_file(Path(source.path), source.name, file_folder(root, source.path), MAX_SCANNED - used)
+        used += scan["scanned"]
+        scans.append((source.name, scan))
+    return merge(scans)
+
+
+def scan_file(path: Path, name: str, folder: Path, budget: int = MAX_SCANNED) -> dict:
+    """The pictures of one source file: the ones fit for a slide saved to folder (made smaller),
+    the others only counted. Looks at no more than budget distinct large pictures.
+    Kept in folder/index.json: the next call reads it unless it now may look at more."""
+    index = folder / _INDEX
+    try:
+        kept = json.loads(index.read_text(encoding="utf-8"))
+        if not kept["unread"] or budget <= kept["budget"]:
+            return kept | {"folder": str(folder)}
+    except (OSError, ValueError, KeyError):
+        pass
+    budget = max(budget, 0)
+    by_bytes: dict[str, str | None] = {}  # the same bytes again (a logo on each page) are not decoded again
+    seen: dict[str, dict] = {}  # by look: the same picture re-encoded is one picture
+    small = unread = scanned = 0
+    try:
+        for data, page in _pictures_of(path):
+            raw = hashlib.sha1(data).hexdigest()
+            if raw in by_bytes:
+                if by_bytes[raw]:
+                    seen[by_bytes[raw]]["pages"].append(page)
+                continue
+            by_bytes[raw] = None
+            if not _large(data):
+                small += 1
+                continue
+            if scanned >= budget:
+                unread += 1
+                continue
+            scanned += 1
+            key = _fingerprint(data)
+            if key is None:
+                small += 1
+            elif key in seen:
+                seen[key]["pages"].append(page)
+                by_bytes[raw] = key
+            else:
+                seen[key] = {"pages": [page], "data": data}
+                by_bytes[raw] = key
+    except Exception as error:  # a broken or unusual file only loses its pictures
+        log.warning("No pictures taken from %s: %s", name, error)
     folder.mkdir(parents=True, exist_ok=True)
+    items = []
+    for i, (key, item) in enumerate(seen.items(), start=1):
+        entry = {"key": key, "pages": item["pages"]}
+        if len(set(item["pages"])) < REPEATED_ON:
+            try:
+                size = _usable(item["data"])
+                if size:
+                    data, suffix, width, height = for_slide(item["data"])
+                    (folder / f"p{i}{suffix}").write_bytes(data)
+                    entry.update(file=f"p{i}{suffix}", width=width, height=height, area=size[0] * size[1])
+            except Exception as error:
+                log.warning("Picture %d of %s skipped: %s", i, name, error)
+        items.append(entry)
+    result = {"items": items, "small": small, "scanned": scanned, "unread": unread, "budget": budget}
+    temporary = folder / (_INDEX + ".tmp")
+    temporary.write_text(json.dumps(result, ensure_ascii=False), encoding="utf-8")
+    temporary.replace(index)
+    return result | {"folder": str(folder)}
+
+
+def merge(scans) -> Extracted:
+    """(file name, scan_file() result) of each source in order → the pictures for the slides."""
+    found: dict[str, dict] = {}
+    for name, scan in scans:
+        for entry in scan["items"]:
+            pages = {(name, page) for page in entry["pages"]}
+            if entry["key"] not in found:
+                found[entry["key"]] = {"pages": pages, "entry": entry, "name": name, "folder": scan["folder"]}
+                continue
+            item = found[entry["key"]]
+            item["pages"] |= pages
+            if "file" not in item["entry"] and "file" in entry:
+                item.update(entry=entry, name=name, folder=scan["folder"])
+    good = [item for item in found.values() if "file" in item["entry"] and len(item["pages"]) < REPEATED_ON]
+    good.sort(key=lambda item: item["entry"]["area"], reverse=True)
     pictures = []
-    for i, ((width, height), item) in enumerate(kept[:MAX_PICTURES], start=1):
-        data, suffix = _as_jpeg_or_png(item.data)
-        path = folder / f"p{i}{suffix}"
-        path.write_bytes(data)
-        pictures.append(SourcePicture(f"p{i}", str(path), width, height, item.place, item.key[:16]))
-    log.info("Source pictures: %d found, %d kept", len(found), len(pictures))
-    return pictures, len(found) - len(pictures)
+    for i, item in enumerate(good[:MAX_PICTURES], start=1):
+        entry = item["entry"]
+        page = entry["pages"][0]
+        place = f"{item['name']}, {page}" if page else item["name"]
+        pictures.append(SourcePicture(f"p{i}", str(Path(item["folder"]) / entry["file"]), entry["width"],
+                                      entry["height"], place, entry["key"][:16]))
+    dropped = len(found) - len(good) + sum(scan["small"] for _, scan in scans)
+    unread = sum(scan["unread"] for _, scan in scans)
+    log.info("Source pictures: %d kept, %d dropped, %d unread", len(pictures), dropped, unread)
+    return Extracted(pictures, dropped, max(0, len(good) - MAX_PICTURES), unread)
 
 
 def _pictures_of(path: Path):
@@ -110,15 +192,25 @@ def _pictures_of(path: Path):
 def _pdf(path: Path):
     import pikepdf  # comes with img2pdf
 
+    taken: dict = {}  # the same image object on many pages (a logo) is taken out once
     with pikepdf.open(path) as pdf:
         for number, page in enumerate(pdf.pages, start=1):
             for image in page.get_images().values():  # also images inside form XObjects
                 try:
-                    picture = pikepdf.PdfImage(image)
-                    if picture.width * picture.height > MAX_PIXELS:
+                    shared = image.objgen != (0, 0)  # (0, 0): an inline image, not shared
+                    if shared and image.objgen in taken:
+                        if taken[image.objgen] is not None:
+                            yield taken[image.objgen], f"стр. {number}"
                         continue
+                    if shared:
+                        taken[image.objgen] = None
+                    picture = pikepdf.PdfImage(image)
+                    if picture.width * picture.height > MAX_PIXELS or min(picture.width, picture.height) < MIN_SIDE:
+                        continue  # too large to open, or an icon: not taken out at all
                     out = io.BytesIO()
                     picture.extract_to(stream=out)  # JPEG stays the original JPEG
+                    if shared:
+                        taken[image.objgen] = out.getvalue()
                     yield out.getvalue(), f"стр. {number}"
                 except Exception:  # masks, unusual color spaces: skipped
                     continue
@@ -143,12 +235,23 @@ def _office(path: Path):
                 yield data, f"слайд {n}"
 
 
+def _large(data: bytes) -> bool:
+    """Large enough for a slide by the size in the header (the picture is not decoded)."""
+    try:
+        with PILImage.open(io.BytesIO(data)) as image:
+            width, height = image.size
+    except Exception:
+        return False
+    return min(width, height) >= MIN_SIDE and width * height >= MIN_PIXELS and width * height <= MAX_PIXELS
+
+
 def _fingerprint(data: bytes) -> str | None:
     """Hash of the picture's look (8×8 brightness), so the same picture re-encoded is one."""
     try:
         with PILImage.open(io.BytesIO(data)) as image:
             if image.width * image.height > MAX_PIXELS:
                 return None
+            image.draft("L", (64, 64))  # JPEG: decoded already small, much faster
             small = image.convert("L").resize((8, 8), PILImage.BILINEAR)
             values = list(small.tobytes())
     except Exception:
@@ -166,18 +269,31 @@ def _usable(data: bytes) -> tuple[int, int] | None:
             return None
         if max(width, height) / min(width, height) > MAX_RATIO:
             return None
+        image.draft("L", (128, 128))
         if ImageStat.Stat(image.convert("L").resize((64, 64))).stddev[0] < MIN_SPREAD:
             return None
     return width, height
 
 
-def _as_jpeg_or_png(data: bytes) -> tuple[bytes, str]:
-    """JPEG and PNG as they are; other formats (GIF, BMP, TIFF, WebP) converted to PNG losslessly."""
+def for_slide(data: bytes) -> tuple[bytes, str, int, int]:
+    """(bytes, suffix, width, height) of the picture to keep: made upright and no larger than
+    MAX_SHORT_SIDE on the shorter side. JPEG and PNG that need neither stay as they are;
+    other formats (GIF, BMP, TIFF, WebP) become PNG losslessly."""
     with PILImage.open(io.BytesIO(data)) as image:
-        if image.format in ("JPEG", "MPO"):
-            return data, ".jpg"
-        if image.format == "PNG":
-            return data, ".png"
+        kind = image.format
+        upright = image.getexif().get(0x0112, 1) in (0, 1)
+        if upright and min(image.size) <= MAX_SHORT_SIDE and kind in ("JPEG", "MPO", "PNG"):
+            return data, ".png" if kind == "PNG" else ".jpg", *image.size
+        if kind in ("JPEG", "MPO"):  # decoded at a reduced scale when the picture is much larger
+            image.draft("RGB", (MAX_SHORT_SIDE * 2, MAX_SHORT_SIDE * 2))
+        image = ImageOps.exif_transpose(image)
+        scale = MAX_SHORT_SIDE / min(image.size)
+        if scale < 1:
+            image = image.resize((round(image.width * scale), round(image.height * scale)), PILImage.LANCZOS)
         out = io.BytesIO()
-        image.convert("RGBA" if "A" in image.getbands() else "RGB").save(out, format="PNG")
-        return out.getvalue(), ".png"
+        if kind in ("JPEG", "MPO"):
+            image.convert("RGB").save(out, format="JPEG", quality=90)
+            return out.getvalue(), ".jpg", *image.size
+        has_alpha = "A" in image.getbands() or "transparency" in image.info
+        image.convert("RGBA" if has_alpha else "RGB").save(out, format="PNG")
+        return out.getvalue(), ".png", *image.size

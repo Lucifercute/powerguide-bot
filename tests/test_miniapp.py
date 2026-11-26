@@ -315,7 +315,8 @@ class MiniAppTests(unittest.IsolatedAsyncioTestCase):
         own=p['pictures'][0]; self.assertTrue(own['own'] and own['use']); self.assertIn('IMG_1.png',own['source'])
         p=await self.command(p,'delete_picture',picture=own['key'])
         self.assertFalse(any(x['own'] for x in p['pictures']))
-        p=await send('picture','IMG_2.png',photo(800,600,11))
+        p=await send('picture','IMG_2.png',photo(2400,1800,11))
+        self.assertEqual([(x['width'],x['height']) for x in p['pictures'] if x['own']],[(1333,1000)])  # made smaller
         p=await self.command(p,'delete_source',source_position=3)  # pictures taken out again, the choice kept
         self.assertEqual([(x['source'],x['use']) for x in p['pictures'] if not x['own']],[('a.png',False),('b.png',True)])
         seen=[]

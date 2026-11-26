@@ -24,7 +24,8 @@ from bot.pipeline import (
     user_image_kind, slide_kind,
     SOURCE_PICTURES, SOURCE_PICTURES_HIDDEN, SOURCE_PICTURES_OFF, OWN_PICTURES, MAX_OWN_PICTURES,
 )
-from bot.presentation import refresh_source_pictures, load_pictures, turned_off
+from bot.source_images import for_slide
+from bot.presentation import refresh_source_pictures, load_pictures, turned_off, hidden_pictures
 from bot.source_images import SourcePicture
 from bot.plan import plan_slides, parse_slide_edit, replace_slide, missing_data, slide_fields, compose_slide, SLIDE_TYPES
 from bot.presets import PresetStore
@@ -263,7 +264,7 @@ def create_app(settings: WebSettings | None = None):
             'answers': await db.get_answers(sid), 'questions': [{'key': q.key, 'text': q.text} for q in QuestionBank(settings.questions_path).load().questions],
             'sources': [{'position': f.position, 'name': f.name, 'comment': f.comment} for f in sources],
             'sources_confirmed': a.get(SOURCES_CONFIRMED) == str(len(sources)),
-            'pictures': pictures, 'pictures_hidden': int(a.get(SOURCE_PICTURES_HIDDEN) or 0),
+            'pictures': pictures, 'pictures_hidden': hidden_pictures(a),
             'slides': [{'number': n, 'text': text, **vars(slide_fields(text)), 'missing': missing.get(n, []),
                         'image': root+f'/assets/{user_image_kind(n)}' if user_image_kind(n) in a else None,
                         'caption': UserImage.from_json(a[user_image_kind(n)]).caption if user_image_kind(n) in a else ''} for n, text in slides.items()],
@@ -503,6 +504,8 @@ def create_app(settings: WebSettings | None = None):
             path = source.path
         else:
             dimensions, suffix = await asyncio.to_thread(inspect_image, data)
+            if kind == 'picture':  # like the pictures taken from the sources: shorter side at most 1000 px
+                data, suffix, *dimensions = await asyncio.to_thread(for_slide, data)
             target = folder / 'own-pictures' if kind == 'picture' else folder
             target.mkdir(parents=True, exist_ok=True)
             path = target / (secrets.token_hex(16)+suffix)
