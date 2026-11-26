@@ -60,6 +60,46 @@ class SourcePicture:
         return asdict(self)
 
 
+_PLACE = re.compile(r"^(.*?)(, (?:стр|слайд)\.? \d+)?$", re.DOTALL)
+_DATE = re.compile(r"^\d{4}[-_.]\d{1,2}[-_.]\d{1,2}[-_ ]*")
+MAX_SHOWN_NAME = 40  # characters of a file name shown to the user
+
+
+def short_name(name: str, limit: int = MAX_SHOWN_NAME) -> str:
+    """A file name for the user to recognise. A long one: a leading date dropped, «_» as spaces,
+    cut in the middle on word boundaries; the extension stays. A short one stays as it is."""
+    stem, dot, suffix = name.rpartition(".")
+    if not dot or len(suffix) > 5:
+        stem, suffix = name, ""
+    if len(stem) <= limit:  # a short name is shown as it is
+        return name
+    stem = _DATE.sub("", stem) or stem
+    stem = " ".join(stem.replace("_", " ").split())
+    ext = f".{suffix}" if suffix else ""
+    if len(stem) > limit:
+        words, head, tail = stem.split(" "), [], []
+        while words and len(" ".join(head + words[:1])) <= limit * 3 // 5:
+            head.append(words.pop(0))
+        while words and len(" ".join(words[-1:] + tail)) <= limit - len(" ".join(head)) - 1:
+            tail.insert(0, words.pop())
+        if not head:  # one long word
+            stem = stem[: limit * 3 // 5] + "…" + stem[-(limit * 2 // 5) :]
+        else:
+            stem = " ".join(head) + "…" + (" " + " ".join(tail) if tail else "")
+    return stem + ext
+
+
+def short_source(source: str | None) -> str | None:
+    """SourcePicture.source for the user: the file name shortened, the page or slide kept;
+    «ваше изображение «…»» keeps its words. The model gets the full one."""
+    if not source:
+        return source
+    if source.startswith("ваше изображение «") and source.endswith("»"):
+        return f"ваше изображение «{short_name(source[18:-1])}»"
+    name, place = _PLACE.match(source).groups()
+    return short_name(name) + (place or "")
+
+
 @dataclass(frozen=True)
 class Extracted:
     pictures: list[SourcePicture]

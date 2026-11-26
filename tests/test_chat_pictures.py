@@ -40,6 +40,15 @@ class NumbersTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 handlers.parse_numbers(wrong, 6)
 
+    def test_long_file_name_shortened_page_kept(self):
+        from bot.source_images import short_source
+        self.assertEqual(short_source('2026_11_27_тест_бота_KIA_1_Soul_2014_презентация_для_прессы.pptx, слайд 20'),
+                         'тест бота KIA 1 Soul… для прессы.pptx, слайд 20')
+        self.assertEqual(short_source('IMG_4821.jpg'), 'IMG_4821.jpg')  # short: as it is
+        self.assertEqual(short_source('Каталог-2026.pdf, стр. 3'), 'Каталог-2026.pdf, стр. 3')
+        self.assertTrue(short_source('ваше изображение «' + 'а' * 60 + '.jpg»').endswith('.jpg»'))
+        self.assertLessEqual(len(short_source('Б' * 80 + '.png, стр. 2')), 50)
+
     def test_set_is_six_with_own_first(self):
         self.assertEqual(MAX_PICTURES, 6)
         own = [SourcePicture(f'u{i}', f'u{i}.jpg', 10, 10, 'ваше', f'u{i}') for i in range(2)]

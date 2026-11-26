@@ -80,6 +80,7 @@ from bot.sources import (
     extract_text,
 )
 from bot.questions import Question, QuestionBank, Survey
+from bot.source_images import short_source
 from bot.user_images import MAX_CAPTION_CHARS, UserImage
 
 from bot.runtime import _running, load_user_images, save_image, load_image, session_ratio
@@ -743,7 +744,7 @@ def picture_line(image: UserImage, album_number: int | None, photo: bool = False
     or «Ваше фото» for a photo sent for this slide; the caption; why the model put it here."""
     if image.source:
         number = f" {album_number}" if album_number else ""
-        line = f"Изображение{number} ({escape(image.source)})"
+        line = f"Изображение{number} ({escape(short_source(image.source))})"
     else:
         line = "Ваше фото"
     line = ("📷 На весь слайд: " if photo else "📎 ") + line

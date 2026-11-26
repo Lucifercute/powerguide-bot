@@ -29,6 +29,7 @@ from bot.source_images import for_slide
 from bot.presentation import (refresh_source_pictures, load_pictures, turned_off, hidden_pictures, pool, picture_set, use_picture,
                               move_slide, add_photo_slide, remove_photo_slide)
 import dataclasses
+from bot.source_images import short_source
 from bot.source_images import SourcePicture
 from bot.plan import (plan_slides, parse_slide_edit, replace_slide, missing_data, slide_fields, compose_slide, SLIDE_TYPES,
                       MAX_PHOTO_SLIDES, photo_numbers)
@@ -260,7 +261,7 @@ def create_app(settings: WebSettings | None = None):
                 previews.append({'number': n, 'url': root+f'/assets/{slide_kind(n)}'})
         sources = await db.get_source_files(sid)
         off = turned_off(a)
-        pictures = [{'key': pic.key, 'url': root+f'/pictures/{pic.key}', 'source': pic.source, 'width': pic.width,
+        pictures = [{'key': pic.key, 'url': root+f'/pictures/{pic.key}', 'source': short_source(pic.source), 'width': pic.width,
                      'height': pic.height, 'own': own, 'use': own or pic.key not in off}
                     for own, group in zip((True, False), picture_set(a))
                     for pic in group if pic.key]
@@ -274,7 +275,7 @@ def create_app(settings: WebSettings | None = None):
             # The address names the slide, not the picture: the version makes the browser load the new one
             # after a slide is moved or its picture replaced.
             version = hashlib.sha1(image.path.encode()).hexdigest()[:10]
-            return {'image': root+f'/assets/{user_image_kind(n)}?v={version}', 'caption': image.caption or '', 'source': image.source,
+            return {'image': root+f'/assets/{user_image_kind(n)}?v={version}', 'caption': image.caption or '', 'source': short_source(image.source),
                     'fit': image.fit, 'reason': image.reason, 'picture': by_path.get(image.path),
                     'width': image.width, 'height': image.height}
         return {
