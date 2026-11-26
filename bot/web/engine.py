@@ -19,6 +19,7 @@ class PresentationEngine:
             return
         if action == 'analyze':
             await progress('Изучаю описание и исходные материалы…')
+            await presentation.choose_source_pictures(db, pipeline, sid)  # by the topic, before the plan
             found, model = await presentation.analyze_survey(db, self.bank, pipeline, sid)
             questions = self.bank.load().questions
             for q in questions:

@@ -1,4 +1,5 @@
 """Presentation operations shared by Telegram and HTTP; no transport objects."""
+import hashlib
 import json
 from pathlib import Path
 
@@ -13,7 +14,7 @@ import dataclasses
 
 from bot.plan import MAX_PHOTO_SLIDES, PHOTO_TYPE, photo_numbers, photo_slide, plan_slides, reorder, slide_fields
 from bot.pipeline import (
-    PLAN, SOURCE_PICTURES, PICTURE_PLACEMENTS, SOURCE_PICTURES_FOR, SOURCE_PICTURES_HIDDEN,
+    PLAN, SOURCE_PICTURES, SOURCE_PICTURES_CHOSEN, PICTURE_PLACEMENTS, SOURCE_PICTURES_FOR, SOURCE_PICTURES_HIDDEN,
     SOURCE_PICTURES_OFF, OWN_PICTURES, user_image_kind,
     ASKED_QUESTIONS, DESCRIPTION, SOURCES_NOTE, SOURCES, STEPS, DATA, TZ,
     RESEARCH_ANSWER_KEY, search_declined, BACKGROUND_FIELDS, STYLE_REF, BACKGROUND,
@@ -51,10 +52,52 @@ def load_pictures(text: str | None) -> list[SourcePicture]:
 
 
 def picture_set(artifacts) -> tuple[list[SourcePicture], list[SourcePicture]]:
-    """(the user's own, found in the sources) pictures of step 1: at most MAX_PICTURES together,
-    the user's own first; the found ones past it are counted in hidden_pictures()['over']."""
+    """(the user's own, found in the sources) pictures of step 1 that go to the model for the
+    plan: at most MAX_PICTURES together, the user's own first. The found ones: chosen by meaning
+    (choose_source_pictures), until then the largest of the candidates."""
     own = load_pictures(artifacts.get(OWN_PICTURES))[:MAX_PICTURES]
-    return own, load_pictures(artifacts.get(SOURCE_PICTURES))[:MAX_PICTURES - len(own)]
+    candidates = load_pictures(artifacts.get(SOURCE_PICTURES))
+    chosen = json.loads(artifacts.get(SOURCE_PICTURES_CHOSEN) or 'null')
+    if chosen is not None:
+        by_key = {p.key: p for p in candidates}
+        candidates = [by_key[k] for k in chosen['keys'] if k in by_key]
+    return own, candidates[:MAX_PICTURES - len(own)]
+
+
+def all_pictures(artifacts) -> list[SourcePicture]:
+    """Every picture that may be put on a slide by hand: the user's own and all the candidates."""
+    return load_pictures(artifacts.get(OWN_PICTURES)) + load_pictures(artifacts.get(SOURCE_PICTURES))
+
+
+def _choice_for(artifacts) -> str:
+    """What a choice by meaning depends on: the files, the description and the user's own pictures."""
+    own = ','.join(p.key for p in load_pictures(artifacts.get(OWN_PICTURES)))
+    text = '\n'.join((artifacts.get(SOURCE_PICTURES_FOR) or '', artifacts.get(DESCRIPTION) or '',
+                      artifacts.get(SOURCES_NOTE) or '', own))
+    return hashlib.sha1(text.encode()).hexdigest()
+
+
+async def choose_source_pictures(db, pipeline, sid) -> None:
+    """The found pictures that fit the topic, chosen by the model from the candidates: as many as
+    the user's own leave room for. Done again only if the files, the description or the user's
+    own pictures changed. No description, or the model failed: the largest are kept."""
+    artifacts = await db.get_artifacts(sid)
+    candidates = load_pictures(artifacts.get(SOURCE_PICTURES))
+    room = MAX_PICTURES - len(load_pictures(artifacts.get(OWN_PICTURES))[:MAX_PICTURES])
+    done = json.loads(artifacts.get(SOURCE_PICTURES_CHOSEN) or 'null')
+    if not candidates or (done and done['for'] == _choice_for(artifacts)):
+        return
+    keys = [p.key for p in candidates][:room]
+    description = (artifacts.get(DESCRIPTION) or '').strip()
+    choose = getattr(pipeline, 'choose_pictures', None)  # absent in some test stand-ins
+    if len(candidates) > room > 0 and description and choose:
+        try:
+            ids = await choose(description, (artifacts.get(SOURCES_NOTE) or '').strip(), candidates, room)
+            by_id = {p.id: p.key for p in candidates}
+            keys = [by_id[i] for i in ids] or keys
+        except (LLMError, OSError) as e:
+            logging.getLogger(__name__).warning('Pictures not chosen by meaning in session %s: %s', sid, e)
+    await db.save_artifact(sid, SOURCE_PICTURES_CHOSEN, json.dumps({'for': _choice_for(artifacts), 'keys': keys}), 'auto')
 
 
 def pool(artifacts) -> list[SourcePicture]:
@@ -69,7 +112,7 @@ async def use_picture(db, sid, number: int, key: str, fit: str | None = None) ->
     a = await db.get_artifacts(sid)
     if number not in plan_slides(a[PLAN.kind]):
         raise ValueError('Слайд не найден')
-    picture = next((pic for pic in pool(a) if pic.key == key), None)
+    picture = next((pic for pic in all_pictures(a) if pic.key == key), None)
     if picture is None:
         raise ValueError('Изображение не найдено')
     photos = photo_numbers(a[PLAN.kind])
@@ -133,7 +176,7 @@ def hidden_pictures(artifacts) -> dict:
     value = json.loads(artifacts.get(SOURCE_PICTURES_HIDDEN) or '0')
     value = value if isinstance(value, dict) else {'dropped': value, 'over': 0, 'unread': 0}
     cut = len(load_pictures(artifacts.get(SOURCE_PICTURES))) - len(picture_set(artifacts)[1])
-    return value | {'over': value['over'] + cut}  # the user's own took the places of found ones
+    return value | {'over': value['over'] + cut}  # not chosen, or their places taken by the user's own
 
 
 async def place_source_pictures(db, pipeline, sid, progress):
@@ -147,7 +190,8 @@ async def place_source_pictures(db, pipeline, sid, progress):
     sources = await db.get_source_files(sid)
     if sources:  # the chat takes them out only now; the Mini App did it on step 1
         await refresh_source_pictures(db, sid, Path(sources[0].path).parent.parent)
-        artifacts = await db.get_artifacts(sid)
+    await choose_source_pictures(db, pipeline, sid)
+    artifacts = await db.get_artifacts(sid)
     off = turned_off(artifacts)
     pictures = [p for p in pool(artifacts)
                 if not (p.key and p.key in off)][:MAX_PICTURES]

@@ -45,6 +45,7 @@ from bot.pipeline import (
     SKIPPED_ANSWER,
     SOURCES,
     SOURCES_NOTE,
+    SOURCE_PICTURES,
     SOURCE_PICTURES_OFF,
     STEPS,
     STYLE,
@@ -80,7 +81,7 @@ from bot.sources import (
     extract_text,
 )
 from bot.questions import Question, QuestionBank, Survey
-from bot.source_images import short_source
+from bot.source_images import MAX_PICTURES, short_source
 from bot.user_images import MAX_CAPTION_CHARS, UserImage
 
 from bot.runtime import _running, load_user_images, save_image, load_image, session_ratio
@@ -635,7 +636,7 @@ async def show_album(message: Message, db: Database, session_id: int) -> list:
     return pictures
 
 
-async def offer_pictures(message: Message, db: Database, session_id: int) -> bool:
+async def offer_pictures(message: Message, db: Database, pipeline: Pipeline, session_id: int) -> bool:
     """After the files step: take the pictures out of the files, send them and ask which to use.
     False if there are none (or taking them out failed): the survey goes on."""
     sources = await db.get_source_files(session_id)
@@ -644,6 +645,10 @@ async def offer_pictures(message: Message, db: Database, session_id: int) -> boo
     await message.bot.send_chat_action(message.chat.id, ChatAction.TYPING)
     try:
         await presentation.refresh_source_pictures(db, session_id, Path(sources[0].path).parent.parent)
+        if len(json.loads(await db.get_artifact(session_id, SOURCE_PICTURES) or "[]")) > MAX_PICTURES:
+            await message.answer("Подбираю изображения из материалов по теме…")
+            await message.bot.send_chat_action(message.chat.id, ChatAction.UPLOAD_PHOTO)
+        await presentation.choose_source_pictures(db, pipeline, session_id)
         pictures = await show_album(message, db, session_id)
     except Exception:
         log.exception("Pictures of the source files not offered in session %d", session_id)
@@ -655,7 +660,7 @@ async def offer_pictures(message: Message, db: Database, session_id: int) -> boo
         "изображение, которое можно поставить на слайд" if count == 1 else
         f"{count} {plural(count, 'изображение', 'изображения', 'изображений')}, которые можно поставить на слайды")
     over = presentation.hidden_pictures(await db.get_artifacts(session_id))["over"]
-    extra = f" Ещё {over} не поместились: показаны самые крупные." if over else ""
+    extra = f" Отобрал по теме из {count + over}." if over else ""
     ask = "Использовать его?" if count == 1 else "Использовать их?"
     await db.set_waiting_for(session_id, WAIT_PICTURES)
     await message.answer(f"{found}.{extra}\n\n{ask} Куда — предложу в плане, там можно будет поменять.",
@@ -1144,7 +1149,7 @@ async def on_sources_done(callback: CallbackQuery, db: Database, bank: QuestionB
         await callback.message.edit_reply_markup(reply_markup=None)
         await db.save_artifact(session_id, SOURCES_DONE, "", model="user")
         await db.set_waiting_for(session_id, None)
-    if await offer_pictures(callback.message, db, session_id):
+    if await offer_pictures(callback.message, db, pipeline, session_id):
         return
     await run_analysis(callback.message, db, bank, pipeline, session_id)
 

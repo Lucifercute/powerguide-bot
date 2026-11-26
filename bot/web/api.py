@@ -26,7 +26,7 @@ from bot.pipeline import (
     SOURCE_PICTURES, SOURCE_PICTURES_HIDDEN, SOURCE_PICTURES_OFF, OWN_PICTURES, MAX_OWN_PICTURES,
 )
 from bot.source_images import for_slide
-from bot.presentation import (refresh_source_pictures, load_pictures, turned_off, hidden_pictures, pool, picture_set, use_picture,
+from bot.presentation import (refresh_source_pictures, load_pictures, turned_off, hidden_pictures, pool, picture_set, use_picture, all_pictures,
                               move_slide, add_photo_slide, remove_photo_slide)
 import dataclasses
 from bot.source_images import short_source
@@ -261,11 +261,15 @@ def create_app(settings: WebSettings | None = None):
                 previews.append({'number': n, 'url': root+f'/assets/{slide_kind(n)}'})
         sources = await db.get_source_files(sid)
         off = turned_off(a)
+        # Every picture: the user's own and all the candidates; «use» marks the set the model gets
+        # for the plan (chosen by meaning, not turned off); any of them may be put on a slide by hand.
+        own_set, found_set = picture_set(a)
+        in_set = {pic.key for pic in own_set + found_set} - off
+        own_keys = {pic.key for pic in load_pictures(a.get(OWN_PICTURES))}
         pictures = [{'key': pic.key, 'url': root+f'/pictures/{pic.key}', 'source': short_source(pic.source), 'width': pic.width,
-                     'height': pic.height, 'own': own, 'use': own or pic.key not in off}
-                    for own, group in zip((True, False), picture_set(a))
-                    for pic in group if pic.key]
-        by_path = {pic.path: pic.key for pic in pool(a)}
+                     'height': pic.height, 'own': pic.key in own_keys, 'use': pic.key in in_set}
+                    for pic in all_pictures(a) if pic.key]
+        by_path = {pic.path: pic.key for pic in all_pictures(a)}
 
         def slide_image(n):
             if user_image_kind(n) not in a:
@@ -605,7 +609,7 @@ def create_app(settings: WebSettings | None = None):
     async def picture(sid: int, key: str, user=Depends(current_user), db=Depends(database)):
         await owned(db, sid, user)
         a = await db.get_artifacts(sid)
-        found = next((pic for pic in load_pictures(a.get(OWN_PICTURES)) + load_pictures(a.get(SOURCE_PICTURES))
+        found = next((pic for pic in all_pictures(a)
                       if pic.key and pic.key == key), None)
         if found is None:
             raise HTTPException(404)

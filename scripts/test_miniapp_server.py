@@ -39,6 +39,11 @@ if __name__ == '__main__':
                     for n, p, reason in zip((1, 2), pictures, ('ТЕСТ: вид объекта', 'ТЕСТ: схема к тексту слайда'))]
         pipeline.place_pictures = place_pictures
 
+        async def choose_pictures(description, note, pictures, count):
+            # TEST stand-in for the choice by meaning: the smallest ones, so it differs from «the largest».
+            return [p.id for p in sorted(pictures, key=lambda p: p.width * p.height)][:count]
+        pipeline.choose_pictures = choose_pictures
+
         async def editable(db,sid,folder,status):
             # Deterministic stand-in for the editable PPTX service (same mode as production).
             await status('Собираю PowerPoint и проверяю вёрстку…')

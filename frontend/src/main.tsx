@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { api, ApiError, statusLabel, type Project, type Summary, type Config, type Me, type Preset } from './api';
+import { api, ApiError, statusLabel, type Project, type Summary, type Config, type Me, type Preset, type Picture } from './api';
 import { bindBack, initData, inTelegram, setupPlatform, telegramDownload } from './platform';
 import './style.css';
 
@@ -270,26 +270,24 @@ function Sources({project,command,upload}: Props & Upload) {
     <div className="form-actions"><button className="secondary" disabled={!description.trim()} onClick={()=>void command('save_sources',values)}>Сохранить черновик</button><button className="primary" disabled={analyzeDisabled} onClick={()=>void command('analyze',values)}>Изучить материалы →</button></div>
   </section>;
 }
-// Step 1: pictures found in the files and the user's own ones. Where each goes, the model
-// proposes in the plan; here the user only says which may be used.
+// Step 1: the user's own pictures; the ones found in the files are only counted here. Up to 6
+// that fit the topic are chosen by the model on «Изучить материалы»; in the plan the user may
+// put any found picture on a slide instead.
 function Pictures({project,command,upload}: Props & Upload) {
   const found = project.pictures.filter(p => !p.own);
   const own = project.pictures.filter(p => p.own);
+  const total = found.length + project.pictures_hidden.over - project.pictures.filter(p => !p.own && !p.use).length;
   return <section className="pictures" aria-labelledby="pictures-title">
-    <div className="section-sub"><h3 id="pictures-title">Изображения для слайдов</h3>
-      {!!found.length && <span>найдено {found.length} · выбрано {found.filter(p => p.use).length}</span>}</div>
-    {found.length ? <p className="hint">Отметьте, какие из найденных в материалах можно ставить на слайды. Куда именно — предложим в плане, там можно поменять.</p>
+    <div className="section-sub"><h3 id="pictures-title">Изображения для слайдов</h3></div>
+    {found.length ? <p className="hint">В материалах найдено изображений: {Math.max(total, found.length)}. Подходящие по теме (до 6) подберём, когда нажмёте «Изучить материалы». Куда какое — предложим в плане, там можно поменять.</p>
       : !!project.sources.length && <p className="hint">В материалах не нашлось изображений, подходящих для слайдов.</p>}
-    {!!project.pictures.length && <div className="pool">{[...own, ...found].map(p => <figure key={p.key} className={'tile' + (p.use ? '' : ' off')}>
+    {!!own.length && <div className="pool">{own.map(p => <figure key={p.key} className="tile">
       <img src={p.url} alt={p.source} loading="lazy"/>
-      <figcaption>{p.own ? <b>Ваше изображение</b> : <b>{p.source}</b>}<br/>{p.width}×{p.height}</figcaption>
-      {p.own ? <button type="button" className="text-button danger" onClick={() => void command('delete_picture', {picture: p.key})}>Убрать</button>
-        : <label className="switch"><input type="checkbox" checked={p.use} onChange={e => void command('toggle_picture', {picture: p.key, use: e.currentTarget.checked})}/><i aria-hidden="true"/>{p.use ? 'использовать' : 'не использовать'}</label>}
+      <figcaption><b>Ваше изображение</b><br/>{p.width}×{p.height}</figcaption>
+      <button type="button" className="text-button danger" onClick={() => void command('delete_picture', {picture: p.key})}>Убрать</button>
     </figure>)}</div>}
-    {!!project.pictures_hidden.over && <p className="hint">Ещё {project.pictures_hidden.over} подходящих не поместились: показаны {found.length} самых крупных. Нужное можно добавить ниже как своё изображение.</p>}
     {!!project.pictures_hidden.unread && <p className="hint">В материалах очень много изображений: {project.pictures_hidden.unread} крупных не просмотрены.</p>}
-    {!!project.pictures_hidden.dropped && <p className="hint">Отсеяно {project.pictures_hidden.dropped}: мелкие, однотонные и повторяющиеся — логотипы в колонтитулах, иконки, полосы.</p>}
-    <label className="upload-box">＋ Добавить свои фото и изображения<small>Не обязательно к конкретному слайду — распределим сами. JPG, PNG или WebP, до 10 МБ</small><input type="file" multiple accept="image/jpeg,image/png,image/webp" onChange={e => { void upload('picture', e.currentTarget.files); e.currentTarget.value=''; }}/></label>
+    <label className="upload-box">＋ Добавить свои фото и изображения<small>Их предложим в первую очередь. Не обязательно к конкретному слайду — распределим сами. JPG, PNG или WebP, до 10 МБ</small><input type="file" multiple accept="image/jpeg,image/png,image/webp" onChange={e => { void upload('picture', e.currentTarget.files); e.currentTarget.value=''; }}/></label>
   </section>;
 }
 const usageKey = 'audience.usage';
@@ -471,7 +469,7 @@ function PhotoSlide({project, slide: s, command, upload, save, error}: Props & U
   useEffect(() => setCaption(s.content), [s.content]);
   const changed = caption.trim() !== s.content.trim();
   const photos = new Set(project.slides.filter(x => x.type === PHOTO).map(x => x.picture));
-  const choices = project.pictures.filter(p => p.use && p.width > p.height && p.key !== s.picture && !photos.has(p.key));
+  const choices = byUse(project.pictures).filter(p => p.width > p.height && p.key !== s.picture && !photos.has(p.key));
   return <>
     <div className="photo-preview">{s.image && <img src={s.image} alt={`Фото на весь слайд ${s.number}`}/>}{caption.trim() && <span>{caption}</span>}</div>
     <p className="hint">Фото на весь слайд: края по длинной стороне могут обрезаться, главное держите ближе к центру. Подпись — на подложке внизу.</p>
@@ -487,12 +485,15 @@ function PhotoSlide({project, slide: s, command, upload, save, error}: Props & U
   </>;
 }
 
+// Pictures to put on a slide by hand: the ones chosen for the plan first, then the other found ones.
+const byUse = (pictures: Picture[]) => [...pictures.filter(p => p.use), ...pictures.filter(p => !p.use)];
+
 function Unused({project}: {project: Project}) {
   const [open, setOpen] = useState(false);
   const chosen = project.pictures.filter(p => p.use);
   const unused = chosen.filter(p => !project.slides.some(s => s.picture === p.key));
   if (!unused.length) return null;
-  return <div className="unused"><p>Не использованы: {unused.length} из {chosen.length} выбранных изображений. <button type="button" className="text-button" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? 'Скрыть' : 'Показать'}</button></p>
+  return <div className="unused"><p>Не использованы: {unused.length} из {chosen.length} подобранных изображений. <button type="button" className="text-button" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? 'Скрыть' : 'Показать'}</button></p>
     {open && <><div className="mini">{unused.map(p => <img key={p.key} src={p.url} alt={p.source} title={p.source} loading="lazy"/>)}</div><p className="hint">Поставить на слайд — кнопкой «Заменить» или «Добавить изображение» у нужного слайда.</p></>}
   </div>;
 }
@@ -501,7 +502,7 @@ function SlidePicture({project, slide: s, command, upload, limits, caption, setC
   const [open, setOpen] = useState(false);
   const photoSlides = project.slides.filter(x => x.type === PHOTO);
   const onPhotoSlide = new Set(photoSlides.map(x => x.picture));
-  const choices = project.pictures.filter(p => p.use && p.key !== s.picture && !onPhotoSlide.has(p.key));
+  const choices = byUse(project.pictures).filter(p => p.key !== s.picture && !onPhotoSlide.has(p.key));
   const where = (key: string) => project.slides.find(x => x.picture === key)?.number;
   const pick = async (key: string) => { await command('use_picture', {number: s.number, picture: key}); setOpen(false); };
   const from = s.source ? (s.source.startsWith('ваше изображение') ? 'Ваше изображение' : `Из материалов: ${s.source}`) : 'Ваше изображение';

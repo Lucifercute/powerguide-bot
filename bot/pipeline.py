@@ -50,7 +50,10 @@ SOURCES = "sources"
 SEARCH_QUERIES_PROMPT = "02a_search_queries"
 PLAN_CHECK_PROMPT = "03-2_plan_check"  # run right after 03-1, inside the PLAN step
 PICTURES_PROMPT = "03-3_source_pictures"  # pictures from the source files placed on plan slides
-SOURCE_PICTURES = "source_pictures"  # artifact: JSON list of SourcePicture taken from the sources
+CHOOSE_PICTURES_PROMPT = "03-4_choose_pictures"  # which found pictures fit the topic (before the plan)
+SOURCE_PICTURES = "source_pictures"  # artifact: JSON list of SourcePicture taken from the sources (candidates)
+# artifact: JSON {"for": what it was chosen for, "keys": [SourcePicture.key]}: the candidates chosen by meaning
+SOURCE_PICTURES_CHOSEN = "source_pictures_chosen"
 PICTURE_PLACEMENTS = "picture_placements"  # artifact: JSON of the model's placements; marks the stage done
 # The pictures are taken out on step 1, when a file is added or removed, so the user sees them there.
 SOURCE_PICTURES_FOR = "source_pictures_for"  # artifact: which source files SOURCE_PICTURES came from
@@ -279,6 +282,10 @@ class PicturePlacements(BaseModel):
     placements: list[PicturePlacement]
 
 
+class PictureChoice(BaseModel):
+    pictures: list[str]  # ids, the most fitting first
+
+
 def valid_placements(placements, slides, pictures) -> list[PicturePlacement]:
     """The model's placements the code accepts: a known slide and picture, one picture per slide,
     each picture once, at most MAX_PLACED_PICTURES."""
@@ -291,13 +298,13 @@ def valid_placements(placements, slides, pictures) -> list[PicturePlacement]:
     return kept[:MAX_PLACED_PICTURES]
 
 
-def _preview(path) -> bytes:
-    """A copy of a picture for the model to look at: at most 768 px, JPEG."""
+def _preview(path, size: int = 768) -> bytes:
+    """A copy of a picture for the model to look at: at most `size` px, JPEG."""
     import io
     from PIL import Image as PILImage
     with PILImage.open(path) as image:
         image = image.convert("RGB")
-        image.thumbnail((768, 768))
+        image.thumbnail((size, size))
         out = io.BytesIO()
         image.save(out, format="JPEG", quality=80)
     return out.getvalue()
@@ -430,6 +437,29 @@ class Pipeline:
             raise LLMError(f"malformed picture placements: {text[:200]}", quota_exceeded=False) from e
         log.info("Pictures placed by %s: %s", model, [(p.slide, p.picture, p.fit) for p in placements])
         return valid_placements(placements, plan_slides(plan), pictures)
+
+    async def choose_pictures(self, description: str, note: str, pictures, count: int) -> list[str]:
+        """Prompt 03-4: at most `count` of the found pictures that fit the presentation's topic,
+        the most fitting first. The model looks at a small copy of each. Raises LLMError or
+        OSError (no prompt file); the caller then keeps the largest."""
+        template = load_prompt(self.prompts_dir, CHOOSE_PICTURES_PROMPT)
+        listing = "\n".join(f"{p.id}: {p.width}×{p.height} px, из «{p.source}»" for p in pictures)
+        task = f"О ЧЁМ ПРЕЗЕНТАЦИЯ\n\n{description}"
+        if note:
+            task += f"\n\nО ДАННЫХ\n\n{note}"
+        parts = [f"{template}\n\nВЫБЕРИ НЕ БОЛЬШЕ: {count}\n\n{task}\n\nИЗОБРАЖЕНИЯ ИЗ МАТЕРИАЛОВ\n\n{listing}"]
+        for p in pictures:
+            parts += [f"Изображение {p.id}:", types.Part.from_bytes(data=_preview(p.path, 384), mime_type="image/jpeg")]
+        text, model = await self.llm.generate(parts, config=types.GenerateContentConfig(
+            response_mime_type="application/json", response_schema=PictureChoice))
+        try:
+            chosen = PictureChoice.model_validate_json(text).pictures
+        except ValidationError as e:
+            raise LLMError(f"malformed picture choice: {text[:200]}", quota_exceeded=False) from e
+        ids = {p.id for p in pictures}
+        kept = list(dict.fromkeys(i for i in chosen if i in ids))[:count]
+        log.info("Pictures chosen by %s: %s of %d", model, kept, len(pictures))
+        return kept
 
     async def fit_plan(self, plan: str) -> str:
         """A plan over MAX_SLIDES is shortened by the model once; if it still is too long (or the

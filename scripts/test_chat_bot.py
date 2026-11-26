@@ -57,6 +57,11 @@ async def main() -> None:
                 for n, p, reason in zip((1, 2), pictures, ('ТЕСТ: вид объекта', 'ТЕСТ: к тексту слайда'))]
     pipeline.place_pictures = place_pictures
 
+    async def choose_pictures(description, note, pictures, count):
+        # TEST stand-in for the choice by meaning: the smallest ones, so it differs from «the largest».
+        return [p.id for p in sorted(pictures, key=lambda p: p.width * p.height)][:count]
+    pipeline.choose_pictures = choose_pictures
+
     with tempfile.TemporaryDirectory(prefix='powerguide-chat-test-', ignore_cleanup_errors=True) as folder:
         root = Path(folder)
         db = Database(root / 'test.db')

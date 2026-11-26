@@ -36,6 +36,10 @@ MIN_SPREAD = 12  # brightness standard deviation: below it a flat fill
 REPEATED_ON = 3  # the same picture on this many pages or slides is a logo or a page decoration
 MAX_PICTURES = 6  # standard version (27.11.2026): the user's own and the found ones together; the largest found are kept
 MAX_PICTURES_EXTENDED = 20  # the extended version, when it comes
+# Candidates the code keeps for the model to choose MAX_PICTURES from by meaning (27.11.2026);
+# the user may also put any of them on a slide in the Mini App plan.
+MAX_CANDIDATES = 24
+PER_PAGE = 2  # candidates from one page or slide: variety over the largest
 MAX_SCANNED = 300  # distinct large pictures looked at in all the files: bounds the time of a huge file
 MAX_PIXELS = 40_000_000
 MAX_SHORT_SIDE = 1000  # px: a larger picture is made smaller on extraction
@@ -104,7 +108,7 @@ def short_source(source: str | None) -> str | None:
 class Extracted:
     pictures: list[SourcePicture]
     dropped: int  # small, flat, thin or repeated: not for a slide
-    over: int  # good for a slide but past MAX_PICTURES (the largest are kept)
+    over: int  # good for a slide but not kept: past MAX_CANDIDATES, or past PER_PAGE on its page
     unread: int  # large pictures not looked at: past MAX_SCANNED
 
 
@@ -206,17 +210,22 @@ def merge(scans) -> Extracted:
                 item.update(entry=entry, name=name, folder=scan["folder"])
     good = [item for item in found.values() if "file" in item["entry"] and len(item["pages"]) < REPEATED_ON]
     good.sort(key=lambda item: item["entry"]["area"], reverse=True)
-    pictures = []
-    for i, item in enumerate(good[:MAX_PICTURES], start=1):
+    pictures, per_page = [], {}
+    for item in good:
         entry = item["entry"]
         page = entry["pages"][0]
+        where = (item["name"], page)
+        if len(pictures) >= MAX_CANDIDATES or (page and per_page.get(where, 0) >= PER_PAGE):
+            continue
+        per_page[where] = per_page.get(where, 0) + 1
+        i = len(pictures) + 1
         place = f"{item['name']}, {page}" if page else item["name"]
         pictures.append(SourcePicture(f"p{i}", str(Path(item["folder"]) / entry["file"]), entry["width"],
                                       entry["height"], place, entry["key"][:16]))
     dropped = len(found) - len(good) + sum(scan["small"] for _, scan in scans)
     unread = sum(scan["unread"] for _, scan in scans)
     log.info("Source pictures: %d kept, %d dropped, %d unread", len(pictures), dropped, unread)
-    return Extracted(pictures, dropped, max(0, len(good) - MAX_PICTURES), unread)
+    return Extracted(pictures, dropped, len(good) - len(pictures), unread)
 
 
 def _pictures_of(path: Path):

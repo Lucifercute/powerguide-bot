@@ -192,5 +192,91 @@ class ChatFlowTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn('СЛАЙД 2', await self.db.get_artifact(self.sid, PLAN.kind))
 
 
+class ChooseByMeaningTests(unittest.IsolatedAsyncioTestCase):
+    """Hybrid choice (27.11.2026): the code keeps varied candidates, the model chooses up to 6 by the topic."""
+
+    def test_candidates_at_most_two_per_page(self):
+        from bot.source_images import merge
+        items = [{'key': f'k{i}', 'pages': ['стр. 1' if i < 3 else f'стр. {i}'], 'file': f'p{i}.jpg',
+                  'width': 100, 'height': 100, 'area': 1000 - i} for i in range(5)]
+        found = merge([('a.pdf', {'items': items, 'small': 0, 'unread': 0, 'folder': '.'})])
+        self.assertEqual([p.source for p in found.pictures], ['a.pdf, стр. 1', 'a.pdf, стр. 1', 'a.pdf, стр. 3', 'a.pdf, стр. 4'])
+        self.assertEqual(found.over, 1)
+
+    async def asyncSetUp(self):
+        self.directory = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.db = Database(Path(self.directory.name) / 'test.db')
+        await self.db.connect()
+        self.addAsyncCleanup(self.db.close)
+        self.sid = await self.db.start_session(1)
+        self.candidates = [SourcePicture(f'p{i}', f'p{i}.jpg', 10, 10, 'f.pdf', f'k{i}') for i in range(1, 11)]
+        await self.db.save_artifact(self.sid, SOURCE_PICTURES, json.dumps([p.to_dict() for p in self.candidates]))
+        self.calls = []
+
+        async def choose_pictures(description, note, pictures, count):
+            self.calls.append(count)
+            return ['p9', 'p2', 'p99']  # an unknown id is dropped by the pipeline; here by the mapping
+        self.pipeline = SimpleNamespace(choose_pictures=choose_pictures)
+
+    async def asyncTearDown(self):
+        self.directory.cleanup()
+
+    async def chosen(self):
+        from bot.presentation import choose_source_pictures
+        await choose_source_pictures(self.db, self.pipeline, self.sid)
+        return [p.key for p in pool(await self.db.get_artifacts(self.sid))]
+
+    async def test_no_description_keeps_the_largest_without_a_call(self):
+        self.assertEqual(await self.chosen(), [f'k{i}' for i in range(1, 7)])
+        self.assertEqual(self.calls, [])
+
+    async def test_model_chooses_once_and_again_after_a_change(self):
+        from bot.pipeline import DESCRIPTION
+        self.pipeline.choose_pictures = AsyncMock(return_value=['p9', 'p2'])
+        await self.db.save_artifact(self.sid, DESCRIPTION, 'Новый автомобиль для прессы')
+        self.assertEqual(await self.chosen(), ['k9', 'k2'])
+        self.assertEqual(await self.chosen(), ['k9', 'k2'])
+        self.assertEqual(self.pipeline.choose_pictures.await_count, 1)
+        own = SourcePicture('u1', 'u1.jpg', 10, 10, 'ваше изображение «a.jpg»', 'u1')
+        await self.db.save_artifact(self.sid, OWN_PICTURES, json.dumps([own.to_dict()]))
+        await self.chosen()
+        self.assertEqual(self.pipeline.choose_pictures.await_args.args[3], 5)  # room left by the user's own
+
+    async def test_model_failure_keeps_the_largest(self):
+        from bot.llm import LLMError
+        from bot.pipeline import DESCRIPTION
+        self.pipeline.choose_pictures = AsyncMock(side_effect=LLMError('down', quota_exceeded=False))
+        await self.db.save_artifact(self.sid, DESCRIPTION, 'Тема')
+        self.assertEqual(await self.chosen(), [f'k{i}' for i in range(1, 7)])
+
+    async def test_pipeline_sends_small_copies_and_keeps_known_ids(self):
+        from bot.pipeline import Pipeline
+        root = Path(self.directory.name)
+        (root / '03-4_choose_pictures.md').write_text('Выбери.', encoding='utf-8')
+        pictures = []
+        for i in (1, 2, 3):
+            (root / f'c{i}.png').write_bytes(photo(1600, 900, i))
+            pictures.append(SourcePicture(f'p{i}', str(root / f'c{i}.png'), 1600, 900, 'a.pdf', f'k{i}'))
+        sent = []
+
+        async def generate(parts, config=None):
+            sent.append(parts)
+            return '{"pictures": ["p3", "p9", "p3", "p1", "p2"]}', 'm'
+        pipeline = object.__new__(Pipeline)
+        pipeline.llm, pipeline.prompts_dir = SimpleNamespace(generate=generate), root
+        self.assertEqual(await pipeline.choose_pictures('Тема', '', pictures, 2), ['p3', 'p1'])
+        self.assertIn('ВЫБЕРИ НЕ БОЛЬШЕ: 2', sent[0][0])
+        image = Image.open(io.BytesIO(sent[0][2].inline_data.data))
+        self.assertLessEqual(max(image.size), 384)
+
+    async def test_any_candidate_may_go_on_a_slide_by_hand(self):
+        from bot.presentation import use_picture
+        await self.db.save_artifact(self.sid, PLAN.kind, plan(2))
+        await self.chosen()
+        await use_picture(self.db, self.sid, 2, 'k10')  # not among the 6
+        image = UserImage.from_json(await self.db.get_artifact(self.sid, user_image_kind(2)))
+        self.assertEqual(image.path, 'p10.jpg')
+
+
 if __name__ == '__main__':
     unittest.main()
