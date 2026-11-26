@@ -13,11 +13,13 @@ from bot.sources import (BINARY_TYPES, TEXT_TYPES, PDF_CONVERTIBLE, SourceFile,
 def inspect_image(data):
     try:
         with PILImage.open(io.BytesIO(data)) as image:
-            if image.format not in ('JPEG', 'PNG', 'WEBP') or image.width*image.height > 30_000_000:
+            # MPO: a JPEG with extra frames, written by DJI drones and many phone cameras;
+            # browsers and PowerPoint show its first frame like a plain JPEG.
+            if image.format not in ('JPEG', 'MPO', 'PNG', 'WEBP') or image.width*image.height > 30_000_000:
                 raise ValueError('Поддерживаются JPG, PNG и WebP до 30 мегапикселей')
             size, fmt = image.size, image.format
             image.verify()
-        return size, {'JPEG': '.jpg', 'PNG': '.png', 'WEBP': '.webp'}[fmt]
+        return size, {'JPEG': '.jpg', 'MPO': '.jpg', 'PNG': '.png', 'WEBP': '.webp'}[fmt]
     except (OSError, SyntaxError, PILImage.DecompressionBombError) as e:
         raise ValueError('Не удалось прочитать изображение') from e
 

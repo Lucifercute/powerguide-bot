@@ -4,7 +4,7 @@ from pathlib import Path
 
 from bot import presentation
 from bot.generation import generate_standard
-from bot.pipeline import ASKED_QUESTIONS, PLAN, SURVEY_CONFIRMED, BACKGROUND_ACCEPTED
+from bot.pipeline import ASKED_QUESTIONS, MAX_SLIDES, PLAN, SURVEY_CONFIRMED, BACKGROUND_ACCEPTED
 from bot.web.storage import project, update_project
 
 
@@ -35,9 +35,9 @@ class PresentationEngine:
             await presentation.prepare_plan(db, self.bank, pipeline, sid, progress)
             from bot.plan import plan_slides
             slides = plan_slides(await db.get_artifact(sid, PLAN.kind))
-            if not slides or len(slides) > 10 or list(slides) != list(range(1, len(slides)+1)):
+            if not slides or len(slides) > MAX_SLIDES or list(slides) != list(range(1, len(slides)+1)):
                 await db.delete_artifact(sid, PLAN.kind)
-                raise ValueError('План должен содержать от 1 до 10 последовательно пронумерованных слайдов')
+                raise ValueError(f'План должен содержать от 1 до {MAX_SLIDES} последовательно пронумерованных слайдов')
             await update_project(db, sid, stage='plan', waiting_for=None)
         elif action in ('background', 'background_change'):
             await progress('Рисую фон для слайдов…')

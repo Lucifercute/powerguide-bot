@@ -82,6 +82,20 @@ def image_data(path):
     return data, mime
 
 
+PHOTO_PREVIEW_SIDE = 1024
+
+
+def photo_preview(path):
+    """A copy of the user's photo for the model to look at: at most PHOTO_PREVIEW_SIDE px, JPEG.
+    Only the model sees it; the slide gets the original file."""
+    with PILImage.open(path) as im:
+        im = im.convert('RGB')
+        im.thumbnail((PHOTO_PREVIEW_SIDE, PHOTO_PREVIEW_SIDE))
+        out = io.BytesIO()
+        im.save(out, format='JPEG', quality=85)
+    return out.getvalue(), 'image/jpeg'
+
+
 class EditableService:
     def __init__(self, llm, images, prompts_dir=Path('prompts'), *, prompt_set=None, presets_dir=Path('presets'),
                  thinking='low', parallel=6, reviewer=None, planner=None, plan_thinking=None,
@@ -161,6 +175,10 @@ class EditableService:
 
         async def stage(spec, name, prompt, extra):
             n = spec.number
+            # The model sees the user's photo to know what is on it; the code inserts the file itself.
+            if n in pictures:
+                extra = (*extra, (f'Фото пользователя для слайда {n} (вставит код как есть).',
+                                  *photo_preview(pictures[n].path)))
             return await self._json_stage(
                 folder, name, prompt, SlideMarkup, lambda m: validate_markup(m, spec, n in pictures), background,
                 normalize=lambda m: normalize_markup(m, spec), extra=extra)
@@ -183,7 +201,7 @@ class EditableService:
                                               'из nodes списком, без схемы, иконок и иллюстрации.'), ())
                     except ValueError as error:
                         log.warning('Text fallback of slide %s failed: %s', n, error)
-                        return n, text_fallback_markup(text, n in pictures)
+                        return n, text_fallback_markup(text, n in pictures, pictures.get(n))
         return {n: m for n, m in await asyncio.gather(*(one(n) for n in numbers)) if m is not None}
 
     async def _review(self, folder, plan, numbers, instructions, round_):
@@ -312,7 +330,9 @@ class EditableService:
         await status('Проектирую слайды для редактируемой презентации…')
         plan = await self._json_stage(folder, 'visual-plan', instructions.PLAN + '\nINPUT\n' + json.dumps(context, ensure_ascii=False),
                                       VisualPlan, lambda p: validate_plan(p, len(numbers)), background,
-                                      planning=True)
+                                      planning=True,
+                                      extra=[(f'Фото пользователя для слайда {n}.', *photo_preview(v.path))
+                                             for n, v in sorted(pictures.items())])
 
         await status('Верстаю слайды…')
         layout_input = {k: v for k, v in context.items() if k not in LAYOUT_OMITS}
@@ -333,7 +353,7 @@ class EditableService:
                     'с пропорциями самой фигуры, блок их не растягивает. Текст внутри узла переносится в его ширине.')
 
         def prompt_for(spec, extra=''):
-            return base + slide_contract(spec, spec.number in pictures) + scheme_zone(spec) + extra
+            return base + slide_contract(spec, spec.number in pictures, pictures.get(spec.number)) + scheme_zone(spec) + extra
 
         self.simplified = set()
         markups = await self._slides(folder, plan, numbers, prompt_for, pictures, background)

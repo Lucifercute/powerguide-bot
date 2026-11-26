@@ -9,7 +9,7 @@ from google.genai import types
 from pydantic import BaseModel, TypeAdapter, ValidationError
 
 from bot.llm import Image, ImageLLM, LLMError, TextLLM
-from bot.plan import plan_slides
+from bot.plan import keep_slides, plan_slides
 from bot.questions import Survey
 from bot.search import SearchResult, WebSearch
 from bot.sources import SourceFile
@@ -115,7 +115,11 @@ SLIDE_REFERENCE_PROMPT = "07a_slide_reference"
 USER_IMAGES_PROMPT = "06a_user_images"  # added to 06 when the user attached pictures
 USER_IMAGE_AREA_PROMPT = "07b_user_image_area"  # added to 07 for a slide with the user's picture
 NO_USER_IMAGE_PROMPT = "07c_no_user_image"  # added to 07 when the area didn't come out: draw without it
-MAX_SLIDES = 10  # every slide is a paid image request
+MAX_SLIDES = 6  # standard version (26.11.2026); the extended version will allow more
+SLIDE_LIMIT_NOTE = (
+    f"\n\nОГРАНИЧЕНИЕ ОБЪЁМА: в плане не больше {MAX_SLIDES} слайдов, включая титульный и завершающий. "
+    f"Если заказчик просит больше — уложи главное в {MAX_SLIDES} слайдов: объединяй близкие темы, второстепенное убирай."
+)
 _DESCRIPTION_HEADER = re.compile(r"^[\s#*_«\"]*Изображение\s+(\d+)\b", re.MULTILINE)
 
 BACKGROUND_PROMPT = "04_background"
@@ -217,6 +221,7 @@ def build_prompt(
             f"{template}\n\n"
             f"ТЕХНИЧЕСКОЕ ЗАДАНИЕ НА ПРЕЗЕНТАЦИЮ\n\n{artifacts[TZ.kind]}\n\n"
             f"СТРУКТУРА ДАННЫХ\n\n{artifacts[DATA.kind]}"
+            f"{SLIDE_LIMIT_NOTE}"
         )
     raise ValueError(f"unknown step: {step.kind}")
 
@@ -355,8 +360,28 @@ class Pipeline:
             if invented:
                 log.warning("DATA result cites URLs that were not in search results: %s", sorted(invented))
         if step is PLAN:
-            result = await self.check_plan(artifacts, strip_review_request(result))
+            result = await self.fit_plan(await self.check_plan(artifacts, strip_review_request(result)))
         return result, model
+
+    async def fit_plan(self, plan: str) -> str:
+        """A plan over MAX_SLIDES is shortened by the model once; if it still is too long (or the
+        request fails), the slides past MAX_SLIDES are dropped by the code."""
+        if len(plan_slides(plan)) <= MAX_SLIDES:
+            return plan
+        log.warning("Plan has %d slides, over the limit of %d", len(plan_slides(plan)), MAX_SLIDES)
+        try:
+            shorter, _ = await self.llm.generate(
+                f"Сократи послайдовый план до {MAX_SLIDES} слайдов, включая титульный и завершающий: объединяй "
+                "близкие темы, второстепенное убирай. Формат плана не меняй: те же поля и разделы, слайды "
+                f"«СЛАЙД 1» … «СЛАЙД N» подряд. Верни только план целиком.\n\nПЛАН\n\n{plan}"
+            )
+            shorter = strip_review_request(shorter)
+            slides = plan_slides(shorter)
+            if slides and len(slides) <= MAX_SLIDES and list(slides) == list(range(1, len(slides) + 1)):
+                return shorter
+        except LLMError as e:
+            log.warning("Plan shortening failed: %s", e)
+        return keep_slides(plan, MAX_SLIDES)
 
     async def check_plan(self, artifacts: dict[str, str], plan: str) -> str:
         """Prompt 03-2: the plan checked against the ТЗ and the data structure and corrected.
@@ -368,6 +393,7 @@ class Pipeline:
                 f"ТЕХНИЧЕСКОЕ ЗАДАНИЕ НА ПРЕЗЕНТАЦИЮ\n\n{artifacts[TZ.kind]}\n\n"
                 f"СТРУКТУРА ДАННЫХ\n\n{artifacts[DATA.kind]}\n\n"
                 f"ПОСЛАЙДОВЫЙ ПЛАН ПРЕЗЕНТАЦИИ\n\n{plan}"
+                f"{SLIDE_LIMIT_NOTE}"
             )
         except (LLMError, OSError) as e:  # OSError: no prompt file, e.g. after rolling the prompts back
             log.warning("Plan check failed, keeping the plan as is: %s", e)

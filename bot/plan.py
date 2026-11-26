@@ -177,3 +177,11 @@ def parse_slide_edit(text: str, number: int) -> str:
     if not content:
         raise SlideFormatError("содержание пустое.")
     return text
+
+
+def keep_slides(plan: str, count: int) -> str:
+    """The plan without slides past the first count; the sections after the slides stay."""
+    extra = [block for number, block in _slide_blocks(plan).items() if number > count]
+    for block in sorted(extra, key=lambda b: b.start, reverse=True):
+        plan = plan[: block.start] + plan[block.end :]
+    return plan

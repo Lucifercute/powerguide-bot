@@ -18,7 +18,7 @@ from pydantic import BaseModel, Field
 
 from bot.db import Database
 from bot.pipeline import (
-    DESCRIPTION, SOURCES_NOTE, SURVEY_CONFIRMED, PLAN, STYLE, STYLE_REF, STYLE_PRESET,
+    DESCRIPTION, MAX_SLIDES, SOURCES_NOTE, SURVEY_CONFIRMED, PLAN, STYLE, STYLE_REF, STYLE_PRESET,
     BACKGROUND, BACKGROUND_ALT, BACKGROUND_ACCEPTED, BACKGROUND_CHOICE,
     BACKGROUND_ATTEMPT, BACKGROUND_COMMENT, RATIO_ANSWER_KEY, SKIPPED_ANSWER,
     user_image_kind, slide_kind,
@@ -176,7 +176,7 @@ def create_app(settings: WebSettings | None = None):
     async def config(request: Request):
         return {'dev_login': settings.dev_auth and is_loopback(request),
                 'modes': [m for m, enabled in [('standard', settings.standard_enabled), ('editable', settings.editable_enabled)] if enabled],
-                'max_slides': 10, 'daily_limit': settings.daily_limit, 'slide_types': list(SLIDE_TYPES)}
+                'max_slides': MAX_SLIDES, 'daily_limit': settings.daily_limit, 'slide_types': list(SLIDE_TYPES)}
 
     @app.post('/api/v1/auth/telegram')
     async def login(body: Login, request: Request):

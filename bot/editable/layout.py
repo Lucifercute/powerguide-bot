@@ -74,6 +74,18 @@ def slide_issues(result) -> dict:
             add(row['slide'], 'Текст выходит за край своей плашки (текст, на сколько px): '
                 + json.dumps(row['spill'][:4], ensure_ascii=False)
                 + '. Дай плашке высоту по содержимому или больше места; кегль не ниже минимума, текст не сокращай.')
+    for row in result.get('userPhotos', []):
+        for photo in row.get('items') or []:
+            if photo.get('badFrame'):
+                add(row['slide'], f'Рамка фото пользователя не в его пропорциях: фото {photo["own"]:.2f}:1, '
+                    f'рамка {photo["frame"]:.2f}:1. Задай <img> width и height в px так, чтобы height = width / '
+                    f'{photo["own"]:.3f}, и перестрой соседние блоки под эту рамку; фото не растягивать.')
+            if photo.get('small'):
+                add(row['slide'], f'Фото пользователя занимает {photo["area"]:.0%} площади слайда, нужно не меньше 35 %. '
+                    'Увеличь рамку фото (в тех же пропорциях), текстовую колонку сделай уже; фото может доходить до краёв слайда.')
+            if photo.get('covered'):
+                add(row['slide'], 'Текст лежит на фото пользователя: ' + json.dumps(photo['covered'], ensure_ascii=False)
+                    + '. Убери текст и плашки с фото: у фото своё место, у текста своё.')
     for issue in result.get('layoutIssues', []):
         add(issue['slide'], issue['hint'])
     for issue in result.get('compositionIssues', []):

@@ -34,12 +34,30 @@ def normalize_markup(markup: SlideMarkup, spec) -> SlideMarkup:
     return markup.model_copy(update={'html': inner})
 
 
-def slide_contract(spec, user_slide=False) -> str:
-    """Explicit invariants of the target slide, repeated in every request and repair."""
+# A user's photo frame may differ from the photo's proportions by this share; the exporter trims
+# that much at most (object-fit: cover), anything bigger is shown whole and reported as an issue.
+USER_FRAME_TOLERANCE = .1
+USER_MIN_AREA = .35  # the photo must be a major part of the slide, not a thumbnail
+
+
+def user_frame(width, height) -> str:
+    """The frame rule for the user's photo: the photo's own proportions, so it fills the frame
+    without empty margins and loses at most a thin edge. The photo itself is never changed."""
+    return (f'рамка фото — в пропорциях самого фото {width}:{height} (≈{width / height:.2f}:1): '
+            f'width и height у <img> в px, height = width × {height / width:.3f}, допуск ±{USER_FRAME_TOLERANCE:.0%}; '
+            f'площадь рамки — не меньше {USER_MIN_AREA:.0%} площади слайда, фото может доходить до краёв слайда; '
+            'object-fit:cover. Главное на фото не закрывать: текст, плашки и фигуры на фото не класть. '
+            'Фото пользователя приложено к запросу, чтобы ты видел, что на нём; вставит его код как есть.')
+
+
+def slide_contract(spec, user_slide=False, picture=None) -> str:
+    """Explicit invariants of the target slide, repeated in every request and repair.
+    picture: the user's photo of this slide (with width and height in px), if any."""
     row = {'data-slide': str(spec.number), 'data-visual-type': spec.visual_type, 'data-form': spec.form,
            'icons': {n.id: n.icon for n in spec.nodes if n.icon.strip()},
            'illustration': spec.illustration or None,
            'required_user_image': f'<img data-user-slide="{spec.number}" ...>' if user_slide else None,
+           'user_image_frame': user_frame(picture.width, picture.height) if user_slide and picture else None,
            'illustration_img': f'<img data-asset-id="slide-{spec.number}-image" ...>' if spec.illustration.strip() else None}
     return ('\nTARGET_SLIDE\n' + json.dumps(row, ensure_ascii=False)
             + '\nСверстай только этот слайд. В data-visual-type и data-infographic — visual_type, НЕ код формы. '
@@ -198,12 +216,17 @@ def text_fallback_spec(spec):
                                    'composition': 'Простой текстовый слайд: заголовок и пункты списком.'})
 
 
-def text_fallback_markup(spec, user_slide=False) -> SlideMarkup:
-    """Last resort when the model cannot lay the slide out: title and points made by code."""
+def text_fallback_markup(spec, user_slide=False, picture=None) -> SlideMarkup:
+    """Last resort when the model cannot lay the slide out: title and points made by code.
+    The user's photo gets a frame in its own proportions, at most half the width and 700 px tall."""
     points = ([f'<b>{escape(n.label)}</b>' + (f' — {escape(n.detail)}' if n.detail.strip() else '') for n in spec.nodes]
               or [f'{escape(m.label)}: <b>{escape(m.value)}</b>' for m in spec.metrics] or [escape(spec.message)])
-    picture = (f"<img data-user-slide='{spec.number}' style='width:34%;height:60%;object-fit:contain'>"
-               if user_slide else '')
+    if user_slide and picture:
+        frame = (f"width:min(50%,{round(700 * picture.width / picture.height)}px);"
+                 f"aspect-ratio:{picture.width}/{picture.height};height:auto;object-fit:cover")
+    else:
+        frame = 'width:34%;height:60%;object-fit:contain'
+    picture = f"<img data-user-slide='{spec.number}' style='{frame}'>" if user_slide else ''
     body = ''.join(f'<li>{p}</li>' for p in points)
     return SlideMarkup(
         css=('.slide{padding:7% 9%;display:flex;flex-direction:column;gap:4%}'
