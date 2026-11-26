@@ -52,6 +52,12 @@ PLAN_CHECK_PROMPT = "03-2_plan_check"  # run right after 03-1, inside the PLAN s
 PICTURES_PROMPT = "03-3_source_pictures"  # pictures from the source files placed on plan slides
 SOURCE_PICTURES = "source_pictures"  # artifact: JSON list of SourcePicture taken from the sources
 PICTURE_PLACEMENTS = "picture_placements"  # artifact: JSON of the model's placements; marks the stage done
+# The pictures are taken out on step 1, when a file is added or removed, so the user sees them there.
+SOURCE_PICTURES_FOR = "source_pictures_for"  # artifact: which source files SOURCE_PICTURES came from
+SOURCE_PICTURES_HIDDEN = "source_pictures_hidden"  # artifact: how many were dropped as small or repeated
+SOURCE_PICTURES_OFF = "source_pictures_off"  # artifact: JSON list of SourcePicture.key the user turned off
+OWN_PICTURES = "own_pictures"  # artifact: JSON list of SourcePicture the user added on step 1, for any slide
+MAX_OWN_PICTURES = 10
 MAX_PLACED_PICTURES = 4  # per presentation; the model usually places fewer
 # Gemini accepts up to 20 MB inside one request; bigger sets of files go through the File API.
 INLINE_FILES_LIMIT = 15_000_000
@@ -410,7 +416,9 @@ class Pipeline:
         except OSError:
             log.warning("No %s prompt: source pictures are not placed", PICTURES_PROMPT)
             return []
-        listing = "\n".join(f"{p.id}: {p.width}×{p.height} px, из «{p.source}»" for p in pictures)
+        # "u…": added by the user on step 1, "p…": taken out of the source files.
+        listing = "\n".join(f"{p.id}: {p.width}×{p.height} px, "
+                            + ("добавлено заказчиком" if p.id.startswith("u") else f"из «{p.source}»") for p in pictures)
         parts = [f"{template}\n\nПОСЛАЙДОВЫЙ ПЛАН\n\n{plan}\n\nИЗОБРАЖЕНИЯ ИЗ МАТЕРИАЛОВ\n\n{listing}"]
         for p in pictures:
             parts += [f"Изображение {p.id}:", types.Part.from_bytes(data=_preview(p.path), mime_type="image/jpeg")]

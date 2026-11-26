@@ -4,13 +4,16 @@ from pathlib import Path
 
 import asyncio
 import logging
+import secrets
+import shutil
 
 from bot.llm import LLMError
-from bot.source_images import extract
+from bot.source_images import MAX_PICTURES, SourcePicture, extract_counted
 from bot.user_images import UserImage
 from bot.plan import plan_slides
 from bot.pipeline import (
-    PLAN, SOURCE_PICTURES, PICTURE_PLACEMENTS, user_image_kind,
+    PLAN, SOURCE_PICTURES, PICTURE_PLACEMENTS, SOURCE_PICTURES_FOR, SOURCE_PICTURES_HIDDEN,
+    SOURCE_PICTURES_OFF, OWN_PICTURES, user_image_kind,
     ASKED_QUESTIONS, DESCRIPTION, SOURCES_NOTE, SOURCES, STEPS, DATA, TZ,
     RESEARCH_ANSWER_KEY, search_declined, BACKGROUND_FIELDS, STYLE_REF, BACKGROUND,
     BACKGROUND_ALT, BACKGROUND_ALT_FIELDS, BACKGROUND_ATTEMPT, BACKGROUND_COMMENT,
@@ -42,16 +45,59 @@ async def prepare_plan(db, bank, pipeline, sid, progress):
     await place_source_pictures(db, pipeline, sid, progress)
 
 
+def load_pictures(text: str | None) -> list[SourcePicture]:
+    return [SourcePicture(**item) for item in json.loads(text or '[]')]
+
+
+def turned_off(artifacts) -> set[str]:
+    return set(json.loads(artifacts.get(SOURCE_PICTURES_OFF) or '[]'))
+
+
+def _signature(sources) -> str:
+    return '|'.join(f'{s.position}:{s.path}' for s in sources)
+
+
+def pictures_folder(session_dir: Path) -> Path:
+    return session_dir / 'source-pictures'
+
+
+async def refresh_source_pictures(db, sid, session_dir: Path) -> None:
+    """Take the pictures out of the source files again if the files changed since the last time
+    (one added or removed): the user sees them on step 1 and turns off what should not be used.
+    Each run writes a new folder; the previous ones are removed after the new list is saved."""
+    sources = await db.get_source_files(sid)
+    artifacts = await db.get_artifacts(sid)
+    if SOURCE_PICTURES in artifacts and artifacts.get(SOURCE_PICTURES_FOR) == _signature(sources):
+        return
+    root = pictures_folder(session_dir)
+    folder = root / secrets.token_hex(8)
+    pictures, hidden = await asyncio.to_thread(extract_counted, sources, folder) if sources else ([], 0)
+    if _signature(await db.get_source_files(sid)) != _signature(sources):
+        shutil.rmtree(folder, ignore_errors=True)  # the files changed meanwhile: that run saves its own list
+        return
+    await db.save_artifact(sid, SOURCE_PICTURES, json.dumps([p.to_dict() for p in pictures], ensure_ascii=False), 'code')
+    await db.save_artifact(sid, SOURCE_PICTURES_HIDDEN, str(hidden), 'code')
+    await db.save_artifact(sid, SOURCE_PICTURES_FOR, _signature(sources), 'code')
+    for old in root.iterdir() if root.is_dir() else ():
+        if old.is_dir() and old != folder:
+            shutil.rmtree(old, ignore_errors=True)
+
+
 async def place_source_pictures(db, pipeline, sid, progress):
-    """Pictures from the source files put on plan slides, as if the user had attached them;
-    the user sees them in the plan and may replace or remove them. Done once per plan;
+    """Pictures from the source files and the user's own pictures from step 1 put on plan slides,
+    as if the user had attached them; the user sees them in the plan and may replace or remove
+    them. Pictures the user turned off on step 1 are not offered. Done once per plan;
     a failure only means no pictures from the sources."""
     artifacts = await db.get_artifacts(sid)
     if PICTURE_PLACEMENTS in artifacts or PLAN.kind not in artifacts:
         return
     sources = await db.get_source_files(sid)
-    pictures = await asyncio.to_thread(extract, sources, Path(sources[0].path).parent / 'source-pictures') if sources else []
-    await db.save_artifact(sid, SOURCE_PICTURES, json.dumps([p.to_dict() for p in pictures], ensure_ascii=False), 'code')
+    if sources:  # the chat takes them out only now; the Mini App did it on step 1
+        await refresh_source_pictures(db, sid, Path(sources[0].path).parent.parent)
+        artifacts = await db.get_artifacts(sid)
+    off = turned_off(artifacts)
+    pictures = [p for p in load_pictures(artifacts.get(OWN_PICTURES)) + load_pictures(artifacts.get(SOURCE_PICTURES))
+                if not (p.key and p.key in off)][:MAX_PICTURES]
     placements = []
     if pictures:
         await progress('Подбираю изображения из материалов…')

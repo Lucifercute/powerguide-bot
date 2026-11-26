@@ -266,7 +266,28 @@ function Sources({project,command,upload}: Props & Upload) {
       </div>
     ))}
     <p className="hint">Ссылки на документы пока не читаются. Прикрепите сами файлы.</p>
+    <Pictures project={project} command={command} upload={upload}/>
     <div className="form-actions"><button className="secondary" disabled={!description.trim()} onClick={()=>void command('save_sources',values)}>Сохранить черновик</button><button className="primary" disabled={analyzeDisabled} onClick={()=>void command('analyze',values)}>Изучить материалы →</button></div>
+  </section>;
+}
+// Step 1: pictures found in the files and the user's own ones. Where each goes, the model
+// proposes in the plan; here the user only says which may be used.
+function Pictures({project,command,upload}: Props & Upload) {
+  const found = project.pictures.filter(p => !p.own);
+  const own = project.pictures.filter(p => p.own);
+  return <section className="pictures" aria-labelledby="pictures-title">
+    <div className="section-sub"><h3 id="pictures-title">Изображения для слайдов</h3>
+      {!!found.length && <span>найдено {found.length} · выбрано {found.filter(p => p.use).length}</span>}</div>
+    {found.length ? <p className="hint">Отметьте, какие из найденных в материалах можно ставить на слайды. Куда именно — предложим в плане, там можно поменять.</p>
+      : !!project.sources.length && <p className="hint">В материалах не нашлось изображений, подходящих для слайдов.</p>}
+    {!!project.pictures.length && <div className="pool">{[...own, ...found].map(p => <figure key={p.key} className={'tile' + (p.use ? '' : ' off')}>
+      <img src={p.url} alt={p.source} loading="lazy"/>
+      <figcaption>{p.own ? <b>Ваше изображение</b> : <b>{p.source}</b>}<br/>{p.width}×{p.height}</figcaption>
+      {p.own ? <button type="button" className="text-button danger" onClick={() => void command('delete_picture', {picture: p.key})}>Убрать</button>
+        : <label className="switch"><input type="checkbox" checked={p.use} onChange={e => void command('toggle_picture', {picture: p.key, use: e.currentTarget.checked})}/><i aria-hidden="true"/>{p.use ? 'использовать' : 'не использовать'}</label>}
+    </figure>)}</div>}
+    {project.pictures_hidden > 0 && <p className="hint">Не показаны {project.pictures_hidden} мелких, однотонных и повторяющихся изображений: логотипы в колонтитулах, иконки, полосы.</p>}
+    <label className="upload-box">＋ Добавить свои фото и изображения<small>Не обязательно к конкретному слайду — распределим сами. JPG, PNG или WebP, до 10 МБ</small><input type="file" multiple accept="image/jpeg,image/png,image/webp" onChange={e => { void upload('picture', e.currentTarget.files); e.currentTarget.value=''; }}/></label>
   </section>;
 }
 const usageKey = 'audience.usage';

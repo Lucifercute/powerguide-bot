@@ -39,6 +39,9 @@ class SourcePicture:
     width: int
     height: int
     source: str  # where it came from, for the user: "Каталог.pdf, стр. 3"
+    # Stays the same when the pictures are taken out again (another file added): the user's
+    # «don't use» choice is kept by it. "" in sessions saved before 26.11.2026.
+    key: str = ""
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -49,10 +52,17 @@ class _Found:
     data: bytes
     place: str  # "стр. 3", "слайд 2" or ""
     pages: set
+    key: str
 
 
 def extract(sources, folder: Path) -> list[SourcePicture]:
     """Pictures for slides from the source files, saved to folder. Never raises on a bad file."""
+    return extract_counted(sources, folder)[0]
+
+
+def extract_counted(sources, folder: Path) -> tuple[list[SourcePicture], int]:
+    """extract(), and how many pictures were dropped as small, repeated or decorative
+    (the user sees the number: nothing is lost without a word)."""
     found: dict[str, _Found] = {}  # by content hash: the same picture twice is one picture
     for source in sources:
         try:
@@ -64,7 +74,7 @@ def extract(sources, folder: Path) -> list[SourcePicture]:
                 if key in found:
                     found[key].pages.add((source.name, page))
                 else:
-                    found[key] = _Found(data, place, {(source.name, page)})
+                    found[key] = _Found(data, place, {(source.name, page)}, key)
         except Exception as error:  # a broken or unusual file only loses its pictures
             log.warning("No pictures taken from %s: %s", source.name, error)
     kept = []
@@ -81,9 +91,9 @@ def extract(sources, folder: Path) -> list[SourcePicture]:
         data, suffix = _as_jpeg_or_png(item.data)
         path = folder / f"p{i}{suffix}"
         path.write_bytes(data)
-        pictures.append(SourcePicture(f"p{i}", str(path), width, height, item.place))
+        pictures.append(SourcePicture(f"p{i}", str(path), width, height, item.place, item.key[:16]))
     log.info("Source pictures: %d found, %d kept", len(found), len(pictures))
-    return pictures
+    return pictures, len(found) - len(pictures)
 
 
 def _pictures_of(path: Path):

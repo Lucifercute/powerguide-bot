@@ -22,7 +22,10 @@ from bot.pipeline import (
     BACKGROUND, BACKGROUND_ALT, BACKGROUND_ACCEPTED, BACKGROUND_CHOICE,
     BACKGROUND_ATTEMPT, BACKGROUND_COMMENT, RATIO_ANSWER_KEY, SKIPPED_ANSWER,
     user_image_kind, slide_kind,
+    SOURCE_PICTURES, SOURCE_PICTURES_HIDDEN, SOURCE_PICTURES_OFF, OWN_PICTURES, MAX_OWN_PICTURES,
 )
+from bot.presentation import refresh_source_pictures, load_pictures, turned_off
+from bot.source_images import SourcePicture
 from bot.plan import plan_slides, parse_slide_edit, replace_slide, missing_data, slide_fields, compose_slide, SLIDE_TYPES
 from bot.presets import PresetStore
 from bot.questions import QuestionBank
@@ -54,7 +57,8 @@ class Command(BaseModel):
     revision: int
     action: Literal['save_sources', 'analyze', 'confirm_survey', 'edit_slide', 'accept_plan',
                     'select_style', 'change_background', 'accept_background', 'generate',
-                    'retry', 'cancel', 'deliver', 'delete_image', 'delete_source']
+                    'retry', 'cancel', 'deliver', 'delete_image', 'delete_source',
+                    'toggle_picture', 'delete_picture']
     description: str = Field(default='', max_length=20000)
     note: str | None = Field(default=None, max_length=20000)
     source_position: int | None = Field(default=None, ge=1)
@@ -72,6 +76,9 @@ class Command(BaseModel):
     change: Literal['edit', 'redraw'] = 'redraw'
     choice: Literal['1', '2'] = '1'
     mode: Literal['standard', 'editable'] = 'standard'
+    # Step 1 pictures (toggle_picture, delete_picture): SourcePicture.key and whether to use it.
+    picture: str | None = Field(default=None, max_length=64)
+    use: bool = True
 
 
 def create_app(settings: WebSettings | None = None):
@@ -229,7 +236,7 @@ def create_app(settings: WebSettings | None = None):
             stage = 'cancelled'
         actions = []
         if p['status'] == 'in_progress' and p['origin'] == 'miniapp' and not busy:
-            actions = {'sources': ['save_sources','analyze','delete_source'], 'survey': ['confirm_survey'],
+            actions = {'sources': ['save_sources','analyze','delete_source','toggle_picture','delete_picture'], 'survey': ['confirm_survey'],
                        'plan': ['edit_slide','delete_image','accept_plan'], 'style': ['select_style'],
                        'background': ['change_background','accept_background'], 'mode': ['generate']}.get(stage, [])
         if job and job['status'] in ('failed', 'interrupted'):
@@ -244,6 +251,11 @@ def create_app(settings: WebSettings | None = None):
             if a.get(slide_kind(n)):
                 previews.append({'number': n, 'url': root+f'/assets/{slide_kind(n)}'})
         sources = await db.get_source_files(sid)
+        off = turned_off(a)
+        pictures = [{'key': pic.key, 'url': root+f'/pictures/{pic.key}', 'source': pic.source, 'width': pic.width,
+                     'height': pic.height, 'own': own, 'use': own or pic.key not in off}
+                    for own, text in ((True, a.get(OWN_PICTURES)), (False, a.get(SOURCE_PICTURES)))
+                    for pic in load_pictures(text) if pic.key]
         return {
             'id': sid, 'title': p['title'] or a.get(DESCRIPTION, '')[:80] or f'Презентация {sid}',
             'origin': p['origin'], 'status': p['status'], 'stage': stage, 'revision': p['revision'],
@@ -251,6 +263,7 @@ def create_app(settings: WebSettings | None = None):
             'answers': await db.get_answers(sid), 'questions': [{'key': q.key, 'text': q.text} for q in QuestionBank(settings.questions_path).load().questions],
             'sources': [{'position': f.position, 'name': f.name, 'comment': f.comment} for f in sources],
             'sources_confirmed': a.get(SOURCES_CONFIRMED) == str(len(sources)),
+            'pictures': pictures, 'pictures_hidden': int(a.get(SOURCE_PICTURES_HIDDEN) or 0),
             'slides': [{'number': n, 'text': text, **vars(slide_fields(text)), 'missing': missing.get(n, []),
                         'image': root+f'/assets/{user_image_kind(n)}' if user_image_kind(n) in a else None,
                         'caption': UserImage.from_json(a[user_image_kind(n)]).caption if user_image_kind(n) in a else ''} for n, text in slides.items()],
@@ -362,6 +375,18 @@ def create_app(settings: WebSettings | None = None):
                         await db.save_artifact(sid, SOURCES_CONFIRMED, str(len(sources) - 1), 'user')
                     else:
                         await db.delete_artifact(sid, SOURCES_CONFIRMED)
+                elif action == 'toggle_picture' and stage == 'sources':
+                    if body.picture not in {pic.key for pic in load_pictures(a.get(SOURCE_PICTURES))}:
+                        raise ValueError('Изображение не найдено')
+                    off = turned_off(a) - {body.picture} if body.use else turned_off(a) | {body.picture}
+                    await db.save_artifact(sid, SOURCE_PICTURES_OFF, json.dumps(sorted(off)), 'user')
+                elif action == 'delete_picture' and stage == 'sources':
+                    own = load_pictures(a.get(OWN_PICTURES))
+                    picture = next((pic for pic in own if pic.key == body.picture), None)
+                    if picture is None:
+                        raise ValueError('Изображение не найдено')
+                    await db.save_artifact(sid, OWN_PICTURES, json.dumps([pic.to_dict() for pic in own if pic is not picture], ensure_ascii=False), 'user')
+                    removed_path = Path(picture.path)
                 elif action == 'confirm_survey' and stage == 'survey':
                     questions = QuestionBank(settings.questions_path).load().questions
                     valid = {q.key for q in questions}
@@ -425,12 +450,14 @@ def create_app(settings: WebSettings | None = None):
                     raise Conflict('Это действие сейчас недоступно')
                 await update_project(db, sid, stage=(await project(db, sid))['stage'])
         if removed_path is not None:
-            source_dir = settings.files_dir.resolve() / str(sid) / 'sources'
-            if removed_path.resolve().is_relative_to(source_dir):
+            session_dir = settings.files_dir.resolve() / str(sid)
+            if any(removed_path.resolve().is_relative_to(session_dir / name) for name in ('sources', 'own-pictures')):
                 try:
                     removed_path.unlink(missing_ok=True)
                 except OSError:
                     log.warning('Could not remove detached source file for project %s', sid, exc_info=True)
+        if body.action == 'delete_source':
+            await refresh_source_pictures(db, sid, settings.files_dir / str(sid))
         return await view(db, await project(db, sid))
 
     @app.get('/api/v1/presets')
@@ -445,12 +472,12 @@ def create_app(settings: WebSettings | None = None):
         return FileResponse(preset.preview, media_type='image/jpeg')
 
     @app.post('/api/v1/projects/{sid}/uploads')
-    async def upload(sid: int, kind: Literal['source','reference','slide'], revision: int,
+    async def upload(sid: int, kind: Literal['source','reference','slide','picture'], revision: int,
                      number: int = 1, caption: str = '', file: UploadFile = File(...),
                      user=Depends(current_user), db=Depends(database)):
         p = await owned(db, sid, user)
         await editable(db, p, revision)
-        target_stage = {'source':'sources','reference':'style','slide':'plan'}[kind]
+        target_stage = {'source':'sources','reference':'style','slide':'plan','picture':'sources'}[kind]
         if p['stage'] != target_stage:
             raise Conflict('Загрузка на этом шаге уже завершена')
         if kind == 'slide' and (number not in plan_slides((await db.get_artifacts(sid)).get(PLAN.kind,'')) or len(caption)>100):
@@ -476,8 +503,9 @@ def create_app(settings: WebSettings | None = None):
             path = source.path
         else:
             dimensions, suffix = await asyncio.to_thread(inspect_image, data)
-            folder.mkdir(parents=True, exist_ok=True)
-            path = folder / (secrets.token_hex(16)+suffix)
+            target = folder / 'own-pictures' if kind == 'picture' else folder
+            target.mkdir(parents=True, exist_ok=True)
+            path = target / (secrets.token_hex(16)+suffix)
             path.write_bytes(data)
         try:
             async with db.transaction():
@@ -491,12 +519,22 @@ def create_app(settings: WebSettings | None = None):
                     await db.add_source_file(sid, source)
                 elif kind == 'reference':
                     await db.save_artifact(sid, STYLE_REF, str(path), 'user')
+                elif kind == 'picture':
+                    own = load_pictures(await db.get_artifact(sid, OWN_PICTURES))
+                    if len(own) >= MAX_OWN_PICTURES:
+                        raise ValueError(f'Можно добавить не более {MAX_OWN_PICTURES} своих изображений')
+                    n = max((int(pic.id[1:]) for pic in own), default=0) + 1
+                    name = Path(file.filename or 'изображение').name[:100]
+                    own.append(SourcePicture(f'u{n}', str(path), *dimensions, f'ваше изображение «{name}»', path.stem[:16]))
+                    await db.save_artifact(sid, OWN_PICTURES, json.dumps([pic.to_dict() for pic in own], ensure_ascii=False), 'user')
                 else:
                     await db.save_artifact(sid, user_image_kind(number), UserImage(str(path), *dimensions, caption or None).to_json(), 'user')
                 await update_project(db, sid, stage=p['stage'])
         except BaseException:
             path.unlink(missing_ok=True)
             raise
+        if kind == 'source':
+            await refresh_source_pictures(db, sid, folder)
         return await view(db, await project(db, sid))
 
     def safe_path(path, sid, *, preset=False):
@@ -520,6 +558,17 @@ def create_app(settings: WebSettings | None = None):
         if kind.startswith('user_image_'):
             value = UserImage.from_json(value).path
         path = safe_path(value, sid, preset=kind in (BACKGROUND,BACKGROUND_ALT))
+        return FileResponse(path, media_type=mimetypes.guess_type(path.name)[0])
+
+    @app.get('/api/v1/projects/{sid}/pictures/{key}')
+    async def picture(sid: int, key: str, user=Depends(current_user), db=Depends(database)):
+        await owned(db, sid, user)
+        a = await db.get_artifacts(sid)
+        found = next((pic for pic in load_pictures(a.get(OWN_PICTURES)) + load_pictures(a.get(SOURCE_PICTURES))
+                      if pic.key and pic.key == key), None)
+        if found is None:
+            raise HTTPException(404)
+        path = safe_path(found.path, sid)
         return FileResponse(path, media_type=mimetypes.guess_type(path.name)[0])
 
     async def result_path(db, sid, kind, user):

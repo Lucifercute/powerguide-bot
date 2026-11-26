@@ -298,6 +298,35 @@ class MiniAppTests(unittest.IsolatedAsyncioTestCase):
         p=await self.command(p,'delete_image',number=1)
         self.assertIsNone(p['slides'][0]['image'])
 
+    async def test_step1_pictures_from_sources_and_own_pictures_reach_placement(self):
+        from test_source_pictures import photo
+        p=await self.create()
+        async def send(kind,name,data):
+            r=await self.client.post(f'/api/v1/projects/{p["id"]}/uploads?kind={kind}&revision={p["revision"]}',files={'file':(name,data,'image/png')})
+            self.assertEqual(r.status_code,200,r.text); return r.json()
+        for seed,name in enumerate(('a.png','b.png','c.png')):
+            p=await send('source',name,photo(640,480,seed))
+        self.assertEqual([x['source'] for x in p['pictures']],['a.png','b.png','c.png'])  # on step 1, before any model call
+        self.assertEqual((await self.client.get(p['pictures'][0]['url'])).status_code,200)
+        off=p['pictures'][0]['key']
+        p=await self.command(p,'toggle_picture',picture=off,use=False)
+        self.assertEqual([x['use'] for x in p['pictures']],[False,True,True])
+        p=await send('picture','IMG_1.png',photo(800,600,10))
+        own=p['pictures'][0]; self.assertTrue(own['own'] and own['use']); self.assertIn('IMG_1.png',own['source'])
+        p=await self.command(p,'delete_picture',picture=own['key'])
+        self.assertFalse(any(x['own'] for x in p['pictures']))
+        p=await send('picture','IMG_2.png',photo(800,600,11))
+        p=await self.command(p,'delete_source',source_position=3)  # pictures taken out again, the choice kept
+        self.assertEqual([(x['source'],x['use']) for x in p['pictures'] if not x['own']],[('a.png',False),('b.png',True)])
+        seen=[]
+        async def place_pictures(plan,pictures):
+            seen.extend(x.source for x in pictures); return []
+        self.pipeline.place_pictures=place_pictures
+        p=await self.command(p,'analyze',description='Описание')
+        await self.work();p=await self.get(p);p=await self.command(p,'confirm_survey',answers={})
+        await self.work()
+        self.assertEqual(seen,['ваше изображение «IMG_2.png»','b.png'])
+
     async def test_failed_and_interrupted_resume_reuse_artifacts_and_quota(self):
         p=await self.to_mode();p=await self.command(p,'generate',mode='standard')
         self.pipeline.slide.side_effect=RuntimeError('provider failed')
