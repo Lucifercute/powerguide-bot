@@ -50,9 +50,44 @@ def load_pictures(text: str | None) -> list[SourcePicture]:
     return [SourcePicture(**item) for item in json.loads(text or '[]')]
 
 
+def picture_set(artifacts) -> tuple[list[SourcePicture], list[SourcePicture]]:
+    """(the user's own, found in the sources) pictures of step 1: at most MAX_PICTURES together,
+    the user's own first; the found ones past it are counted in hidden_pictures()['over']."""
+    own = load_pictures(artifacts.get(OWN_PICTURES))[:MAX_PICTURES]
+    return own, load_pictures(artifacts.get(SOURCE_PICTURES))[:MAX_PICTURES - len(own)]
+
+
 def pool(artifacts) -> list[SourcePicture]:
     """The pictures of step 1 that may go on slides: the user's own, then the ones found in the sources."""
-    return load_pictures(artifacts.get(OWN_PICTURES)) + load_pictures(artifacts.get(SOURCE_PICTURES))
+    own, found = picture_set(artifacts)
+    return own + found
+
+
+async def use_picture(db, sid, number: int, key: str, fit: str | None = None) -> int | None:
+    """Picture `key` of step 1 on slide N; if it was on another slide, it moves here. fit=None: as the
+    model chose it when placing, else "cover". Returns the slide it left, if any."""
+    a = await db.get_artifacts(sid)
+    if number not in plan_slides(a[PLAN.kind]):
+        raise ValueError('Слайд не найден')
+    picture = next((pic for pic in pool(a) if pic.key == key), None)
+    if picture is None:
+        raise ValueError('Изображение не найдено')
+    photos = photo_numbers(a[PLAN.kind])
+    if number in photos and picture.width <= picture.height:
+        raise ValueError('На фото-слайд можно поставить только горизонтальное изображение')
+    if fit is None:
+        placed = {p['picture']: p['fit'] for p in json.loads(a.get(PICTURE_PLACEMENTS) or '[]')}
+        fit = placed.get(picture.id, 'cover')
+    left = None
+    for n in plan_slides(a[PLAN.kind]):  # one picture is on one slide: it moves here
+        if n != number and user_image_kind(n) in a and UserImage.from_json(a[user_image_kind(n)]).path == picture.path:
+            if n in photos:
+                raise ValueError(f'Это изображение — на фото-слайде {n}. Сначала уберите фото-слайд.')
+            await db.delete_artifact(sid, user_image_kind(n))
+            left = n
+    image = UserImage(picture.path, picture.width, picture.height, None, picture.source, fit)
+    await db.save_artifact(sid, user_image_kind(number), image.to_json(), 'user')
+    return left
 
 
 def turned_off(artifacts) -> set[str]:
@@ -96,7 +131,9 @@ async def refresh_source_pictures(db, sid, session_dir: Path) -> None:
 def hidden_pictures(artifacts) -> dict:
     """How many pictures of the sources are not shown, and why (a number alone before 26.11.2026)."""
     value = json.loads(artifacts.get(SOURCE_PICTURES_HIDDEN) or '0')
-    return value if isinstance(value, dict) else {'dropped': value, 'over': 0, 'unread': 0}
+    value = value if isinstance(value, dict) else {'dropped': value, 'over': 0, 'unread': 0}
+    cut = len(load_pictures(artifacts.get(SOURCE_PICTURES))) - len(picture_set(artifacts)[1])
+    return value | {'over': value['over'] + cut}  # the user's own took the places of found ones
 
 
 async def place_source_pictures(db, pipeline, sid, progress):

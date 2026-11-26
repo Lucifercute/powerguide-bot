@@ -26,7 +26,7 @@ from bot.pipeline import (
     SOURCE_PICTURES, SOURCE_PICTURES_HIDDEN, SOURCE_PICTURES_OFF, OWN_PICTURES, MAX_OWN_PICTURES,
 )
 from bot.source_images import for_slide
-from bot.presentation import (refresh_source_pictures, load_pictures, turned_off, hidden_pictures, pool,
+from bot.presentation import (refresh_source_pictures, load_pictures, turned_off, hidden_pictures, pool, picture_set, use_picture,
                               move_slide, add_photo_slide, remove_photo_slide)
 import dataclasses
 from bot.source_images import SourcePicture
@@ -262,8 +262,8 @@ def create_app(settings: WebSettings | None = None):
         off = turned_off(a)
         pictures = [{'key': pic.key, 'url': root+f'/pictures/{pic.key}', 'source': pic.source, 'width': pic.width,
                      'height': pic.height, 'own': own, 'use': own or pic.key not in off}
-                    for own, text in ((True, a.get(OWN_PICTURES)), (False, a.get(SOURCE_PICTURES)))
-                    for pic in load_pictures(text) if pic.key]
+                    for own, group in zip((True, False), picture_set(a))
+                    for pic in group if pic.key]
         by_path = {pic.path: pic.key for pic in pool(a)}
 
         def slide_image(n):
@@ -435,21 +435,7 @@ def create_app(settings: WebSettings | None = None):
                     image = UserImage.from_json(a[user_image_kind(body.number)])
                     await db.save_artifact(sid, user_image_kind(body.number), dataclasses.replace(image, fit=body.fit).to_json(), 'user')
                 elif action == 'use_picture' and stage == 'plan':
-                    if body.number not in plan_slides(a[PLAN.kind]):
-                        raise ValueError('Слайд не найден')
-                    picture = next((pic for pic in pool(a) if pic.key == body.picture), None)
-                    if picture is None:
-                        raise ValueError('Изображение не найдено')
-                    photos = photo_numbers(a[PLAN.kind])
-                    if body.number in photos and picture.width <= picture.height:
-                        raise ValueError('На фото-слайд можно поставить только горизонтальное изображение')
-                    for n in plan_slides(a[PLAN.kind]):  # one picture is on one slide: it moves here
-                        if n != body.number and user_image_kind(n) in a and UserImage.from_json(a[user_image_kind(n)]).path == picture.path:
-                            if n in photos:
-                                raise ValueError(f'Это изображение — на фото-слайде {n}. Сначала уберите фото-слайд.')
-                            await db.delete_artifact(sid, user_image_kind(n))
-                    image = UserImage(picture.path, picture.width, picture.height, None, picture.source, body.fit)
-                    await db.save_artifact(sid, user_image_kind(body.number), image.to_json(), 'user')
+                    await use_picture(db, sid, body.number, body.picture, body.fit)
                 elif action == 'move_slide' and stage == 'plan':
                     await move_slide(db, sid, body.number, body.to)
                 elif action == 'add_photo_slide' and stage == 'plan':

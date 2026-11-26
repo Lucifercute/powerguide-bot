@@ -57,7 +57,7 @@ SOURCE_PICTURES_FOR = "source_pictures_for"  # artifact: which source files SOUR
 SOURCE_PICTURES_HIDDEN = "source_pictures_hidden"  # artifact: JSON {dropped, over, unread}: how many are not shown and why
 SOURCE_PICTURES_OFF = "source_pictures_off"  # artifact: JSON list of SourcePicture.key the user turned off
 OWN_PICTURES = "own_pictures"  # artifact: JSON list of SourcePicture the user added on step 1, for any slide
-MAX_OWN_PICTURES = 10
+MAX_OWN_PICTURES = 6  # = source_images.MAX_PICTURES: the whole set of step 1
 MAX_PLACED_PICTURES = 4  # per presentation; the model usually places fewer
 # Gemini accepts up to 20 MB inside one request; bigger sets of files go through the File API.
 INLINE_FILES_LIMIT = 15_000_000

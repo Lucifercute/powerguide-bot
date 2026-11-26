@@ -1,5 +1,6 @@
 import dataclasses
 import asyncio
+import io
 import json
 import logging
 import re
@@ -44,6 +45,7 @@ from bot.pipeline import (
     SKIPPED_ANSWER,
     SOURCES,
     SOURCES_NOTE,
+    SOURCE_PICTURES_OFF,
     STEPS,
     STYLE,
     STYLE_PRESET,
@@ -55,7 +57,17 @@ from bot.pipeline import (
     search_declined,
     user_image_kind,
 )
-from bot.plan import SLIDE_TYPES, SlideFormatError, missing_data, parse_slide_edit, plan_slides, replace_slide
+from bot.plan import (
+    PHOTO_TYPE,
+    SLIDE_TYPES,
+    SlideFormatError,
+    missing_data,
+    parse_slide_edit,
+    photo_numbers,
+    plan_slides,
+    replace_slide,
+    slide_fields,
+)
 from bot.presets import Preset, PresetStore
 from bot.sources import (
     BINARY_TYPES,
@@ -170,6 +182,17 @@ OUTDATED_SESSION = "Эта презентация начата в старой �
 # A link with or without the scheme: «https://…», «www.…», «disk.yandex.ru/…».
 _LINK = re.compile(r"https?://|www\.|\b[\w-]+\.[^\W\d_]{2,}/", re.IGNORECASE)
 
+# Pictures found in the source files (27.11.2026): after «Готово» on the files step the bot sends them
+# as an album with numbers and waits for «Все / Никакие / Выбрать по номерам»; the rest of the survey
+# goes on after that. The choice is the same list as the Mini App's «использовать» switch.
+WAIT_PICTURES = "pictures"  # sessions.waiting_for while the album waits for a button
+WAIT_PICTURE_NUMBERS = "picture_numbers"  # «Выбрать по номерам» pressed: waiting for the numbers
+PICTURES_ALL = "pictures_all"
+PICTURES_NONE = "pictures_none"
+PICTURES_PICK = "pictures_pick"
+CHAT_PICTURES = "chat_pictures"  # artifact: JSON list of SourcePicture.key in the album's order (number = index + 1)
+PICTURE_NUMBERS_REQUEST = "Пришлите номера изображений, которые использовать, например: 1 3 5"
+
 # Where the survey of a session stands (see survey_stage).
 STAGE_DESCRIPTION = WAIT_DESCRIPTION
 STAGE_SOURCES = WAIT_SOURCES
@@ -226,14 +249,16 @@ SLIDE_EDIT_PREFIX = "slide_edit:"  # + N: «Исправить» under slide N; 
 WAIT_SLIDE_PHOTO_PREFIX = "slide_photo:"  # + N: waiting for the photo for slide N
 WAIT_CAPTION_PREFIX = "photo_caption:"  # + N: waiting for the caption of slide N's photo
 SLIDE_IMAGE_PREFIX = "slide_image:"  # + N: «Добавить изображение» / «Заменить» under slide N
-SLIDE_IMAGE_DELETE_PREFIX = "slide_image_delete:"  # + N: «Удалить» under slide N
+SLIDE_IMAGE_DELETE_PREFIX = "slide_image_delete:"  # + N: «Без изображения» under slide N
+PHOTO_SLIDE_REMOVE_PREFIX = "photo_slide_remove:"  # + N: «Убрать фото-слайд» (made in the Mini App)
 SLIDE_ACTION_CANCEL = "slide_action_cancel"  # «Отмена» while a slide's text or photo is awaited
 SLIDE_IMAGES_DONE = "slide_images_done"  # artifact kind: the plan is accepted
 PLAN_MESSAGES = "plan_messages"  # artifact kind: JSON {slide number: id of its message}, to update them
 CAPTION_SKIP = "caption_skip"
 PLAN_INTRO = (
-    "Каждый слайд — отдельным сообщением. Под слайдом можно исправить его текст или добавить своё "
-    "изображение (одно на слайд, вставляется без изменений). Когда всё готово — «Принять план» в конце."
+    "Каждый слайд — отдельным сообщением. Под слайдом можно исправить его текст, поставить другое "
+    "изображение или убрать его (одно на слайд, вставляется без изменений). "
+    "Когда всё готово — «Принять план» в конце."
 )
 PLAN_REMINDER = "Нажмите кнопку под нужным слайдом или «Принять план»."
 caption_keyboard = InlineKeyboardMarkup(
@@ -302,7 +327,7 @@ def split_message(text: str, limit: int = TELEGRAM_LIMIT) -> list[str]:
 async def survey_stage(db: Database, survey: Survey, session_id: int) -> str:
     """Where the session's survey stands, derived from the DB, so it survives a bot restart."""
     waiting_for = await db.get_waiting_for(session_id)
-    if waiting_for in (STAGE_DESCRIPTION, STAGE_SOURCES, STAGE_SUMMARY):
+    if waiting_for in (STAGE_DESCRIPTION, STAGE_SOURCES, STAGE_SUMMARY, WAIT_PICTURES, WAIT_PICTURE_NUMBERS):
         return waiting_for
     artifacts = await db.get_artifacts(session_id)
     if ASKED_QUESTIONS in artifacts:
@@ -388,6 +413,11 @@ async def resume_survey(
         await ask_next_question(message, db, bank, session_id)
     elif stage == STAGE_SUMMARY:
         await show_summary(message, db, bank, session_id)
+    elif stage == WAIT_PICTURES:
+        await message.answer("Выберите кнопкой, какие изображения из материалов использовать:",
+                             reply_markup=pictures_keyboard(len(await chat_pictures(db, session_id))))
+    elif stage == WAIT_PICTURE_NUMBERS:
+        await message.answer(PICTURE_NUMBERS_REQUEST)
     elif stage == STAGE_ANALYSIS and session_id in _running:
         await message.answer("Работа уже идёт, подождите немного.")
     elif stage == STAGE_ANALYSIS:
@@ -537,6 +567,139 @@ async def _to_pdf(soffice: str, path: Path, name: str) -> Path | None:
     return pdf
 
 
+def plural(n: int, one: str, few: str, many: str) -> str:
+    if n % 10 == 1 and n % 100 != 11:
+        return one
+    return few if 2 <= n % 10 <= 4 and not 12 <= n % 100 <= 14 else many
+
+
+def pictures_keyboard(count: int) -> InlineKeyboardMarkup:
+    if count == 1:
+        rows = [[InlineKeyboardButton(text="✅ Использовать", callback_data=PICTURES_ALL),
+                 InlineKeyboardButton(text="🚫 Не использовать", callback_data=PICTURES_NONE)]]
+    else:
+        rows = [[InlineKeyboardButton(text="✅ Все", callback_data=PICTURES_ALL),
+                 InlineKeyboardButton(text="🚫 Никакие", callback_data=PICTURES_NONE)],
+                [InlineKeyboardButton(text="✏️ Выбрать по номерам", callback_data=PICTURES_PICK)]]
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def numbered_preview(path: str, number: int) -> bytes:
+    """A copy of the picture for the album, at most 1280 px, with its number in the corner;
+    the picture itself is not changed."""
+    from PIL import Image as PILImage, ImageDraw, ImageFont
+
+    with PILImage.open(path) as source:
+        picture = source.convert("RGB")
+    picture.thumbnail((1280, 1280))
+    size = max(24, min(picture.size) // 7)
+    font = ImageFont.load_default(size=size)
+    draw = ImageDraw.Draw(picture)
+    label = str(number)
+    left, top, right, bottom = draw.textbbox((0, 0), label, font=font)
+    pad = size // 3
+    box = (pad, pad, pad + (right - left) + 2 * pad, pad + (bottom - top) + 2 * pad)
+    draw.rounded_rectangle(box, radius=pad, fill=(0, 0, 0))
+    draw.text((box[0] + pad - left, box[1] + pad - top), label, font=font, fill=(255, 255, 255))
+    out = io.BytesIO()
+    picture.save(out, format="JPEG", quality=85)
+    return out.getvalue()
+
+
+async def send_album(message: Message, pictures) -> None:
+    """The pictures with their numbers: one album (Telegram puts up to 10 in one)."""
+    await message.bot.send_chat_action(message.chat.id, ChatAction.UPLOAD_PHOTO)
+    files = [BufferedInputFile(await asyncio.to_thread(numbered_preview, p.path, i), filename=f"{i}.jpg")
+             for i, p in enumerate(pictures, start=1)]
+    if len(files) == 1:
+        await message.answer_photo(files[0])
+    else:
+        await message.answer_media_group([InputMediaPhoto(media=f) for f in files])
+
+
+async def chat_pictures(db: Database, session_id: int) -> list:
+    """The pictures of the chat's album in its order; None for one no longer in the set,
+    so the others keep their numbers."""
+    by_key = {p.key: p for p in presentation.pool(await db.get_artifacts(session_id))}
+    keys = json.loads(await db.get_artifact(session_id, CHAT_PICTURES) or "[]")
+    return [by_key.get(key) for key in keys]
+
+
+async def show_album(message: Message, db: Database, session_id: int) -> list:
+    """The album of the step 1 pictures with numbers; remembers its order. [] if there are none."""
+    pictures = presentation.pool(await db.get_artifacts(session_id))
+    if pictures:
+        await send_album(message, pictures)
+        await db.save_artifact(session_id, CHAT_PICTURES, json.dumps([p.key for p in pictures]), model="code")
+    return pictures
+
+
+async def offer_pictures(message: Message, db: Database, session_id: int) -> bool:
+    """After the files step: take the pictures out of the files, send them and ask which to use.
+    False if there are none (or taking them out failed): the survey goes on."""
+    sources = await db.get_source_files(session_id)
+    if not sources:
+        return False
+    await message.bot.send_chat_action(message.chat.id, ChatAction.TYPING)
+    try:
+        await presentation.refresh_source_pictures(db, session_id, Path(sources[0].path).parent.parent)
+        pictures = await show_album(message, db, session_id)
+    except Exception:
+        log.exception("Pictures of the source files not offered in session %d", session_id)
+        return False
+    if not pictures:
+        return False
+    count = len(pictures)
+    found = "Нашёл в материалах " + (
+        "изображение, которое можно поставить на слайд" if count == 1 else
+        f"{count} {plural(count, 'изображение', 'изображения', 'изображений')}, которые можно поставить на слайды")
+    over = presentation.hidden_pictures(await db.get_artifacts(session_id))["over"]
+    extra = f" Ещё {over} не поместились: показаны самые крупные." if over else ""
+    ask = "Использовать его?" if count == 1 else "Использовать их?"
+    await db.set_waiting_for(session_id, WAIT_PICTURES)
+    await message.answer(f"{found}.{extra}\n\n{ask} Куда — предложу в плане, там можно будет поменять.",
+                         reply_markup=pictures_keyboard(count))
+    return True
+
+
+def parse_numbers(text: str, count: int) -> list[int]:
+    """Numbers like «1 3 5», «1, 3», «2-4» → sorted list; ValueError with the reason for the user."""
+    chosen = set()
+    for part in re.split(r"[\s,;]+", text.strip()):
+        if not part:
+            continue
+        found = re.fullmatch(r"(\d+)(?:[-–—](\d+))?", part)
+        if not found:
+            raise ValueError("Не понял номера. Напишите их цифрами через пробел, например: 1 3 5")
+        first, last = sorted((int(found[1]), int(found[2] or found[1])))
+        if first < 1 or last > count:
+            raise ValueError(f"Номера — от 1 до {count}.")
+        chosen.update(range(first, last + 1))
+    if not chosen:
+        raise ValueError(PICTURE_NUMBERS_REQUEST)
+    return sorted(chosen)
+
+
+async def choose_pictures(message: Message, db: Database, bank: QuestionBank, pipeline: Pipeline,
+                          session_id: int, numbers: list[int] | None) -> None:
+    """Save which album pictures to use (None: all) and go on with the survey."""
+    album = await chat_pictures(db, session_id)
+    keys = [p.key for p in album if p is not None]
+    if numbers is None:
+        use = set(keys)
+    else:
+        use = {album[n - 1].key for n in numbers if n <= len(album) and album[n - 1] is not None}
+    await db.save_artifact(session_id, SOURCE_PICTURES_OFF, json.dumps([k for k in keys if k not in use]), model="user")
+    await db.set_waiting_for(session_id, None)
+    if not use:
+        await message.answer("Хорошо, изображения из материалов не использую.")
+    elif len(use) == len(keys) and numbers is None:
+        await message.answer("Хорошо, использую " + ("его." if len(keys) == 1 else "все."))
+    else:
+        await message.answer("Хорошо, использую " + ", ".join(map(str, numbers)) + ".")
+    await run_analysis(message, db, bank, pipeline, session_id)
+
+
 @_running.handle_cancellation
 async def run_pipeline(
     message: Message, db: Database, bank: QuestionBank, pipeline: Pipeline, session_id: int
@@ -551,15 +714,21 @@ async def run_pipeline(
     await show_plan(message, db, session_id)
 
 
-def slide_keyboard(number: int, has_image: bool) -> InlineKeyboardMarkup:
-    """«Исправить» and the picture buttons under slide N; slides past MAX_SLIDES are not drawn,
-    so they get no picture buttons."""
+def slide_keyboard(number: int, has_image: bool, photo: bool = False) -> InlineKeyboardMarkup:
+    """Buttons under slide N: «Исправить» and the picture ones; slides past MAX_SLIDES are not drawn,
+    so they get no picture buttons. photo: a photo slide made in the Mini App, its text is not edited
+    here and it goes as a whole."""
+    if photo:
+        return InlineKeyboardMarkup(inline_keyboard=[[
+            InlineKeyboardButton(text="🔄 Другое изображение", callback_data=f"{SLIDE_IMAGE_PREFIX}{number}"),
+            InlineKeyboardButton(text="🗑 Убрать фото-слайд", callback_data=f"{PHOTO_SLIDE_REMOVE_PREFIX}{number}"),
+        ]])
     rows = [[InlineKeyboardButton(text="✏️ Исправить", callback_data=f"{SLIDE_EDIT_PREFIX}{number}")]]
     if has_image:
         rows.append(
             [
-                InlineKeyboardButton(text="🔄 Заменить изображение", callback_data=f"{SLIDE_IMAGE_PREFIX}{number}"),
-                InlineKeyboardButton(text="🗑 Удалить", callback_data=f"{SLIDE_IMAGE_DELETE_PREFIX}{number}"),
+                InlineKeyboardButton(text="🔄 Другое изображение", callback_data=f"{SLIDE_IMAGE_PREFIX}{number}"),
+                InlineKeyboardButton(text="🗑 Без изображения", callback_data=f"{SLIDE_IMAGE_DELETE_PREFIX}{number}"),
             ]
         )
     elif number <= MAX_SLIDES:
@@ -569,16 +738,45 @@ def slide_keyboard(number: int, has_image: bool) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
-def slide_card(number: int, text: str, missing: list[str], image: UserImage | None) -> str:
-    """Message of one plan slide: its text, the missing-data notes, whether a picture is attached."""
+def picture_line(image: UserImage, album_number: int | None, photo: bool = False) -> str:
+    """What the slide card says about its picture: its number in the album and where it came from,
+    or «Ваше фото» for a photo sent for this slide; the caption; why the model put it here."""
+    if image.source:
+        number = f" {album_number}" if album_number else ""
+        line = f"Изображение{number} ({escape(image.source)})"
+    else:
+        line = "Ваше фото"
+    line = ("📷 На весь слайд: " if photo else "📎 ") + line
+    if image.caption:
+        line += f" с подписью «{escape(image.caption)}»"
+    if image.reason:
+        line += f"\n<i>Почему здесь: {escape(image.reason)}</i>"
+    return line
+
+
+def slide_card(number: int, text: str, missing: list[str], image: UserImage | None,
+               album_number: int | None = None) -> str:
+    """Message of one plan slide: its text, the missing-data notes, its picture."""
     body = re.sub(r"^(\s*)(ЗАГОЛОВОК|ТИП|СОДЕРЖАНИЕ):", r"\1<b>\2:</b>", escape(text), flags=re.MULTILINE)
     parts = [f"<b>СЛАЙД {number}</b>\n{body}"]
     if missing:
         parts.append("⚠️ <b>Не хватает данных:</b>\n" + "\n".join(f"• {escape(note)}" for note in missing))
     if image:
-        caption = f" с подписью «{escape(image.caption)}»" if image.caption else ""
-        parts.append(f"📎 Изображение добавлено{caption}")
+        parts.append(picture_line(image, album_number, slide_fields(text).type == PHOTO_TYPE))
     return "\n\n".join(parts)
+
+
+async def album_numbers(db: Database, session_id: int) -> dict[str, int]:
+    """{picture path: its number in the chat's album}."""
+    return {p.path: n for n, p in enumerate(await chat_pictures(db, session_id), start=1) if p is not None}
+
+
+def slide_message(number: int, text: str, plan: str, image: UserImage | None, numbers: dict[str, int]):
+    """(text, keyboard) of slide N's message."""
+    photo = slide_fields(text).type == PHOTO_TYPE
+    card = slide_card(number, text, missing_data(plan)[0].get(number, []), image,
+                      numbers.get(image.path) if image else None)
+    return card, slide_keyboard(number, image is not None, photo)
 
 
 async def finish_slide_images(message: Message, db: Database, presets: PresetStore, session_id: int) -> None:
@@ -619,6 +817,9 @@ async def receive_slide_photo(message: Message, db: Database, files_dir: Path, s
     if (photo.file_size or 0) > MAX_IMAGE_BYTES:
         await message.answer("Фото слишком большое (больше 10 МБ). Пришлите поменьше.")
         return
+    if number in photo_numbers(await db.get_artifact(session_id, PLAN.kind) or "") and photo.width <= photo.height:
+        await message.answer("На фото-слайд можно поставить только горизонтальное фото.", reply_markup=slide_cancel_keyboard)
+        return
     data = (await message.bot.download(photo)).read()
     path = save_image(files_dir, session_id, f"Фото_слайд_{number:02d}", Image(data, "image/jpeg"))
     replaced = await db.get_artifact(session_id, user_image_kind(number)) is not None
@@ -631,6 +832,31 @@ async def receive_slide_photo(message: Message, db: Database, files_dir: Path, s
         f"(до {MAX_CAPTION_CHARS} символов).",
         reply_markup=caption_keyboard,
     )
+
+
+async def receive_slide_picture_number(message: Message, db: Database, session_id: int, number: int) -> None:
+    """A number from the album instead of a photo for slide N: that picture goes there
+    (from another slide it moves)."""
+    album = await chat_pictures(db, session_id)
+    try:
+        if not album:
+            raise ValueError(f"Пришлите фото для слайда {number}.")
+        chosen = parse_numbers(message.text, len(album))
+        if len(chosen) != 1:
+            raise ValueError("Нужен один номер.")
+        picture = album[chosen[0] - 1]
+        if picture is None:
+            raise ValueError("Этого изображения уже нет в наборе. Выберите другой номер или пришлите фото.")
+        left = await presentation.use_picture(db, session_id, number, picture.key)
+    except ValueError as e:
+        await message.answer(f"{e}", reply_markup=slide_cancel_keyboard)
+        return
+    await db.set_waiting_for(session_id, None)
+    await update_slide_card(message, db, session_id, number)
+    if left is not None:
+        await update_slide_card(message, db, session_id, left)
+    moved = f" (со слайда {left})" if left is not None else ""
+    await message.answer(f"На слайде {number} — изображение {chosen[0]}{moved}.")
 
 
 async def receive_slide_edit(message: Message, db: Database, session_id: int, number: int) -> None:
@@ -661,15 +887,14 @@ async def show_plan(message: Message, db: Database, session_id: int) -> None:
             await message.answer(chunk)
         await message.answer("Если план устраивает — «Принять план».", reply_markup=plan_keyboard)
         return
-    missing, general = missing_data(plan)
+    general = missing_data(plan)[1]
     images = await load_user_images(db, session_id)
+    numbers = await album_numbers(db, session_id)
     await message.answer(f"<b>{escape(PLAN.title)}</b>\n\n{PLAN_INTRO}")
     ids = {}
     for number, text in slides.items():
-        sent = await message.answer(
-            slide_card(number, text, missing.get(number, []), images.get(number)),
-            reply_markup=slide_keyboard(number, number in images),
-        )
+        card, keyboard = slide_message(number, text, plan, images.get(number), numbers)
+        sent = await message.answer(card, reply_markup=keyboard)
         ids[number] = sent.message_id
     await db.save_artifact(session_id, PLAN_MESSAGES, json.dumps(ids), model="user")
     if general:
@@ -693,13 +918,9 @@ async def update_slide_card(message: Message, db: Database, session_id: int, num
     if message_id is None or text is None:
         return
     image = (await load_user_images(db, session_id)).get(number)
+    card, keyboard = slide_message(number, text, plan, image, await album_numbers(db, session_id))
     try:
-        await message.bot.edit_message_text(
-            slide_card(number, text, missing_data(plan)[0].get(number, []), image),
-            chat_id=message.chat.id,
-            message_id=message_id,
-            reply_markup=slide_keyboard(number, image is not None),
-        )
+        await message.bot.edit_message_text(card, chat_id=message.chat.id, message_id=message_id, reply_markup=keyboard)
     except TelegramBadRequest as e:
         log.warning("Could not update the message of slide %d in session %d: %s", number, session_id, e)
 
@@ -922,7 +1143,39 @@ async def on_sources_done(callback: CallbackQuery, db: Database, bank: QuestionB
         await callback.message.edit_reply_markup(reply_markup=None)
         await db.save_artifact(session_id, SOURCES_DONE, "", model="user")
         await db.set_waiting_for(session_id, None)
+    if await offer_pictures(callback.message, db, session_id):
+        return
     await run_analysis(callback.message, db, bank, pipeline, session_id)
+
+
+async def session_choosing_pictures(callback: CallbackQuery, db: Database) -> int | None:
+    """Active session whose album waits for a choice, or None (stale button) after telling the user."""
+    session_id = await db.get_active_session(callback.from_user.id)
+    if session_id is None or await db.get_waiting_for(session_id) not in (WAIT_PICTURES, WAIT_PICTURE_NUMBERS):
+        await callback.message.answer("Это сообщение уже неактуально.")
+        return None
+    return session_id
+
+
+@router.callback_query(F.data.in_({PICTURES_ALL, PICTURES_NONE}))
+async def on_pictures_choice(callback: CallbackQuery, db: Database, bank: QuestionBank, pipeline: Pipeline) -> None:
+    await ack(callback)
+    session_id = await session_choosing_pictures(callback, db)
+    if session_id is None:
+        return
+    await callback.message.edit_reply_markup(reply_markup=None)
+    await choose_pictures(callback.message, db, bank, pipeline, session_id,
+                          None if callback.data == PICTURES_ALL else [])
+
+
+@router.callback_query(F.data == PICTURES_PICK)
+async def on_pictures_pick(callback: CallbackQuery, db: Database) -> None:
+    await ack(callback)
+    session_id = await session_choosing_pictures(callback, db)
+    if session_id is None:
+        return
+    await db.set_waiting_for(session_id, WAIT_PICTURE_NUMBERS)
+    await callback.message.answer(PICTURE_NUMBERS_REQUEST)
 
 
 @router.callback_query(F.data.startswith(SKIP_QUESTION_PREFIX))
@@ -1008,17 +1261,26 @@ async def on_slide_edit(callback: CallbackQuery, db: Database) -> None:
 
 @router.callback_query(F.data.startswith(SLIDE_IMAGE_PREFIX))
 async def on_slide_image(callback: CallbackQuery, db: Database) -> None:
-    """«Добавить изображение» / «Заменить изображение»: wait for the photo for that slide."""
+    """«Добавить изображение» / «Другое изображение»: wait for a number from the album or a photo.
+    The album is sent here if the chat has not shown it (the plan was made in the Mini App)."""
     await ack(callback)
     found = await plan_slide(callback, db, SLIDE_IMAGE_PREFIX)
     if found is None:
         return
     session_id, number, _ = found
+    album = [p for p in await chat_pictures(db, session_id) if p is not None]
+    if not album:
+        album = await show_album(callback.message, db, session_id)
     await db.set_waiting_for(session_id, f"{WAIT_SLIDE_PHOTO_PREFIX}{number}")
-    if await db.get_artifact(session_id, user_image_kind(number)) is not None:
-        text = f"Пришлите новое фото для слайда {number} — оно заменит текущее."
+    replace = await db.get_artifact(session_id, user_image_kind(number)) is not None
+    photo = "новое фото" if replace else "фото"
+    if album:
+        count = len(await chat_pictures(db, session_id))
+        text = f"Для слайда {number} пришлите номер изображения из альбома выше (от 1 до {count}) или {photo}."
     else:
-        text = f"Пришлите фото для слайда {number}."
+        text = f"Пришлите {photo} для слайда {number}."
+    if replace:
+        text += " Оно заменит текущее."
     await callback.message.answer(text, reply_markup=slide_cancel_keyboard)
 
 
@@ -1032,12 +1294,33 @@ async def on_slide_image_delete(callback: CallbackQuery, db: Database) -> None:
     if await db.get_artifact(session_id, user_image_kind(number)) is None:
         await callback.message.answer(f"У слайда {number} нет изображения.")
         return
+    if number in photo_numbers(await db.get_artifact(session_id, PLAN.kind)):
+        await callback.message.answer(f"Слайд {number} — фото-слайд: его можно только убрать целиком.")
+        return
     await db.delete_artifact(session_id, user_image_kind(number))
     waiting_for = await db.get_waiting_for(session_id)
     if number in (waiting_number(waiting_for, WAIT_CAPTION_PREFIX), waiting_number(waiting_for, WAIT_SLIDE_PHOTO_PREFIX)):
         await db.set_waiting_for(session_id, None)
     await update_slide_card(callback.message, db, session_id, number)
-    await callback.message.answer(f"Изображение со слайда {number} удалено.")
+    await callback.message.answer(f"Изображение со слайда {number} убрано.")
+
+
+@router.callback_query(F.data.startswith(PHOTO_SLIDE_REMOVE_PREFIX))
+async def on_photo_slide_remove(callback: CallbackQuery, db: Database) -> None:
+    """«Убрать фото-слайд»: the slides after it move up, so the whole plan is shown again."""
+    await ack(callback)
+    found = await plan_slide(callback, db, PHOTO_SLIDE_REMOVE_PREFIX)
+    if found is None:
+        return
+    session_id, number, _ = found
+    try:
+        await presentation.remove_photo_slide(db, session_id, number)
+    except ValueError as e:
+        await callback.message.answer(f"{e}")
+        return
+    await db.set_waiting_for(session_id, None)
+    await callback.message.answer(f"Фото-слайд {number} убран. План с новой нумерацией:")
+    await show_plan(callback.message, db, session_id)
 
 
 @router.callback_query(F.data == SLIDE_ACTION_CANCEL)
@@ -1175,6 +1458,9 @@ def unexpected_file_text(waiting_for: str | None) -> str:
         return "Сначала опишите презентацию текстом — файлы можно будет прислать на следующем шаге."
     if waiting_for == WAIT_BACKGROUND_COMMENT:
         return "Напишите, что понравилось и что нет, текстом."
+    if waiting_for in (WAIT_PICTURES, WAIT_PICTURE_NUMBERS):
+        return ("Приём файлов завершён. Своё фото можно будет поставить на нужный слайд в плане. "
+                "Сейчас выберите, какие изображения из материалов использовать.")
     return "Сейчас я не жду файлов."
 
 
@@ -1293,7 +1579,20 @@ async def on_answer(
         return
     photo_for = waiting_number(waiting_for, WAIT_SLIDE_PHOTO_PREFIX)
     if photo_for is not None:
-        await message.answer(f"Пришлите фото для слайда {photo_for}.", reply_markup=slide_cancel_keyboard)
+        await receive_slide_picture_number(message, db, session_id, photo_for)
+        return
+    if waiting_for == WAIT_PICTURES:
+        count = len(await chat_pictures(db, session_id))
+        await message.answer("Выберите кнопкой, какие изображения из материалов использовать:",
+                             reply_markup=pictures_keyboard(count))
+        return
+    if waiting_for == WAIT_PICTURE_NUMBERS:
+        try:
+            numbers = parse_numbers(message.text, len(await chat_pictures(db, session_id)))
+        except ValueError as e:
+            await message.answer(f"{e}")
+            return
+        await choose_pictures(message, db, bank, pipeline, session_id, numbers)
         return
     if waiting_for == WAIT_BACKGROUND_COMMENT:
         await db.save_artifact(session_id, BACKGROUND_COMMENT, message.text.strip(), model="user")
