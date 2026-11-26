@@ -49,6 +49,10 @@ SOURCES = "sources"
 
 SEARCH_QUERIES_PROMPT = "02a_search_queries"
 PLAN_CHECK_PROMPT = "03-2_plan_check"  # run right after 03-1, inside the PLAN step
+PICTURES_PROMPT = "03-3_source_pictures"  # pictures from the source files placed on plan slides
+SOURCE_PICTURES = "source_pictures"  # artifact: JSON list of SourcePicture taken from the sources
+PICTURE_PLACEMENTS = "picture_placements"  # artifact: JSON of the model's placements; marks the stage done
+MAX_PLACED_PICTURES = 4  # per presentation; the model usually places fewer
 # Gemini accepts up to 20 MB inside one request; bigger sets of files go through the File API.
 INLINE_FILES_LIMIT = 15_000_000
 
@@ -258,6 +262,41 @@ def canvas_size(ratio: str) -> str:
     return f"1080×{round(1080 / value)}"
 
 
+class PicturePlacement(BaseModel):
+    slide: int
+    picture: str
+    fit: str  # "cover" (a photo) or "whole" (a scheme, drawing, chart, screenshot)
+    reason: str
+
+
+class PicturePlacements(BaseModel):
+    placements: list[PicturePlacement]
+
+
+def valid_placements(placements, slides, pictures) -> list[PicturePlacement]:
+    """The model's placements the code accepts: a known slide and picture, one picture per slide,
+    each picture once, at most MAX_PLACED_PICTURES."""
+    ids, used_slides, used_pictures, kept = {p.id for p in pictures}, set(), set(), []
+    for p in placements:
+        if p.slide not in slides or p.picture not in ids or p.slide in used_slides or p.picture in used_pictures:
+            continue
+        used_slides.add(p.slide); used_pictures.add(p.picture)
+        kept.append(p.model_copy(update={'fit': 'whole' if p.fit == 'whole' else 'cover'}))
+    return kept[:MAX_PLACED_PICTURES]
+
+
+def _preview(path) -> bytes:
+    """A copy of a picture for the model to look at: at most 768 px, JPEG."""
+    import io
+    from PIL import Image as PILImage
+    with PILImage.open(path) as image:
+        image = image.convert("RGB")
+        image.thumbnail((768, 768))
+        out = io.BytesIO()
+        image.save(out, format="JPEG", quality=80)
+    return out.getvalue()
+
+
 class FoundAnswer(BaseModel):
     """An answer the survey analysis found in the user's description or files."""
 
@@ -362,6 +401,27 @@ class Pipeline:
         if step is PLAN:
             result = await self.fit_plan(await self.check_plan(artifacts, strip_review_request(result)))
         return result, model
+
+    async def place_pictures(self, plan: str, pictures) -> list[PicturePlacement]:
+        """Prompt 03-3: which source pictures go on which plan slides. The model looks at a small
+        copy of each picture. No prompt file or a failed request: no placements."""
+        try:
+            template = load_prompt(self.prompts_dir, PICTURES_PROMPT)
+        except OSError:
+            log.warning("No %s prompt: source pictures are not placed", PICTURES_PROMPT)
+            return []
+        listing = "\n".join(f"{p.id}: {p.width}×{p.height} px, из «{p.source}»" for p in pictures)
+        parts = [f"{template}\n\nПОСЛАЙДОВЫЙ ПЛАН\n\n{plan}\n\nИЗОБРАЖЕНИЯ ИЗ МАТЕРИАЛОВ\n\n{listing}"]
+        for p in pictures:
+            parts += [f"Изображение {p.id}:", types.Part.from_bytes(data=_preview(p.path), mime_type="image/jpeg")]
+        text, model = await self.llm.generate(parts, config=types.GenerateContentConfig(
+            response_mime_type="application/json", response_schema=PicturePlacements))
+        try:
+            placements = PicturePlacements.model_validate_json(text).placements
+        except ValidationError as e:
+            raise LLMError(f"malformed picture placements: {text[:200]}", quota_exceeded=False) from e
+        log.info("Pictures placed by %s: %s", model, [(p.slide, p.picture, p.fit) for p in placements])
+        return valid_placements(placements, plan_slides(plan), pictures)
 
     async def fit_plan(self, plan: str) -> str:
         """A plan over MAX_SLIDES is shortened by the model once; if it still is too long (or the

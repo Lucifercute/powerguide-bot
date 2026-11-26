@@ -40,13 +40,17 @@ USER_FRAME_TOLERANCE = .1
 USER_MIN_AREA = .35  # the photo must be a major part of the slide, not a thumbnail
 
 
-def user_frame(width, height) -> str:
+def user_frame(width, height, fit='cover') -> str:
     """The frame rule for the user's photo: the photo's own proportions, so it fills the frame
-    without empty margins and loses at most a thin edge. The photo itself is never changed."""
+    without empty margins and loses at most a thin edge. The photo itself is never changed.
+    fit='whole': a scheme, chart or screenshot, shown entirely (object-fit: contain)."""
+    whole = fit == 'whole'
     return (f'рамка фото — в пропорциях самого фото {width}:{height} (≈{width / height:.2f}:1): '
             f'width и height у <img> в px, height = width × {height / width:.3f}, допуск ±{USER_FRAME_TOLERANCE:.0%}; '
             f'площадь рамки — не меньше {USER_MIN_AREA:.0%} площади слайда, фото может доходить до краёв слайда; '
-            'object-fit:cover. Главное на фото не закрывать: текст, плашки и фигуры на фото не класть. '
+            + ('object-fit:contain — это схема, чертёж, диаграмма или снимок экрана: показать целиком, не обрезать. '
+               if whole else 'object-fit:cover. ')
+            + 'Главное на фото не закрывать: текст, плашки и фигуры на фото не класть. '
             'Фото пользователя приложено к запросу, чтобы ты видел, что на нём; вставит его код как есть.')
 
 
@@ -57,7 +61,8 @@ def slide_contract(spec, user_slide=False, picture=None) -> str:
            'icons': {n.id: n.icon for n in spec.nodes if n.icon.strip()},
            'illustration': spec.illustration or None,
            'required_user_image': f'<img data-user-slide="{spec.number}" ...>' if user_slide else None,
-           'user_image_frame': user_frame(picture.width, picture.height) if user_slide and picture else None,
+           'user_image_frame': (user_frame(picture.width, picture.height, getattr(picture, 'fit', 'cover'))
+                                if user_slide and picture else None),
            'illustration_img': f'<img data-asset-id="slide-{spec.number}-image" ...>' if spec.illustration.strip() else None}
     return ('\nTARGET_SLIDE\n' + json.dumps(row, ensure_ascii=False)
             + '\nСверстай только этот слайд. В data-visual-type и data-infographic — visual_type, НЕ код формы. '
@@ -294,7 +299,9 @@ def template(count, width, height, faces=()):
     return {n: base64.b64encode(data).decode() for n, data in files.items()}
 
 
-def package(deck, plan, assets, user_images, background, width, height, session_id, font_policy=None):
+def package(deck, plan, assets, user_images, background, width, height, session_id, font_policy=None,
+            whole_pictures=()):
+    """whole_pictures: slide numbers whose user picture is a scheme or screenshot: never cropped."""
     doc = validate_deck(deck, plan, user_images)
     fonts = font_bundle(font_policy)
     for spec in plan.slides:
@@ -306,7 +313,10 @@ def package(deck, plan, assets, user_images, background, width, height, session_
         el.set('src', uri(*assets[spec.id]))
         el.set('alt', spec.alt)
     for number, value in user_images.items():
-        doc.xpath('//img[@data-user-slide=$n]', n=str(number))[0].set('src', uri(*value))
+        img = doc.xpath('//img[@data-user-slide=$n]', n=str(number))[0]
+        img.set('src', uri(*value))
+        if number in whole_pictures:
+            img.set('style', (img.get('style') or '').rstrip('; ') + ';object-fit:contain !important')
     head, body = doc.find('head'), doc.find('body')
     policy = html.Element('meta', attrib={'http-equiv': 'Content-Security-Policy', 'content':
         "default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; "

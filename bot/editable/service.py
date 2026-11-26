@@ -365,7 +365,8 @@ class EditableService:
             deck = assemble(plan, markups, context.get('style_description', ''))
             assets = await self._illustrations(folder, deck, instructions, context, background, status)
             write(final_html, anchor_svg_layers(await asyncio.to_thread(package, deck, plan, assets, user_assets, background,
-                                                     width, height, session_id, context.get('font_policy'))))
+                                                     width, height, session_id, context.get('font_policy'),
+                                                     {n for n, v in pictures.items() if v.fit == 'whole'})))
             await status('Собираю PowerPoint и проверяю вёрстку…')
             result = await render(final_html, final_pptx, len(numbers), width, height, previews=True)
             issues = {int(k): list(v) for k, v in result['issues'].items()}

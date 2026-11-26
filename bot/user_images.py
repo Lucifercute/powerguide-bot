@@ -36,6 +36,12 @@ class UserImage:
     width: int
     height: int
     caption: str | None = None
+    # Set for a picture taken from the source files and placed by the model, not sent by the user:
+    # where it came from ("Каталог.pdf, стр. 3"). The user sees it in the plan and may remove it.
+    source: str | None = None
+    # "cover": a photo, its edges may be trimmed a little to fill the frame;
+    # "whole": a scheme, drawing, chart or screenshot, shown entirely.
+    fit: str = "cover"
 
     @property
     def ratio(self) -> str:

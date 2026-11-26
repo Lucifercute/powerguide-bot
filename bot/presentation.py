@@ -2,7 +2,15 @@
 import json
 from pathlib import Path
 
+import asyncio
+import logging
+
+from bot.llm import LLMError
+from bot.source_images import extract
+from bot.user_images import UserImage
+from bot.plan import plan_slides
 from bot.pipeline import (
+    PLAN, SOURCE_PICTURES, PICTURE_PLACEMENTS, user_image_kind,
     ASKED_QUESTIONS, DESCRIPTION, SOURCES_NOTE, SOURCES, STEPS, DATA, TZ,
     RESEARCH_ANSWER_KEY, search_declined, BACKGROUND_FIELDS, STYLE_REF, BACKGROUND,
     BACKGROUND_ALT, BACKGROUND_ALT_FIELDS, BACKGROUND_ATTEMPT, BACKGROUND_COMMENT,
@@ -31,6 +39,35 @@ async def prepare_plan(db, bank, pipeline, sid, progress):
         artifacts = await db.get_artifacts(sid)
         result, model = await pipeline.run_step(step, bank.load(), answers, artifacts, await db.get_source_files(sid))
         await db.save_artifact(sid, step.kind, result, model)
+    await place_source_pictures(db, pipeline, sid, progress)
+
+
+async def place_source_pictures(db, pipeline, sid, progress):
+    """Pictures from the source files put on plan slides, as if the user had attached them;
+    the user sees them in the plan and may replace or remove them. Done once per plan;
+    a failure only means no pictures from the sources."""
+    artifacts = await db.get_artifacts(sid)
+    if PICTURE_PLACEMENTS in artifacts or PLAN.kind not in artifacts:
+        return
+    sources = await db.get_source_files(sid)
+    pictures = await asyncio.to_thread(extract, sources, Path(sources[0].path).parent / 'source-pictures') if sources else []
+    await db.save_artifact(sid, SOURCE_PICTURES, json.dumps([p.to_dict() for p in pictures], ensure_ascii=False), 'code')
+    placements = []
+    if pictures:
+        await progress('Подбираю изображения из материалов…')
+        try:
+            placements = await pipeline.place_pictures(artifacts[PLAN.kind], pictures)
+        except LLMError as e:
+            logging.getLogger(__name__).warning('Source pictures not placed in session %s: %s', sid, e)
+    by_id = {p.id: p for p in pictures}
+    for p in placements:
+        if user_image_kind(p.slide) in artifacts:  # the user's own picture stays
+            continue
+        picture = by_id[p.picture]
+        image = UserImage(picture.path, picture.width, picture.height, None, picture.source, p.fit)
+        await db.save_artifact(sid, user_image_kind(p.slide), image.to_json(), 'auto')
+    await db.save_artifact(sid, PICTURE_PLACEMENTS,
+                           json.dumps([p.model_dump() for p in placements], ensure_ascii=False), 'auto')
 
 
 async def draw_background(db, pipeline, files_dir, sid, *, change=False):
