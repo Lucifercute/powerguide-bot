@@ -47,7 +47,7 @@ class NumbersTests(unittest.TestCase):
         self.assertEqual(short_source('IMG_4821.jpg'), 'IMG_4821.jpg')  # short: as it is
         self.assertEqual(short_source('Каталог-2026.pdf, стр. 3'), 'Каталог-2026.pdf, стр. 3')
         self.assertTrue(short_source('ваше изображение «' + 'а' * 60 + '.jpg»').endswith('.jpg»'))
-        self.assertLessEqual(len(short_source('Б' * 80 + '.png, стр. 2')), 50)
+        self.assertLessEqual(len(short_source('Б' * 80 + '.png, стр. 2')), 41 + len('.png, стр. 2'))  # 40 + «…»
 
     def test_set_is_six_with_own_first(self):
         self.assertEqual(MAX_PICTURES, 6)
