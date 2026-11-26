@@ -20,6 +20,7 @@ from aiogram.types import (
     InlineKeyboardMarkup,
     InputMediaPhoto,
     Message,
+    WebAppInfo,
 )
 
 from bot.db import Database
@@ -194,6 +195,10 @@ PICTURES_NONE = "pictures_none"
 PICTURES_PICK = "pictures_pick"
 CHAT_PICTURES = "chat_pictures"  # artifact: JSON list of SourcePicture.key in the album's order (number = index + 1)
 PICTURE_NUMBERS_REQUEST = "Пришлите номера изображений, которые использовать, например: 1 3 5"
+# Pilot with the Mini App: the chat's presentation moves to the app (one way) from the album or the plan,
+# where every found picture can be put on a slide.
+TO_MINIAPP = "to_miniapp"
+SOURCES_CONFIRMED_KIND = "sources_confirmed"  # = bot.web.api.SOURCES_CONFIRMED: the Mini App's «files are all here»
 
 # Where the survey of a session stands (see survey_stage).
 STAGE_DESCRIPTION = WAIT_DESCRIPTION
@@ -575,6 +580,20 @@ def plural(n: int, one: str, few: str, many: str) -> str:
     return few if 2 <= n % 10 <= 4 and not 12 <= n % 100 <= 14 else many
 
 
+def miniapp_url(db) -> str:
+    """Address of the Mini App when the bot runs in the pilot with it, else ""."""
+    settings = getattr(db, "queue_settings", None)
+    return getattr(settings, "miniapp_url", "") or ""
+
+
+def with_miniapp(keyboard: InlineKeyboardMarkup, db) -> InlineKeyboardMarkup:
+    """The keyboard plus «Открыть в приложении» when there is an app to move to."""
+    if not miniapp_url(db):
+        return keyboard
+    row = [InlineKeyboardButton(text="📱 Открыть в приложении", callback_data=TO_MINIAPP)]
+    return InlineKeyboardMarkup(inline_keyboard=[*keyboard.inline_keyboard, row])
+
+
 def pictures_keyboard(count: int) -> InlineKeyboardMarkup:
     if count == 1:
         rows = [[InlineKeyboardButton(text="✅ Использовать", callback_data=PICTURES_ALL),
@@ -663,8 +682,9 @@ async def offer_pictures(message: Message, db: Database, pipeline: Pipeline, ses
     extra = f" Отобрал по теме из {count + over}." if over else ""
     ask = "Использовать его?" if count == 1 else "Использовать их?"
     await db.set_waiting_for(session_id, WAIT_PICTURES)
-    await message.answer(f"{found}.{extra}\n\n{ask} Куда — предложу в плане, там можно будет поменять.",
-                         reply_markup=pictures_keyboard(count))
+    app = " Или откройте приложение: там видны все найденные изображения." if miniapp_url(db) else ""
+    await message.answer(f"{found}.{extra}\n\n{ask} Куда — предложу в плане, там можно будет поменять.{app}",
+                         reply_markup=with_miniapp(pictures_keyboard(count), db))
     return True
 
 
@@ -906,7 +926,9 @@ async def show_plan(message: Message, db: Database, session_id: int) -> None:
     if general:
         notes = "\n".join(f"• {escape(note)}" for note in general)
         await message.answer(f"⚠️ <b>Обратите внимание</b>\n\n{notes}")
-    await message.answer("Если план устраивает — «Принять план».", reply_markup=plan_keyboard)
+    app = (" В приложении можно поставить на слайды любое из найденных изображений и поменять порядок слайдов."
+           if miniapp_url(db) else "")
+    await message.answer(f"Если план устраивает — «Принять план».{app}", reply_markup=with_miniapp(plan_keyboard, db))
 
 
 async def plan_messages(db: Database, session_id: int) -> dict[int, int]:
@@ -1152,6 +1174,42 @@ async def on_sources_done(callback: CallbackQuery, db: Database, bank: QuestionB
     if await offer_pictures(callback.message, db, pipeline, session_id):
         return
     await run_analysis(callback.message, db, bank, pipeline, session_id)
+
+
+@router.callback_query(F.data == TO_MINIAPP)
+async def on_to_miniapp(callback: CallbackQuery, db: Database) -> None:
+    """Move the active presentation to the Mini App: from the album to its step 1 (the files are
+    there, the choice by meaning is made at «Изучить материалы»), from the plan to its plan step.
+    The chat then only points to the app."""
+    await ack(callback)
+    url = miniapp_url(db)
+    session_id = await db.get_active_session(callback.from_user.id)
+    if not url or session_id is None:
+        await callback.message.answer("Это сообщение уже неактуально.")
+        return
+    from bot.web.storage import project, update_project
+
+    button = InlineKeyboardButton(text="Открыть презентацию", web_app=WebAppInfo(url=url))
+    if (await project(db, session_id))["origin"] == "miniapp":
+        await callback.message.answer("Презентация уже в приложении — продолжайте там.",
+                                      reply_markup=InlineKeyboardMarkup(inline_keyboard=[[button]]))
+        return
+    waiting_for = await db.get_waiting_for(session_id)
+    if waiting_for in (WAIT_PICTURES, WAIT_PICTURE_NUMBERS):
+        count = len(await db.get_source_files(session_id))
+        await db.save_artifact(session_id, SOURCES_CONFIRMED_KIND, str(count), model="user")
+        stage, waiting = "sources", WAIT_SOURCES
+    elif await plan_session(db, callback.from_user.id) == session_id:
+        stage, waiting = "plan", None
+    else:
+        await callback.message.answer("Сейчас перейти в приложение нельзя — продолжите в чате.")
+        return
+    async with db.transaction():
+        await update_project(db, session_id, origin="miniapp", stage=stage, waiting_for=waiting)
+    with suppress(TelegramBadRequest):
+        await callback.message.edit_reply_markup(reply_markup=None)
+    await callback.message.answer("Презентация перенесена в приложение — продолжайте там.",
+                                  reply_markup=InlineKeyboardMarkup(inline_keyboard=[[button]]))
 
 
 async def session_choosing_pictures(callback: CallbackQuery, db: Database) -> int | None:

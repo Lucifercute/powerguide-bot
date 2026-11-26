@@ -559,6 +559,57 @@ class MiniAppTests(unittest.IsolatedAsyncioTestCase):
         r=await self.client.post('/api/v1/projects',content=body(),headers={'content-type':'application/json'})
         self.assertEqual(r.status_code,413,r.text)
 
+    async def chat_session_with_pictures(self):
+        """A presentation made in the chat: 8 candidates found, the first 6 in the set."""
+        from bot.pipeline import SOURCE_PICTURES
+        from bot.source_images import SourcePicture
+        from bot.sources import SourceFile
+        sid = await self.db.start_session(1)
+        folder = self.root / 'sessions' / str(sid)
+        folder.mkdir(parents=True)
+        (folder / 'a.pdf').write_bytes(b'%PDF-1.4')
+        await self.db.add_source_file(sid, SourceFile('a.pdf', folder / 'a.pdf', 'application/pdf', None))
+        pictures = []
+        for i in range(1, 9):
+            PILImage.new('RGB', (400, 300), (i * 20, 50, 90)).save(folder / f'p{i}.png')
+            pictures.append(SourcePicture(f'p{i}', str(folder / f'p{i}.png'), 400, 300, f'a.pdf, стр. {i}', f'k{i}'))
+        await self.db.save_artifact(sid, SOURCE_PICTURES, json.dumps([p.to_dict() for p in pictures]))
+        self.db.queue_settings = SimpleNamespace(miniapp_url='https://app.test')
+        return sid
+
+    async def move_to_app(self):
+        from bot import handlers
+        callback = SimpleNamespace(from_user=SimpleNamespace(id=1), message=AsyncMock(), answer=AsyncMock(), data=handlers.TO_MINIAPP)
+        await handlers.on_to_miniapp(callback, self.db)
+        return callback.message.answer.call_args.args[0]
+
+    async def test_chat_presentation_moves_to_the_app_from_the_album(self):
+        from bot import handlers
+        sid = await self.chat_session_with_pictures()
+        await self.db.set_waiting_for(sid, handlers.WAIT_PICTURES)
+        self.assertIn('перенесена в приложение', await self.move_to_app())
+        view = (await self.client.get(f'/api/v1/projects/{sid}')).json()
+        self.assertEqual((view['stage'], view['sources_confirmed']), ('sources', True))
+        self.assertIn('analyze', view['actions'])
+        self.assertEqual(len(view['pictures']), 8)
+
+    async def test_chat_presentation_moves_to_the_app_at_the_plan(self):
+        from bot import handlers
+        from bot.pipeline import user_image_kind
+        from bot.user_images import UserImage
+        sid = await self.chat_session_with_pictures()
+        await self.db.save_artifact(sid, PLAN.kind, PLAN_TEXT)
+        first = self.root / 'sessions' / str(sid) / 'p1.png'
+        await self.db.save_artifact(sid, user_image_kind(1), UserImage(str(first), 400, 300, None, 'a.pdf, стр. 1').to_json())
+        self.assertIn('перенесена в приложение', await self.move_to_app())
+        view = (await self.client.get(f'/api/v1/projects/{sid}')).json()
+        self.assertEqual(view['stage'], 'plan')
+        self.assertEqual(view['slides'][0]['picture'], 'k1')
+        self.assertEqual([p['use'] for p in view['pictures']], [True] * 6 + [False] * 2)
+        view = await self.command(view, 'use_picture', number=2, picture='k8')  # not in the set of 6
+        self.assertEqual(view['slides'][1]['picture'], 'k8')
+        self.assertIn('уже в приложении', await self.move_to_app())  # a second press moves nothing
+
     async def test_invitation_isolated_persistent_account_and_revocation(self):
         from bot.web.invitations import create_invitation, revoke_invitation
         self.settings.invites_enabled=True

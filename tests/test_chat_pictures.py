@@ -49,6 +49,14 @@ class NumbersTests(unittest.TestCase):
         self.assertTrue(short_source('ваше изображение «' + 'а' * 60 + '.jpg»').endswith('.jpg»'))
         self.assertLessEqual(len(short_source('Б' * 80 + '.png, стр. 2')), 41 + len('.png, стр. 2'))  # 40 + «…»
 
+    def test_app_button_only_in_the_pilot_with_the_app(self):
+        keyboard = handlers.pictures_keyboard(3)
+        self.assertIs(handlers.with_miniapp(keyboard, SimpleNamespace()), keyboard)
+        pilot = SimpleNamespace(queue_settings=SimpleNamespace(miniapp_url='https://app.test'))
+        rows = handlers.with_miniapp(keyboard, pilot).inline_keyboard
+        self.assertEqual(rows[-1][0].callback_data, handlers.TO_MINIAPP)
+        self.assertEqual(len(rows), len(keyboard.inline_keyboard) + 1)
+
     def test_set_is_six_with_own_first(self):
         self.assertEqual(MAX_PICTURES, 6)
         own = [SourcePicture(f'u{i}', f'u{i}.jpg', 10, 10, 'ваше', f'u{i}') for i in range(2)]
