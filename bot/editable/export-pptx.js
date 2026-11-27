@@ -521,7 +521,11 @@ function measureCollisions(slide){
   for(let e=l.n.parentElement;e&&e!==slide;e=e.parentElement){if(panels.includes(e)){p=e;break;}if(/absolute|fixed/.test(getComputedStyle(e).position))free=true;}
   if(!p||free)continue;
   const r=p.getBoundingClientRect(),out=Math.max(l.b.bottom-r.bottom,r.top-l.b.top,l.b.right-r.right,r.left-l.b.left);
-  if(out>Math.max(6,l.b.height*.5)){const key=short(l.n.textContent);if(!spillSeen.has(key)){spillSeen.add(key);spill.push([key,Math.round(out)]);}}
+  // Text that ate the panel's bottom padding and touches its edge counts too: the card is
+  // already too short, and in PowerPoint the slightly larger line height pushes it out.
+  const c=getComputedStyle(p),pad=parseFloat(c.paddingBottom)+parseFloat(c.borderBottomWidth);
+  const tight=pad>=8&&l.b.bottom>r.bottom-Math.min(3,pad*.25)&&l.b.top<r.bottom;
+  if(out>Math.max(6,l.b.height*.5)||tight){const key=short(l.n.textContent);if(!spillSeen.has(key)){spillSeen.add(key);spill.push([key,Math.round(out)]);}}
  }
  return {text,panels:panelHits,dangling,spill};
 }
