@@ -254,7 +254,7 @@ class MiniAppTests(unittest.IsolatedAsyncioTestCase):
         # A model-written unknown type leaves the select empty and blocks the plan until fixed.
         from bot.pipeline import PLAN as PLAN_STEP
         plan = await self.db.get_artifact(p['id'],PLAN_STEP.kind)
-        await self.db.save_artifact(p['id'],PLAN_STEP.kind,plan.replace('ТИП: текст','ТИП: инфографика',1))
+        await self.db.save_artifact(p['id'],PLAN_STEP.kind,plan.replace('ТИП: текст','ТИП: коллаж',1))
         p = await self.get(p)
         self.assertEqual(p['slides'][1]['type'],'')
         r = await self.client.post(f'/api/v1/projects/{p["id"]}/commands',json={'revision':p['revision'],'action':'accept_plan'})
@@ -326,6 +326,36 @@ class MiniAppTests(unittest.IsolatedAsyncioTestCase):
         p=await self.command(p,'remove_photo_slide',number=2)  # its picture returns to the slide before
         self.assertEqual([(s['title'],bool(s['image'])) for s in p['slides']],[('Проверка 1',True),('Проверка 2',True)])
         self.assertEqual(p['slides'][0]['width'],1200)
+
+    async def test_delete_slide_and_full_plan_photo_slide(self):
+        from test_source_pictures import photo
+        from bot.pipeline import PLAN as PLAN_STEP
+        p=await self.to_plan()
+        kinds=['титульный','текст','таблица','текст','схема','текст']
+        await self.db.save_artifact(p['id'],PLAN_STEP.kind,'\n\n'.join(f'СЛАЙД {n}\nЗАГОЛОВОК: Слайд {n}\nТИП: {k}\nСОДЕРЖАНИЕ: Факт {n}' for n,k in enumerate(kinds,1)))
+        p=await self.get(p)
+        r=await self.client.post(f'/api/v1/projects/{p["id"]}/uploads?kind=slide&number=4&revision={p["revision"]}',files={'file':('p.png',photo(1200,700,1),'image/png')})
+        p=r.json()
+        async def post(**values):
+            return await self.client.post(f'/api/v1/projects/{p["id"]}/commands',json={'revision':p['revision'],**values})
+        r=await post(action='add_photo_slide',number=4)  # 6 slides: delete one or the Pro version
+        self.assertEqual(r.status_code,422); self.assertIn('Pro-версию',r.json()['detail'])
+        for remove,why in ((1,'Титульный'),(4,'с которого берётся фото')):
+            r=await post(action='add_photo_slide',number=4,remove=remove)
+            self.assertEqual(r.status_code,422); self.assertIn(why,r.json()['detail'])
+        self.assertEqual(len((await self.get(p))['slides']),6)  # nothing deleted on a refusal
+        p=await self.command(p,'add_photo_slide',number=4,remove=2)
+        self.assertEqual([(s['title'],s['type'],bool(s['image'])) for s in p['slides']],
+                         [('Слайд 1','титульный',False),('Слайд 3','таблица',False),('Слайд 4','текст',False),
+                          ('Слайд 4','фото',True),('Слайд 5','схема',False),('Слайд 6','текст',False)])
+        p=await self.command(p,'delete_slide',number=4)  # a photo slide: its picture returns to the slide before
+        self.assertEqual([(s['title'],bool(s['image'])) for s in p['slides']][2],('Слайд 4',True))
+        p=await self.command(p,'delete_slide',number=3)
+        self.assertEqual([s['title'] for s in p['slides']],['Слайд 1','Слайд 3','Слайд 5','Слайд 6'])
+        r=await post(action='delete_slide',number=1)
+        self.assertEqual(r.status_code,422)
+        config=(await self.client.get('/api/v1/config')).json()
+        self.assertIn('t.me/PowerGuide_ru',config['pro_message'])
 
     async def test_step1_pictures_from_sources_and_own_pictures_reach_placement(self):
         from test_source_pictures import photo

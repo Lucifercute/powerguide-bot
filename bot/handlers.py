@@ -258,6 +258,9 @@ WAIT_CAPTION_PREFIX = "photo_caption:"  # + N: waiting for the caption of slide 
 SLIDE_IMAGE_PREFIX = "slide_image:"  # + N: «Добавить изображение» / «Заменить» under slide N
 SLIDE_IMAGE_DELETE_PREFIX = "slide_image_delete:"  # + N: «Без изображения» under slide N
 PHOTO_SLIDE_REMOVE_PREFIX = "photo_slide_remove:"  # + N: «Убрать фото-слайд» (made in the Mini App)
+SLIDE_DELETE_PREFIX = "slide_delete:"  # + N: «Удалить слайд» under slide N (asks to confirm)
+SLIDE_DELETE_YES_PREFIX = "slide_delete_yes:"  # + N: the confirmation
+SLIDE_DELETE_NO = "slide_delete_no"
 SLIDE_ACTION_CANCEL = "slide_action_cancel"  # «Отмена» while a slide's text or photo is awaited
 SLIDE_IMAGES_DONE = "slide_images_done"  # artifact kind: the plan is accepted
 PLAN_MESSAGES = "plan_messages"  # artifact kind: JSON {slide number: id of its message}, to update them
@@ -740,7 +743,7 @@ async def run_pipeline(
     await show_plan(message, db, session_id)
 
 
-def slide_keyboard(number: int, has_image: bool, photo: bool = False) -> InlineKeyboardMarkup:
+def slide_keyboard(number: int, has_image: bool, photo: bool = False, deletable: bool = True) -> InlineKeyboardMarkup:
     """Buttons under slide N: «Исправить» and the picture ones; slides past MAX_SLIDES are not drawn,
     so they get no picture buttons. photo: a photo slide made in the Mini App, its text is not edited
     here and it goes as a whole."""
@@ -750,6 +753,8 @@ def slide_keyboard(number: int, has_image: bool, photo: bool = False) -> InlineK
             InlineKeyboardButton(text="🗑 Убрать фото-слайд", callback_data=f"{PHOTO_SLIDE_REMOVE_PREFIX}{number}"),
         ]])
     rows = [[InlineKeyboardButton(text="✏️ Исправить", callback_data=f"{SLIDE_EDIT_PREFIX}{number}")]]
+    if deletable:  # not the title slide
+        rows[0].append(InlineKeyboardButton(text="✖️ Удалить слайд", callback_data=f"{SLIDE_DELETE_PREFIX}{number}"))
     if has_image:
         rows.append(
             [
@@ -802,7 +807,7 @@ def slide_message(number: int, text: str, plan: str, image: UserImage | None, nu
     photo = slide_fields(text).type == PHOTO_TYPE
     card = slide_card(number, text, missing_data(plan)[0].get(number, []), image,
                       numbers.get(image.path) if image else None)
-    return card, slide_keyboard(number, image is not None, photo)
+    return card, slide_keyboard(number, image is not None, photo, slide_fields(text).type != "титульный")
 
 
 async def finish_slide_images(message: Message, db: Database, presets: PresetStore, session_id: int) -> None:
@@ -1384,6 +1389,52 @@ async def on_photo_slide_remove(callback: CallbackQuery, db: Database) -> None:
         return
     await db.set_waiting_for(session_id, None)
     await callback.message.answer(f"Фото-слайд {number} убран. План с новой нумерацией:")
+    await show_plan(callback.message, db, session_id)
+
+
+@router.callback_query(F.data.startswith(SLIDE_DELETE_PREFIX))
+async def on_slide_delete(callback: CallbackQuery, db: Database) -> None:
+    """«Удалить слайд»: asks to confirm, the slide's text is lost."""
+    await ack(callback)
+    found = await plan_slide(callback, db, SLIDE_DELETE_PREFIX)
+    if found is None:
+        return
+    _, number, text = found
+    await callback.message.answer(
+        f"Удалить слайд {number} «{escape(slide_fields(text).title)}» из плана? Его текст и изображение уйдут "
+        "из плана, слайды после него сдвинутся.",
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+            InlineKeyboardButton(text="Да, удалить", callback_data=f"{SLIDE_DELETE_YES_PREFIX}{number}"),
+            InlineKeyboardButton(text="Отмена", callback_data=SLIDE_DELETE_NO),
+        ]]),
+    )
+
+
+@router.callback_query(F.data == SLIDE_DELETE_NO)
+async def on_slide_delete_no(callback: CallbackQuery) -> None:
+    await ack(callback)
+    with suppress(TelegramBadRequest):
+        await callback.message.edit_reply_markup(reply_markup=None)
+    await callback.message.answer("Слайд не удалён.")
+
+
+@router.callback_query(F.data.startswith(SLIDE_DELETE_YES_PREFIX))
+async def on_slide_delete_yes(callback: CallbackQuery, db: Database) -> None:
+    """The slide is deleted: the slides after it move up, so the whole plan is shown again."""
+    await ack(callback)
+    found = await plan_slide(callback, db, SLIDE_DELETE_YES_PREFIX)
+    if found is None:
+        return
+    session_id, number, _ = found
+    try:
+        await presentation.delete_slide(db, session_id, number)
+    except ValueError as e:
+        await callback.message.answer(f"{e}")
+        return
+    await db.set_waiting_for(session_id, None)
+    with suppress(TelegramBadRequest):
+        await callback.message.edit_reply_markup(reply_markup=None)
+    await callback.message.answer(f"Слайд {number} удалён. План с новой нумерацией:")
     await show_plan(callback.message, db, session_id)
 
 

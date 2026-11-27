@@ -12,7 +12,7 @@ from PIL import Image
 from bot import handlers
 from bot.db import Database
 from bot.pipeline import OWN_PICTURES, PLAN, SOURCE_PICTURES, SOURCE_PICTURES_OFF, user_image_kind
-from bot.plan import photo_slide
+from bot.plan import photo_slide, plan_slides
 from bot.presentation import hidden_pictures, picture_set, pool
 from bot.source_images import MAX_PICTURES, SourcePicture
 from bot.sources import SourceFile
@@ -86,7 +86,9 @@ class NumbersTests(unittest.TestCase):
         self.assertIn('📎 Ваше фото с подписью «Цех»', handlers.slide_card(1, 'x', [], UserImage('b.jpg', 1, 1, 'Цех')))
         keyboard = handlers.slide_keyboard(2, True)
         labels = [b.text for row in keyboard.inline_keyboard for b in row]
-        self.assertEqual(labels, ['✏️ Исправить', '🔄 Другое изображение', '🗑 Без изображения'])
+        self.assertEqual(labels, ['✏️ Исправить', '✖️ Удалить слайд', '🔄 Другое изображение', '🗑 Без изображения'])
+        title = [b.text for row in handlers.slide_keyboard(1, False, deletable=False).inline_keyboard for b in row]
+        self.assertNotIn('✖️ Удалить слайд', title)  # the title slide is not deleted
         photo_labels = [b.text for row in handlers.slide_keyboard(3, True, photo=True).inline_keyboard for b in row]
         self.assertEqual(photo_labels, ['🔄 Другое изображение', '🗑 Убрать фото-слайд'])
 
@@ -198,6 +200,19 @@ class ChatFlowTests(unittest.IsolatedAsyncioTestCase):
         await handlers.on_photo_slide_remove(remove, self.db)
         self.assertIn('Фото-слайд 2 убран', texts(remove.message)[0])
         self.assertNotIn('СЛАЙД 2', await self.db.get_artifact(self.sid, PLAN.kind))
+
+
+    async def test_delete_slide_asks_then_renumbers(self):
+        await self.plan_with_pictures()
+        await self.db.save_artifact(self.sid, PLAN.kind, plan(3))
+        ask = self.callback(f'{handlers.SLIDE_DELETE_PREFIX}2')
+        await handlers.on_slide_delete(ask, self.db)
+        self.assertIn('Удалить слайд 2', texts(ask.message)[-1])
+        self.assertEqual(len(plan_slides(await self.db.get_artifact(self.sid, PLAN.kind))), 3)  # not yet
+        yes = self.callback(f'{handlers.SLIDE_DELETE_YES_PREFIX}2')
+        await handlers.on_slide_delete_yes(yes, self.db)
+        self.assertIn('Слайд 2 удалён', texts(yes.message)[0])
+        self.assertEqual(list(plan_slides(await self.db.get_artifact(self.sid, PLAN.kind))), [1, 2])
 
 
 class ChooseByMeaningTests(unittest.IsolatedAsyncioTestCase):

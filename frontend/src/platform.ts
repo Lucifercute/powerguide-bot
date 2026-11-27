@@ -9,6 +9,7 @@ type TelegramApp = {
   isVersionAtLeast?(version: string): boolean;
   downloadFile?(params: { url: string; file_name: string }, callback?: (accepted: boolean) => void): void;
   openLink?(url: string): void;
+  openTelegramLink?(url: string): void;
 };
 
 declare global {
@@ -43,6 +44,12 @@ export function bindBack(callback: (() => void) | null) {
 // Telegram's in-app browser ignores <a download>. Inside Telegram the file goes through the
 // native download popup (Bot API 8.0+) or, in older apps, the external browser.
 export const inTelegram = () => !!initData();
+// A t.me link: inside Telegram it opens the chat there, in a browser — a new tab.
+export function openTelegramChat(url: string) {
+  const tg = telegram();
+  if (tg?.openTelegramLink) tg.openTelegramLink(url);
+  else window.open(url, '_blank', 'noopener');
+}
 export function telegramDownload(url: string, fileName: string) {
   const tg = telegram();
   if (tg?.downloadFile && tg.isVersionAtLeast?.('8.0')) tg.downloadFile({ url, file_name: fileName });

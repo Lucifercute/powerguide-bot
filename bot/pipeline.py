@@ -9,7 +9,7 @@ from google.genai import types
 from pydantic import BaseModel, TypeAdapter, ValidationError
 
 from bot.llm import Image, ImageLLM, LLMError, TextLLM
-from bot.plan import keep_slides, plan_slides
+from bot.plan import keep_slides, normalize_plan, plan_slides
 from bot.questions import Survey
 from bot.search import SearchResult, WebSearch
 from bot.sources import SourceFile
@@ -413,6 +413,9 @@ class Pipeline:
                 log.warning("DATA result cites URLs that were not in search results: %s", sorted(invented))
         if step is PLAN:
             result = await self.fit_plan(await self.check_plan(artifacts, strip_review_request(result)))
+            result, fixes = normalize_plan(result)
+            if fixes:  # how often the model breaks the plan format: the code fixes it, the log counts it
+                log.warning("Plan format fixed by the code (%d): %s", len(fixes), "; ".join(fixes))
         return result, model
 
     async def place_pictures(self, plan: str, pictures) -> list[PicturePlacement]:

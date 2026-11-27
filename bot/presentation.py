@@ -270,11 +270,37 @@ async def move_slide(db, sid, number: int, to: int) -> None:
     await change_slides(db, sid, order)
 
 
-async def add_photo_slide(db, sid, number: int) -> int:
-    """A photo slide right after slide N with N's picture on the whole slide; slide N stays, without
-    the picture. Only a horizontal picture; at most MAX_PHOTO_SLIDES and MAX_SLIDES in all.
-    Returns the new slide's number."""
-    a = await db.get_artifacts(sid)
+# Until the Pro version is ready, every offer of it shows this (Mini App, chat): one place to change.
+PRO_STUB = 'Для доступа к pro-версии напишите нам на t.me/PowerGuide_ru'
+PRO_LIMIT = (f'В обычной версии — до {MAX_SLIDES} слайдов. Чтобы добавить фото-слайд, '
+             'удалите один из слайдов или перейдите на Pro-версию.')
+
+
+def _deletable(slides: dict[int, str], number: int) -> None:
+    """A slide the user may delete: any but the title slide and the last one left."""
+    if number not in slides:
+        raise ValueError('Слайд не найден')
+    if slide_fields(slides[number]).type == 'титульный':
+        raise ValueError('Титульный слайд удалить нельзя')
+    if len(slides) <= 1:
+        raise ValueError('В плане должен остаться хотя бы один слайд')
+
+
+async def delete_slide(db, sid, number: int) -> None:
+    """Slide N goes with its picture; the slides after it move up. A picture found in the sources
+    stays among them («Не использованы», «Заменить»). A photo slide goes by remove_photo_slide
+    (its picture returns to the slide before it)."""
+    slides = plan_slides(await db.get_artifact(sid, PLAN.kind))
+    if number in slides and slide_fields(slides[number]).type == PHOTO_TYPE:
+        await remove_photo_slide(db, sid, number)
+        return
+    _deletable(slides, number)
+    await change_slides(db, sid, [n for n in slides if n != number])
+
+
+def _photo_check(a, number: int, full_ok: bool = False) -> UserImage:
+    """Slide N's picture if a photo slide can be made of it; otherwise ValueError with the reason.
+    full_ok: the plan is full, but a slide will be deleted first."""
     slides = plan_slides(a[PLAN.kind])
     if number not in slides:
         raise ValueError('Слайд не найден')
@@ -287,9 +313,30 @@ async def add_photo_slide(db, sid, number: int) -> int:
         raise ValueError('На весь слайд можно поставить только горизонтальное изображение')
     if len(photo_numbers(a[PLAN.kind])) >= MAX_PHOTO_SLIDES:
         raise ValueError(f'Фото-слайдов может быть не больше {MAX_PHOTO_SLIDES}')
-    if len(slides) >= MAX_SLIDES:
-        raise ValueError(f'В плане уже {MAX_SLIDES} слайдов, больше нельзя. '
-                         'Чтобы добавить фото-слайд, уберите один из слайдов или объедините два в один.')
+    if not full_ok and len(slides) >= MAX_SLIDES:
+        raise ValueError(PRO_LIMIT)
+    return image
+
+
+async def add_photo_slide(db, sid, number: int, remove: int | None = None) -> int:
+    """A photo slide right after slide N with N's picture on the whole slide; slide N stays, without
+    the picture. Only a horizontal picture; at most MAX_PHOTO_SLIDES and MAX_SLIDES in all.
+    remove: the plan is full and the user chose to delete this slide for the photo slide (the other
+    choice is the Pro version); nothing is deleted if the photo slide can't be made.
+    Returns the new slide's number."""
+    if remove is not None:
+        slides = plan_slides(await db.get_artifact(sid, PLAN.kind))
+        if remove == number:
+            raise ValueError('Нельзя удалить слайд, с которого берётся фото')
+        _deletable(slides, remove)
+        if slide_fields(slides[remove]).type == PHOTO_TYPE:
+            raise ValueError('Удалите обычный слайд, а не фото-слайд')
+        _photo_check(await db.get_artifacts(sid), number, full_ok=True)
+        await delete_slide(db, sid, remove)
+        number = number - 1 if remove < number else number
+    a = await db.get_artifacts(sid)
+    slides = plan_slides(a[PLAN.kind])
+    image = _photo_check(a, number)
     order = list(slides)
     order.insert(order.index(number) + 1, photo_slide(image.caption or slide_fields(slides[number]).title))
     moved = await change_slides(db, sid, order)

@@ -1,8 +1,42 @@
 """User-authored plans do not require the model's internal scheme notation."""
 import unittest
 
-from bot.plan import (PHOTO_TYPE, SlideFormatError, compose_slide, missing_data, parse_slide_edit, photo_numbers,
-                      photo_slide, plan_slides, reorder, slide_fields)
+from bot.plan import (PHOTO_TYPE, SlideFormatError, compose_slide, known_type, missing_data, normalize_plan,
+                      parse_slide_edit, photo_numbers, photo_slide, plan_slides, reorder, slide_fields)
+
+
+class PlanFormatTests(unittest.TestCase):
+    """The model's plan is brought to the format by the code (no model call)."""
+
+    def test_known_types(self):
+        for raw, kind in (('text', 'текст'), ('Текст.', 'текст'), ('**таблица**', 'таблица'), ('Table', 'таблица'),
+                          ('title', 'титульный'), ('Титульный слайд', 'титульный'), ('chart', 'диаграмма'),
+                          ('График', 'диаграмма'), ('схема процесса', 'схема'), ('инфографика', 'схема'),
+                          ('Текст + изображение', 'текст + иллюстрация'), ('text + image', 'текст + иллюстрация'),
+                          ('текст с иллюстрацией', 'текст + иллюстрация'), ('коллаж', None)):
+            self.assertEqual(known_type(raw), kind, raw)
+
+    def test_plan_normalized_and_fixes_listed(self):
+        plan = ('СЛАЙД 1\nЗАГОЛОВОК: Обложка\nТИП: title\nСОДЕРЖАНИЕ: Компания\n\n'
+                'СЛАЙД 3\nTITLE: Цифры\nTYPE: table\nCONTENT: Доход 10\n\n'
+                'СЛАЙД 4\nЗАГОЛОВОК: Без типа\nСОДЕРЖАНИЕ: Текст\n\n'
+                'СЛАЙД 5\nЗАГОЛОВОК: Странный\nТИП: коллаж\nСОДЕРЖАНИЕ: Фото\n\n'
+                'СЛАЙД 6\nИтоги года\nРост 20%\n\n'
+                'НЕ ХВАТАЕТ ДАННЫХ\nнет\n')
+        fixed, fixes = normalize_plan(plan)
+        slides = plan_slides(fixed)
+        self.assertEqual(list(slides), [1, 2, 3, 4, 5])
+        self.assertEqual([slide_fields(t).type for t in slides.values()],
+                         ['титульный', 'таблица', 'текст', 'текст', 'текст'])
+        self.assertEqual(slide_fields(slides[2]).title, 'Цифры')
+        self.assertEqual((slide_fields(slides[5]).title, slide_fields(slides[5]).content), ('Итоги года', 'Рост 20%'))
+        self.assertIn('НЕ ХВАТАЕТ ДАННЫХ', fixed)
+        self.assertEqual(len(fixes), 7, fixes)
+        self.assertEqual(normalize_plan(fixed), (fixed, []))  # a plan in the format is not touched
+
+    def test_empty_fields_only_reported(self):
+        fixed, fixes = normalize_plan('СЛАЙД 1\nЗАГОЛОВОК: Тема\nТИП: текст\nСОДЕРЖАНИЕ:\n')
+        self.assertEqual(fixes, ['слайд 1: пустой заголовок или содержание (не исправлено)'])
 
 
 class PlanEditTests(unittest.TestCase):

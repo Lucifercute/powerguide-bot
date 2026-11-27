@@ -27,7 +27,7 @@ from bot.pipeline import (
 )
 from bot.source_images import for_slide
 from bot.presentation import (refresh_source_pictures, load_pictures, turned_off, hidden_pictures, pool, picture_set, use_picture, all_pictures,
-                              move_slide, add_photo_slide, remove_photo_slide)
+                              move_slide, add_photo_slide, remove_photo_slide, delete_slide, PRO_STUB)
 import dataclasses
 from bot.source_images import short_source
 from bot.source_images import SourcePicture
@@ -65,7 +65,7 @@ class Command(BaseModel):
                     'select_style', 'change_background', 'accept_background', 'generate',
                     'retry', 'cancel', 'deliver', 'delete_image', 'delete_source',
                     'toggle_picture', 'delete_picture', 'set_fit', 'use_picture',
-                    'move_slide', 'add_photo_slide', 'remove_photo_slide']
+                    'move_slide', 'add_photo_slide', 'remove_photo_slide', 'delete_slide']
     description: str = Field(default='', max_length=20000)
     note: str | None = Field(default=None, max_length=20000)
     source_position: int | None = Field(default=None, ge=1)
@@ -85,6 +85,7 @@ class Command(BaseModel):
     mode: Literal['standard', 'editable'] = 'standard'
     fit: Literal['cover', 'whole'] = 'cover'
     to: int = Field(default=1, ge=1, le=10)  # move_slide: the slide's new number
+    remove: int | None = Field(default=None, ge=1, le=10)  # add_photo_slide in a full plan: the slide to delete
     # Step 1 pictures (toggle_picture, delete_picture): SourcePicture.key and whether to use it.
     picture: str | None = Field(default=None, max_length=64)
     use: bool = True
@@ -192,7 +193,8 @@ def create_app(settings: WebSettings | None = None):
     async def config(request: Request):
         return {'dev_login': settings.dev_auth and is_loopback(request),
                 'modes': [m for m, enabled in [('standard', settings.standard_enabled), ('editable', settings.editable_enabled)] if enabled],
-                'max_slides': MAX_SLIDES, 'max_photo_slides': MAX_PHOTO_SLIDES, 'daily_limit': settings.daily_limit, 'slide_types': list(SLIDE_TYPES)}
+                'max_slides': MAX_SLIDES, 'max_photo_slides': MAX_PHOTO_SLIDES, 'daily_limit': settings.daily_limit, 'slide_types': list(SLIDE_TYPES),
+                'pro_message': PRO_STUB}
 
     @app.post('/api/v1/auth/telegram')
     async def login(body: Login, request: Request):
@@ -246,7 +248,7 @@ def create_app(settings: WebSettings | None = None):
         actions = []
         if p['status'] == 'in_progress' and p['origin'] == 'miniapp' and not busy:
             actions = {'sources': ['save_sources','analyze','delete_source','toggle_picture','delete_picture'], 'survey': ['confirm_survey'],
-                       'plan': ['edit_slide','delete_image','set_fit','use_picture','move_slide','add_photo_slide','remove_photo_slide','accept_plan'], 'style': ['select_style'],
+                       'plan': ['edit_slide','delete_image','set_fit','use_picture','move_slide','add_photo_slide','remove_photo_slide','delete_slide','accept_plan'], 'style': ['select_style'],
                        'background': ['change_background','accept_background'], 'mode': ['generate']}.get(stage, [])
         if job and job['status'] in ('failed', 'interrupted'):
             if (p['origin'] == 'miniapp' and p['status'] == 'in_progress') or (p['status'] == 'completed' and job['action']=='deliver'):
@@ -444,7 +446,9 @@ def create_app(settings: WebSettings | None = None):
                 elif action == 'move_slide' and stage == 'plan':
                     await move_slide(db, sid, body.number, body.to)
                 elif action == 'add_photo_slide' and stage == 'plan':
-                    await add_photo_slide(db, sid, body.number)
+                    await add_photo_slide(db, sid, body.number, body.remove)
+                elif action == 'delete_slide' and stage == 'plan':
+                    await delete_slide(db, sid, body.number)
                 elif action == 'remove_photo_slide' and stage == 'plan':
                     await remove_photo_slide(db, sid, body.number)
                 elif action == 'accept_plan' and stage == 'plan':

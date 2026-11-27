@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { api, ApiError, statusLabel, type Project, type Summary, type Config, type Me, type Preset, type Picture } from './api';
-import { bindBack, initData, inTelegram, setupPlatform, telegramDownload } from './platform';
+import { bindBack, initData, inTelegram, openTelegramChat, setupPlatform, telegramDownload } from './platform';
 import './style.css';
 
 const stepNames = ['Материалы', 'Уточнения', 'План', 'Дизайн', 'Результат'];
@@ -177,7 +177,7 @@ function App() {
               {project.origin === 'chat' && project.status === 'in_progress' ? <section className="card empty"><h2>Продолжите в чате бота</h2><p>Эта презентация начата в Telegram-чате. Здесь появятся её готовые результаты.</p><button className="secondary" onClick={() => void create()}>Создать новую в приложении</button></section> : <>
                 {project.stage === 'sources' && <Sources key={project.id} project={project} command={command} upload={upload}/>}
                 {project.stage === 'survey' && <Survey key={project.id+':survey'} project={project} command={command} maxSlides={config?.max_slides ?? 10}/>}
-                {project.stage === 'plan' && <Plan project={project} command={command} upload={upload} slideTypes={config?.slide_types ?? []} limits={{slides: config?.max_slides ?? 6, photos: config?.max_photo_slides ?? 2}}/>}
+                {project.stage === 'plan' && <Plan project={project} command={command} upload={upload} slideTypes={config?.slide_types ?? []} limits={{slides: config?.max_slides ?? 6, photos: config?.max_photo_slides ?? 2}} proMessage={config?.pro_message ?? PRO_MESSAGE}/>}
                 {project.stage === 'style' && <section className="card form-card"><span className="eyebrow">ШАГ 4 / ДИЗАЙН</span><h2>Выберите настроение</h2><p>Готовый стиль задаст оформление всех слайдов. Или загрузите свой референс.</p>
                   <div className="preset-grid">{presets.map(p => <button key={p.number} className="preset" onClick={() => void command('select_style',{preset:p.number})}><img src={p.preview} alt={`Пример оформления стиля ${p.number}`}/><span>Стиль {p.number} →</span></button>)}</div>
                   <label className="upload-box">＋ Загрузить референс <small>JPG, PNG или WebP, до 10 МБ</small><input type="file" accept="image/jpeg,image/png,image/webp" onChange={e => { void upload('reference',e.currentTarget.files); e.currentTarget.value=''; }}/></label>
@@ -388,10 +388,21 @@ const sameSlide = (draft: SlideDraft, slide: Project['slides'][number]) =>
   draft.title === slide.title && draft.type === slide.type && draft.content === slide.content;
 
 const PHOTO = 'фото';
+const TITLE = 'титульный';
+// Until the Pro version is ready every offer of it shows this message (the server sends the same text).
+const PRO_MESSAGE = 'Для доступа к pro-версии напишите нам на t.me/PowerGuide_ru';
+function ProNote({message}: {message: string}) {
+  const link = message.match(/t\.me\/\w+/)?.[0];
+  if (!link) return <p>{message}</p>;
+  const [before, after] = message.split(link);
+  return <p className="pro-note">{before}<a href={`https://${link}`} onClick={e => { e.preventDefault(); openTelegramChat(`https://${link}`); }}>{link}</a>{after}</p>;
+}
+type PlanDialog = { kind: 'delete' | 'photo'; number: number } | null;
 type Limits = { slides: number; photos: number };
 type Slide = Project['slides'][number];
 
-function Plan({project,command,upload,slideTypes,limits}: Props & Upload & {slideTypes: string[]; limits: Limits}) {
+function Plan({project,command,upload,slideTypes,limits,proMessage}: Props & Upload & {slideTypes: string[]; limits: Limits; proMessage: string}) {
+  const [dialog,setDialog] = useState<PlanDialog>(null);
   const [drafts,setDrafts] = useState<Record<number,SlideDraft>>({});
   const [captions,setCaptions] = useState<Record<number,string>>({});
   const [saveErrors,setSaveErrors] = useState<Record<number,string>>({});
@@ -455,12 +466,37 @@ function Plan({project,command,upload,slideTypes,limits}: Props & Upload & {slid
         {s.missing.map((n,i)=><p className="note" key={i}>Не хватает данных: {n}</p>)}
         {changed && <div className="form-actions"><button className="secondary" disabled={!draft.title.trim() || !draft.type || !draft.content.trim()} onClick={()=>void save(s.number)}>Сохранить слайд</button><button className="text-button" onClick={()=>discard(s.number)}>Отменить правки</button></div>}
         {error && <div className="alert error" id={`slide-error-${s.number}`} role="alert">{error}</div>}
-        <SlidePicture project={project} slide={s} command={command} upload={upload} limits={limits} caption={captions[s.number]||''} setCaption={value=>setCaptions({...captions,[s.number]:value})}/>
+        <SlidePicture project={project} slide={s} command={command} upload={upload} limits={limits} caption={captions[s.number]||''} setCaption={value=>setCaptions({...captions,[s.number]:value})} askPhoto={() => setDialog({kind: 'photo', number: s.number})}/>
+        {s.type !== TITLE && <div className="slide-delete"><button type="button" className="text-button danger" disabled={dirty} title={dirty ? 'Сначала сохраните изменения слайдов' : undefined} onClick={() => setDialog({kind: 'delete', number: s.number})}>Удалить слайд</button></div>}
       </div></article>;
     })}
     <div className="card form-card"><div className="form-actions">{dirty&&<span className="hint" role="status">Несохранённые слайды: {dirtyNumbers.join(', ')}. Нажмите «Сохранить слайд» под каждой изменённой карточкой.</span>}<button className="primary" disabled={dirty||!project.slides.length||project.slides.some(s=>!s.type)} onClick={()=>void command('accept_plan')}>План подходит, перейти к дизайну →</button></div>
       {project.slides.some(s=>!s.type) && <p className="hint">Выберите тип для слайдов: {project.slides.filter(s=>!s.type).map(s=>s.number).join(', ')}.</p>}</div>
+    {dialog && <PlanModal key={dialog.kind + dialog.number} project={project} command={command} dialog={dialog} limits={limits} proMessage={proMessage} close={() => setDialog(null)}/>}
   </section>;
+}
+
+function PlanModal({project, command, dialog, limits, proMessage, close}: Props & {dialog: NonNullable<PlanDialog>; limits: Limits; proMessage: string; close: () => void}) {
+  const [remove, setRemove] = useState<number | null>(null);
+  const [pro, setPro] = useState(false);
+  const slide = project.slides.find(s => s.number === dialog.number);
+  if (!slide) return null;
+  const run = async (action: string, values: Record<string, unknown>) => { const result = await command(action, values); if (result.project) close(); };
+  if (dialog.kind === 'delete') return <div className="modal-overlay"><section className="card modal" role="dialog" aria-modal="true" aria-labelledby="plan-modal-title">
+    <h2 id="plan-modal-title">Удалить слайд {slide.number}?</h2>
+    <p>«{slide.title}» уйдёт из плана{slide.image ? ' вместе с изображением' : ''}, слайды после него сдвинутся.{slide.image ? ' Изображение из материалов можно будет поставить на другой слайд через «Заменить».' : ''}</p>
+    <div className="form-actions"><button className="secondary" onClick={close}>Назад</button><button className="primary" onClick={() => void run('delete_slide', {number: slide.number})}>Удалить</button></div>
+  </section></div>;
+  const candidates = project.slides.filter(s => s.number !== slide.number && s.type !== PHOTO && s.type !== TITLE);
+  return <div className="modal-overlay"><section className="card modal" role="dialog" aria-modal="true" aria-labelledby="plan-modal-title">
+    <h2 id="plan-modal-title">Фото на весь слайд</h2>
+    <p>В обычной версии — до {limits.slides} слайдов, а фото на весь слайд добавляет ещё один. Удалите один из слайдов или перейдите на Pro-версию — в ней слайдов больше.</p>
+    <fieldset className="remove-list"><legend>Какой слайд удалить</legend>
+      {candidates.map(s => <label key={s.number}><input type="radio" name="remove" checked={remove === s.number} onChange={() => setRemove(s.number)}/><span>{s.number}. {s.title}</span></label>)}
+    </fieldset>
+    {pro && <div className="alert pro" role="status"><ProNote message={proMessage}/></div>}
+    <div className="form-actions"><button className="text-button" onClick={close}>Назад</button><button className="secondary" onClick={() => setPro(true)}>Pro-версия</button><button className="primary" disabled={remove === null} onClick={() => void run('add_photo_slide', {number: slide.number, remove})}>Удалить и добавить фото</button></div>
+  </section></div>;
 }
 
 function PhotoSlide({project, slide: s, command, upload, save, error}: Props & Upload & {slide: Slide; save: (values: SlideDraft) => Promise<void>; error?: string}) {
@@ -498,7 +534,7 @@ function Unused({project}: {project: Project}) {
   </div>;
 }
 
-function SlidePicture({project, slide: s, command, upload, limits, caption, setCaption}: Props & Upload & {slide: Slide; limits: Limits; caption: string; setCaption: (value: string) => void}) {
+function SlidePicture({project, slide: s, command, upload, limits, caption, setCaption, askPhoto}: Props & Upload & {slide: Slide; limits: Limits; caption: string; setCaption: (value: string) => void; askPhoto: () => void}) {
   const [open, setOpen] = useState(false);
   const photoSlides = project.slides.filter(x => x.type === PHOTO);
   const onPhotoSlide = new Set(photoSlides.map(x => x.picture));
@@ -507,8 +543,8 @@ function SlidePicture({project, slide: s, command, upload, limits, caption, setC
   const pick = async (key: string) => { await command('use_picture', {number: s.number, picture: key}); setOpen(false); };
   const from = s.source ? (s.source.startsWith('ваше изображение') ? 'Ваше изображение' : `Из материалов: ${s.source}`) : 'Ваше изображение';
   const wide = !!s.width && !!s.height && s.width > s.height;
-  const full = photoSlides.length >= limits.photos ? `Фото на весь слайд — не больше ${limits.photos} на презентацию.`
-    : project.slides.length >= limits.slides ? `В плане уже ${limits.slides} слайдов: фото на весь слайд добавляет ещё один.` : '';
+  const full = photoSlides.length >= limits.photos ? `Фото на весь слайд — не больше ${limits.photos} на презентацию.` : '';
+  const planFull = project.slides.length >= limits.slides;  // the user chooses: delete a slide or the Pro version
   return <div className={'slot' + (s.image ? '' : ' empty')}>
     {s.image ? <>
       <img src={s.image} alt={`Изображение слайда ${s.number}`}/>
@@ -516,7 +552,7 @@ function SlidePicture({project, slide: s, command, upload, limits, caption, setC
         <div className="why"><b>{from}</b>{s.caption && <> · {s.caption}</>}{s.reason && <><br/>Почему здесь: {s.reason}</>}</div>
         {wide && <div className="opts" role="group" aria-label={`Место изображения слайда ${s.number}`}>
           <button type="button" className="chip on" aria-pressed="true">Рядом с текстом</button>
-          <button type="button" className="chip" aria-pressed="false" disabled={!!full} title={full || 'Отдельный слайд с этим фото на весь экран сразу после этого слайда'} onClick={() => void command('add_photo_slide', {number: s.number})}>На весь слайд</button>
+          <button type="button" className="chip" aria-pressed="false" disabled={!!full} title={full || 'Отдельный слайд с этим фото на весь экран сразу после этого слайда'} onClick={() => planFull ? askPhoto() : void command('add_photo_slide', {number: s.number})}>На весь слайд</button>
         </div>}
         <div className="opts" role="group" aria-label={`Обрезка изображения слайда ${s.number}`}>
           {(['cover', 'whole'] as const).map(fit => <button type="button" key={fit} className={'chip' + (s.fit === fit ? ' on' : '')} aria-pressed={s.fit === fit} onClick={() => s.fit !== fit && void command('set_fit', {number: s.number, fit})}>{fit === 'cover' ? 'Можно обрезать края' : 'Только целиком'}</button>)}

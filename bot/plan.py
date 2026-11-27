@@ -109,7 +109,95 @@ def replace_slide(plan: str, number: int, text: str) -> str:
 
 def _slide_type(raw: str) -> str:
     """«Текст+иллюстрация.» → «текст + иллюстрация»."""
-    return " ".join(raw.lower().replace("+", " + ").split()).strip(".")
+    return " ".join(raw.lower().replace("+", " + ").split()).strip(".*_ «»\"'")
+
+
+# The same types as the model may write them otherwise: in English, by a synonym, by a word stem.
+_TYPE_ALIASES = {
+    "text": "текст", "title": "титульный", "title slide": "титульный", "cover": "титульный",
+    "титул": "титульный", "обложка": "титульный", "table": "таблица", "chart": "диаграмма",
+    "graph": "диаграмма", "график": "диаграмма", "diagram": "схема", "scheme": "схема", "schema": "схема",
+    "infographic": "схема", "инфографика": "схема",
+}
+_TYPE_STEMS = (("титул", "титульный"), ("таблиц", "таблица"), ("диаграм", "диаграмма"), ("схем", "схема"))
+_PICTURE_WORDS = ("иллюстрац", "изображ", "картин", "фото", "image", "illustration", "picture")
+
+
+def known_type(raw: str) -> str | None:
+    """The slide type the model meant, one of SLIDE_TYPES (or PHOTO_TYPE); None if it cannot be told."""
+    kind = _slide_type(raw)
+    if kind in SLIDE_TYPES or kind == PHOTO_TYPE:
+        return kind
+    if kind in _TYPE_ALIASES:
+        return _TYPE_ALIASES[kind]
+    if any(word in kind for word in ("текст", "text")) and any(word in kind for word in _PICTURE_WORDS):
+        return "текст + иллюстрация"
+    for stem, value in _TYPE_STEMS:
+        if stem in kind:
+            return value
+    if kind.startswith("текст") or kind.startswith("text"):
+        return "текст"
+    return None
+
+
+_EN_FIELD = re.compile(r"^([ \t*_]*)(TITLE|TYPE|CONTENT)([ \t*_]*:)", re.MULTILINE | re.IGNORECASE)
+_EN_NAMES = {"TITLE": "ЗАГОЛОВОК", "TYPE": "ТИП", "CONTENT": "СОДЕРЖАНИЕ"}
+DEFAULT_TYPE = "текст"  # an unknown type: the visual plan chooses the real form of the slide anyway
+
+
+def _normal_slide(text: str) -> tuple[str, list[str]]:
+    """One slide of the model's plan brought to the format; returns (text, what was fixed)."""
+    fixes = []
+    if _EN_FIELD.search(text):
+        text = _EN_FIELD.sub(lambda m: m.group(1) + _EN_NAMES[m.group(2).upper()] + m.group(3), text)
+        fixes.append("названия полей по-английски")
+    fields: dict[str, re.Match] = {}
+    for match in _FIELD.finditer(text):
+        fields.setdefault(match.group(1).upper(), match)
+    if "ЗАГОЛОВОК" in fields and "СОДЕРЖАНИЕ" in fields and "ТИП" not in fields \
+            and fields["ЗАГОЛОВОК"].start() < fields["СОДЕРЖАНИЕ"].start():
+        at = fields["СОДЕРЖАНИЕ"].start()
+        text = text[:at] + f"ТИП: {DEFAULT_TYPE}\n" + text[at:]
+        fixes.append(f"нет типа → «{DEFAULT_TYPE}»")
+    elif not fields:
+        lines = [line.strip().strip("#*_ ") for line in text.strip().splitlines() if line.strip()]
+        if lines:
+            content = "\n".join(lines[1:]) or lines[0]
+            text = f"ЗАГОЛОВОК: {lines[0]}\nТИП: {DEFAULT_TYPE}\nСОДЕРЖАНИЕ:\n{content}"
+            fixes.append("нет полей → первая строка заголовком")
+        return text, fixes
+    match = next((m for m in _FIELD.finditer(text) if m.group(1).upper() == "ТИП"), None)
+    if match:
+        raw = match.group(2).strip()
+        kind = known_type(raw) or DEFAULT_TYPE
+        if raw != kind:
+            text = text[: match.start(2)] + kind + text[match.end(2) :]
+            fixes.append(f"тип «{raw}» → «{kind}»")
+    return text, fixes
+
+
+def normalize_plan(plan: str) -> tuple[str, list[str]]:
+    """The model's plan brought to the format by the code, without the model: slides numbered
+    1…N in order, field names in Russian, a known slide type («text» → «текст», unknown → «текст»),
+    fields of a slide without them. Returns the plan and the list of fixes (for the log: how often
+    the model breaks the format). Empty fields are not filled: that is the plan check's job."""
+    fixes = []
+    sections = list(_SECTION_HEADER.finditer(plan))
+    slides_end = sections[0].start() if sections else len(plan)
+    headers = list(_SLIDE_HEADER.finditer(plan, 0, slides_end))
+    if [int(h.group(1)) for h in headers] != list(range(1, len(headers) + 1)):
+        fixes.append("нумерация слайдов: " + ", ".join(h.group(1) for h in headers))
+        for new, header in reversed(list(enumerate(headers, start=1))):
+            plan = plan[: header.start()] + f"СЛАЙД {new}" + plan[header.end() :]
+    for number, block in sorted(_slide_blocks(plan).items(), key=lambda item: item[1].start, reverse=True):
+        text, slide_fixes = _normal_slide(block.text)
+        if slide_fixes:
+            plan = plan[: block.start] + f"СЛАЙД {number}\n{text}\n\n" + plan[block.end :]
+            fixes += [f"слайд {number}: {fix}" for fix in slide_fixes]
+        fields = slide_fields(text)
+        if not fields.title or not fields.content:
+            fixes.append(f"слайд {number}: пустой заголовок или содержание (не исправлено)")
+    return plan, fixes
 
 
 @dataclass
@@ -130,8 +218,8 @@ def slide_fields(text: str) -> SlideFields:
         # A slide the parser cannot split: everything goes to the content, the user fills the rest.
         return SlideFields("", "", text.strip())
     title = text[fields["ЗАГОЛОВОК"].start(2) : fields["ТИП"].start()].strip()
-    kind = _slide_type(fields["ТИП"].group(2))
-    return SlideFields(" ".join(title.split()), kind if kind in SLIDE_TYPES or kind == PHOTO_TYPE else "",
+    kind = known_type(fields["ТИП"].group(2)) or ""
+    return SlideFields(" ".join(title.split()), kind,
                        text[fields["СОДЕРЖАНИЕ"].start(2) :].strip())
 
 
