@@ -54,10 +54,14 @@ from bot.pipeline import (
     STYLE_REF,
     SURVEY_CONFIRMED,
     TZ,
+    VOLUME_CHOICES,
+    VOLUME_KEY,
+    VOLUME_PRO,
     BackgroundFields,
     Pipeline,
     search_declined,
     user_image_kind,
+    volume_choice,
 )
 from bot.plan import (
     PHOTO_TYPE,
@@ -106,6 +110,8 @@ SURVEY_EDIT = "survey_edit"
 SURVEY_SHOW = "survey_show"
 SKIP_QUESTION_PREFIX = "skip_question:"  # + question key: «Пропустить / Не знаю» under a question
 EDIT_QUESTION_PREFIX = "edit_question:"  # + question key: re-ask this question from the summary
+VOLUME_PREFIX = "volume:"  # + 0/1: a volume button (VOLUME_CHOICES); + "pro": «Больше 6 — Pro-версия»
+BRIEF_TITLE = "Проверьте бриф на презентацию"
 STYLE_REF_SKIP = "style_ref_skip"
 STYLE_PRESET_PREFIX = "style_preset:"  # + N: the «Стиль N» button
 WAIT_STYLE_REF = "style_ref"  # sessions.waiting_for while the bot waits for a reference image
@@ -153,9 +159,17 @@ def skip_keyboard(question: Question) -> InlineKeyboardMarkup:
     )
 
 
+def volume_keyboard() -> InlineKeyboardMarkup:
+    """The volume question is answered by a button; more slides is the Pro version."""
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text=text, callback_data=f"{VOLUME_PREFIX}{i}") for i, text in enumerate(VOLUME_CHOICES)],
+        [InlineKeyboardButton(text=VOLUME_PRO, callback_data=f"{VOLUME_PREFIX}pro")],
+    ])
+
+
 def edit_question_keyboard(questions: list[Question]) -> InlineKeyboardMarkup:
     rows = [
-        [InlineKeyboardButton(text=f"{i}. {q.text}", callback_data=f"{EDIT_QUESTION_PREFIX}{q.key}")]
+        [InlineKeyboardButton(text=f"{i}. {q.label}", callback_data=f"{EDIT_QUESTION_PREFIX}{q.key}")]
         for i, q in enumerate(questions, start=1)
     ]
     rows.append([InlineKeyboardButton(text="Назад", callback_data=SURVEY_SHOW)])
@@ -390,21 +404,26 @@ async def ask_next_question(message: Message, db: Database, bank: QuestionBank, 
         await show_summary(message, db, bank, session_id)
         return
     number, q = current
-    await message.answer(f"<b>Вопрос {number}/{len(questions)}</b>\n{escape(q.text)}", reply_markup=skip_keyboard(q))
+    keyboard = volume_keyboard() if q.key == VOLUME_KEY else skip_keyboard(q)
+    await message.answer(f"<b>Вопрос {number}/{len(questions)}</b>\n{escape(q.text)}", reply_markup=keyboard)
+
+
+def brief_text(survey: Survey, answers: dict[str, str]) -> str:
+    """«Бриф на презентацию»: every survey point in short — the user's answers and the ones the
+    analysis found in the description and files. Built by the code, no model."""
+    lines = [f"<b>{BRIEF_TITLE}</b>"]
+    for q in survey.questions:
+        answer = answers.get(q.key, SKIPPED_ANSWER).strip() or SKIPPED_ANSWER
+        shown = "не указано" if answer == SKIPPED_ANSWER else answer
+        lines.append(f"<b>{escape(q.label)}:</b> {escape(shown)}")
+    lines.append("Если всё верно — нажмите «Всё верно». Чтобы изменить пункт — «Исправить».")
+    return "\n\n".join(lines)
 
 
 async def show_summary(message: Message, db: Database, bank: QuestionBank, session_id: int) -> None:
-    """The asked questions with the user's answers, for a final check before the pipeline runs.
-    Answers the analysis found are not shown: the user didn't type them."""
+    """The brief, for a final check before the pipeline runs."""
     await db.set_waiting_for(session_id, SURVEY_CONFIRM)
-    questions = asked_questions(bank.load(), await db.get_artifacts(session_id))
-    answers = await db.get_answers(session_id)
-    blocks = ["<b>Проверьте ответы</b>"]
-    for number, q in enumerate(questions, start=1):
-        answer = answers.get(q.key, "—")
-        shown = "Пропущено" if answer == SKIPPED_ANSWER else answer
-        blocks.append(f"{number}. {escape(q.text)}\n<i>{escape(shown)}</i>")
-    blocks.append("Если всё верно — нажмите «Всё верно». Чтобы изменить ответ — «Исправить».")
+    blocks = [brief_text(bank.load(), await db.get_answers(session_id))]
     chunks = split_message("\n\n".join(blocks))
     for chunk in chunks[:-1]:
         await message.answer(chunk)
@@ -464,11 +483,7 @@ async def run_analysis(
             await db.save_answer(session_id, q.key, q.text, found[q.key])
     missing = [q.key for q in survey.questions if q.key not in found]
     await db.save_artifact(session_id, ASKED_QUESTIONS, json.dumps(missing, ensure_ascii=False), model)
-    if missing:
-        await ask_next_question(message, db, bank, session_id)
-        return
-    await db.save_artifact(session_id, SURVEY_CONFIRMED, "", model="auto")
-    await run_pipeline(message, db, bank, pipeline, session_id)
+    await ask_next_question(message, db, bank, session_id)  # with nothing to ask: the brief
 
 
 async def notice_links(message: Message) -> None:
@@ -1150,8 +1165,7 @@ async def on_survey_edit(callback: CallbackQuery, db: Database, bank: QuestionBa
     session_id = await session_with_summary(callback, db)
     if session_id is None:
         return
-    questions = asked_questions(bank.load(), await db.get_artifacts(session_id))
-    await callback.message.edit_reply_markup(reply_markup=edit_question_keyboard(questions))
+    await callback.message.edit_reply_markup(reply_markup=edit_question_keyboard(bank.load().questions))
 
 
 @router.callback_query(F.data == SURVEY_SHOW)
@@ -1261,6 +1275,30 @@ async def on_skip_question(callback: CallbackQuery, db: Database, bank: Question
     await ask_next_question(callback.message, db, bank, session_id)
 
 
+@router.callback_query(F.data.startswith(VOLUME_PREFIX))
+async def on_volume(callback: CallbackQuery, db: Database, bank: QuestionBank) -> None:
+    """A volume button. «Больше 6 — Pro-версия» answers with the Pro stub and leaves the question open."""
+    await ack(callback)
+    session_id = await db.get_active_session(callback.from_user.id)
+    current = await current_question(db, bank.load(), session_id) if session_id is not None else None
+    if current is None or current[1].key != VOLUME_KEY:  # an old question's button
+        await callback.message.answer("Этот вопрос уже неактуален.")
+        return
+    value = callback.data.removeprefix(VOLUME_PREFIX)
+    if value == "pro":
+        await callback.message.answer(
+            f"Больше {MAX_SLIDES} слайдов — в Pro-версии. {presentation.PRO_STUB}.\n\n"
+            f"В обычной версии выберите объём до {MAX_SLIDES} слайдов:", reply_markup=volume_keyboard())
+        return
+    if value not in ("0", "1"):
+        return
+    await callback.message.edit_reply_markup(reply_markup=None)
+    choice = VOLUME_CHOICES[int(value)]
+    await db.save_answer(session_id, VOLUME_KEY, current[1].text, choice)
+    await callback.message.answer(f"Объём: {choice}.")
+    await ask_next_question(callback.message, db, bank, session_id)
+
+
 @router.callback_query(F.data.startswith(EDIT_QUESTION_PREFIX))
 async def on_edit_question(callback: CallbackQuery, db: Database, bank: QuestionBank) -> None:
     """Forget the answer and ask the question again; the summary comes back after it."""
@@ -1269,11 +1307,13 @@ async def on_edit_question(callback: CallbackQuery, db: Database, bank: Question
     if session_id is None:
         return
     key = callback.data.removeprefix(EDIT_QUESTION_PREFIX)
-    questions = asked_questions(bank.load(), await db.get_artifacts(session_id))
-    if key not in {q.key for q in questions}:  # questions.yaml was edited and the question is gone
+    if key not in {q.key for q in bank.load().questions}:  # questions.yaml was edited and the question is gone
         await callback.message.answer("Такого вопроса больше нет.")
         return
     await callback.message.edit_reply_markup(reply_markup=None)
+    asked = json.loads((await db.get_artifacts(session_id)).get(ASKED_QUESTIONS) or "[]")
+    if key not in asked:  # a point the analysis found: it is asked now like the others
+        await db.save_artifact(session_id, ASKED_QUESTIONS, json.dumps(asked + [key], ensure_ascii=False), "user")
     await db.delete_answers(session_id, [key])
     await db.set_waiting_for(session_id, None)
     await ask_next_question(callback.message, db, bank, session_id)
@@ -1729,7 +1769,7 @@ async def on_answer(
         )
         return
     if waiting_for == SURVEY_CONFIRM:
-        await message.answer("Проверьте ответы выше и нажмите кнопку:", reply_markup=summary_keyboard)
+        await message.answer("Проверьте бриф выше и нажмите кнопку:", reply_markup=summary_keyboard)
         return
     artifacts = await db.get_artifacts(session_id)
     if BACKGROUND_ACCEPTED in artifacts:
@@ -1766,7 +1806,14 @@ async def on_answer(
         return
     await notice_links(message)
     q = current[1]
-    await db.save_answer(session_id, q.key, q.text, message.text.strip())
+    answer = message.text.strip()
+    if q.key == VOLUME_KEY:  # a button's text, or a number of slides; otherwise the buttons again
+        choice = volume_choice(answer)
+        if choice is None:
+            await message.answer("Выберите объём кнопкой:", reply_markup=volume_keyboard())
+            return
+        answer = choice
+    await db.save_answer(session_id, q.key, q.text, answer)
     await ask_next_question(message, db, bank, session_id)
 
 

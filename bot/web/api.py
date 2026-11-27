@@ -22,7 +22,7 @@ from bot.pipeline import (
     DESCRIPTION, MAX_SLIDES, SOURCES_NOTE, SURVEY_CONFIRMED, PLAN, STYLE, STYLE_REF, STYLE_PRESET,
     BACKGROUND, BACKGROUND_ALT, BACKGROUND_ACCEPTED, BACKGROUND_CHOICE,
     BACKGROUND_ATTEMPT, BACKGROUND_COMMENT, RATIO_ANSWER_KEY, SKIPPED_ANSWER,
-    user_image_kind, slide_kind,
+    user_image_kind, slide_kind, VOLUME_CHOICES, VOLUME_KEY, VOLUME_PRO, volume_choice,
     SOURCE_PICTURES, SOURCE_PICTURES_HIDDEN, SOURCE_PICTURES_OFF, OWN_PICTURES, MAX_OWN_PICTURES,
 )
 from bot.source_images import for_slide
@@ -194,7 +194,7 @@ def create_app(settings: WebSettings | None = None):
         return {'dev_login': settings.dev_auth and is_loopback(request),
                 'modes': [m for m, enabled in [('standard', settings.standard_enabled), ('editable', settings.editable_enabled)] if enabled],
                 'max_slides': MAX_SLIDES, 'max_photo_slides': MAX_PHOTO_SLIDES, 'daily_limit': settings.daily_limit, 'slide_types': list(SLIDE_TYPES),
-                'pro_message': PRO_STUB}
+                'pro_message': PRO_STUB, 'volume_choices': list(VOLUME_CHOICES), 'volume_pro': VOLUME_PRO}
 
     @app.post('/api/v1/auth/telegram')
     async def login(body: Login, request: Request):
@@ -288,7 +288,7 @@ def create_app(settings: WebSettings | None = None):
             'id': sid, 'title': p['title'] or a.get(DESCRIPTION, '')[:80] or f'Презентация {sid}',
             'origin': p['origin'], 'status': p['status'], 'stage': stage, 'revision': p['revision'],
             'created_at': p['created_at'], 'description': a.get(DESCRIPTION, ''), 'note': a.get(SOURCES_NOTE, ''),
-            'answers': await db.get_answers(sid), 'questions': [{'key': q.key, 'text': q.text} for q in QuestionBank(settings.questions_path).load().questions],
+            'answers': await db.get_answers(sid), 'questions': [{'key': q.key, 'text': q.text, 'brief': q.label} for q in QuestionBank(settings.questions_path).load().questions],
             'sources': [{'position': f.position, 'name': f.name, 'comment': f.comment} for f in sources],
             'sources_confirmed': a.get(SOURCES_CONFIRMED) == str(len(sources)),
             'pictures': pictures, 'pictures_hidden': hidden_pictures(a),
@@ -419,8 +419,12 @@ def create_app(settings: WebSettings | None = None):
                     valid = {q.key for q in questions}
                     if set(body.answers)-valid or any(len(v)>10000 for v in body.answers.values()):
                         raise ValueError('Неверные ответы опросника')
+                    volume = volume_choice(body.answers.get(VOLUME_KEY))
+                    if volume is None:
+                        raise ValueError('Выберите объём презентации')
                     for q in questions:
-                        await db.save_answer(sid, q.key, q.text, body.answers.get(q.key,'').strip() or SKIPPED_ANSWER)
+                        answer = volume if q.key == VOLUME_KEY else body.answers.get(q.key,'').strip() or SKIPPED_ANSWER
+                        await db.save_answer(sid, q.key, q.text, answer)
                     await db.save_artifact(sid, SURVEY_CONFIRMED, '', 'user')
                     await queue('plan')
                 elif action == 'edit_slide' and stage == 'plan':

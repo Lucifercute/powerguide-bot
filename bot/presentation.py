@@ -19,7 +19,7 @@ from bot.pipeline import (
     ASKED_QUESTIONS, DESCRIPTION, SOURCES_NOTE, SOURCES, STEPS, DATA, TZ,
     RESEARCH_ANSWER_KEY, search_declined, BACKGROUND_FIELDS, STYLE_REF, BACKGROUND,
     BACKGROUND_ALT, BACKGROUND_ALT_FIELDS, BACKGROUND_ATTEMPT, BACKGROUND_COMMENT,
-    ATTEMPT_EDIT, BackgroundFields, MAX_SLIDES,
+    ATTEMPT_EDIT, BackgroundFields, MAX_SLIDES, VOLUME_KEY, volume_choice,
 )
 from bot.runtime import load_image, save_image, session_ratio
 
@@ -28,8 +28,18 @@ async def analyze_survey(db, bank, pipeline, sid):
     artifacts = await db.get_artifacts(sid)
     if ASKED_QUESTIONS in artifacts:
         return await db.get_answers(sid), None
-    return await pipeline.analyze_survey(bank.load(), artifacts.get(DESCRIPTION, ''),
-                                       artifacts.get(SOURCES_NOTE), await db.get_source_files(sid))
+    found, model = await pipeline.analyze_survey(bank.load(), artifacts.get(DESCRIPTION, ''),
+                                                 artifacts.get(SOURCES_NOTE), await db.get_source_files(sid))
+    return volume_found(found), model
+
+
+def volume_found(found: dict[str, str]) -> dict[str, str]:
+    """The volume the analysis found becomes a button's text; one that is no button (minutes,
+    more than MAX_SLIDES, words) is dropped, so the user is asked and chooses by a button."""
+    if VOLUME_KEY in found:
+        choice = volume_choice(found[VOLUME_KEY])
+        found = {k: v for k, v in found.items() if k != VOLUME_KEY} | ({VOLUME_KEY: choice} if choice else {})
+    return found
 
 
 async def prepare_plan(db, bank, pipeline, sid, progress):

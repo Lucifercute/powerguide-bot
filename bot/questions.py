@@ -9,6 +9,11 @@ class Question:
     key: str  # unique across the whole survey: "<group>.<question>", e.g. "about.goal"
     number: int  # 1-based position inside its group
     text: str
+    brief: str = ""  # short label in the brief before the plan; the question text if empty
+
+    @property
+    def label(self) -> str:
+        return self.brief or self.text
 
 
 @dataclass(frozen=True)
@@ -43,7 +48,7 @@ class QuestionBank:
                 key=g["key"],
                 title=g["title"],
                 questions=[
-                    Question(key=f"{g['key']}.{q['key']}", number=i, text=q["text"])
+                    Question(key=f"{g['key']}.{q['key']}", number=i, text=q["text"], brief=q.get("brief", ""))
                     for i, q in enumerate(g["questions"], start=1)
                 ],
             )

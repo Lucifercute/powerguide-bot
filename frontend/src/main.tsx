@@ -4,7 +4,7 @@ import { api, ApiError, statusLabel, type Project, type Summary, type Config, ty
 import { bindBack, initData, inTelegram, openTelegramChat, setupPlatform, telegramDownload } from './platform';
 import './style.css';
 
-const stepNames = ['Материалы', 'Уточнения', 'План', 'Дизайн', 'Результат'];
+const stepNames = ['Материалы', 'Бриф', 'План', 'Дизайн', 'Результат'];
 const stepIndex: Record<string, number> = { sources: 0, survey: 1, plan: 2, style: 3, background: 3, mode: 3, generating: 4, complete: 4 };
 
 // The fragment never goes to the HTTP server or its access logs. Remove it from
@@ -176,7 +176,7 @@ function App() {
             <fieldset className="workspace" disabled={working || project.busy}>
               {project.origin === 'chat' && project.status === 'in_progress' ? <section className="card empty"><h2>Продолжите в чате бота</h2><p>Эта презентация начата в Telegram-чате. Здесь появятся её готовые результаты.</p><button className="secondary" onClick={() => void create()}>Создать новую в приложении</button></section> : <>
                 {project.stage === 'sources' && <Sources key={project.id} project={project} command={command} upload={upload}/>}
-                {project.stage === 'survey' && <Survey key={project.id+':survey'} project={project} command={command} maxSlides={config?.max_slides ?? 10}/>}
+                {project.stage === 'survey' && <Survey key={project.id+':survey'} project={project} command={command} volume={{choices: config?.volume_choices ?? VOLUME_CHOICES, pro: config?.volume_pro ?? 'Больше 6 — Pro-версия'}} proMessage={config?.pro_message ?? PRO_MESSAGE}/>}
                 {project.stage === 'plan' && <Plan project={project} command={command} upload={upload} slideTypes={config?.slide_types ?? []} limits={{slides: config?.max_slides ?? 6, photos: config?.max_photo_slides ?? 2}} proMessage={config?.pro_message ?? PRO_MESSAGE}/>}
                 {project.stage === 'style' && <section className="card form-card"><span className="eyebrow">ШАГ 4 / ДИЗАЙН</span><h2>Выберите настроение</h2><p>Готовый стиль задаст оформление всех слайдов. Или загрузите свой референс.</p>
                   <div className="preset-grid">{presets.map(p => <button key={p.number} className="preset" onClick={() => void command('select_style',{preset:p.number})}><img src={p.preview} alt={`Пример оформления стиля ${p.number}`}/><span>Стиль {p.number} →</span></button>)}</div>
@@ -293,11 +293,13 @@ function Pictures({project,command,upload}: Props & Upload) {
 const usageKey = 'audience.usage';
 const otherUsage = 'другое';
 
-function surveyChoices(maxSlides: number): Record<string, {label?: string; options: string[]}> {
+const volumeKey = 'audience.volume';
+// The volume is chosen by a button (the server sends the same texts); more slides is the Pro version.
+const VOLUME_CHOICES = ['3–4 слайда', '5–6 слайдов'];
+function surveyChoices(): Record<string, {label?: string; options: string[]}> {
   return {
     [usageKey]: {label: 'Как будет использоваться презентация?', options: ['выступление', 'рассылка', 'все вместе', otherUsage]},
     'audience.viewers': {options: ['1', 'до 5', 'до 20', 'до 100', 'больше 100', 'не знаю']},
-    'audience.volume': {label: 'Сколько слайдов?', options: Array.from({length: maxSlides}, (_, i) => String(i + 1))},
     'source.task': {label: 'Что нужно сделать?', options: ['Разработать презентацию с нуля', 'Переработать существующую презентацию']},
     'source.research': {options: ['да', 'нет']},
   };
@@ -332,6 +334,12 @@ function normalizeSurveyChoice(key: string, answer: string, options: string[]): 
     const count = value.match(/^(\d+)\s+слайд(?:а|ов)?$/)?.[1];
     if (count && options.includes(count)) return count;
   }
+  if (key === volumeKey) {  // a number of slides, as the server reads it; minutes and >6: choose again
+    if (/мин|час/.test(value)) return '';
+    const numbers = (value.match(/\d+/g) ?? []).map(Number).filter(n => n <= 100);
+    const top = numbers.length ? Math.max(...numbers) : 0;
+    return top < 1 || top > 6 ? '' : options[top <= 4 ? 0 : 1] ?? '';
+  }
   if (key === 'source.task') {
     if (/^(?:создать |разработать )?(?:презентацию )?с нуля$/.test(value)) return options[0];
     if (/^(?:переработать|оптимизировать)(?: (?:уже )?существующую)?(?: презентацию)?$/.test(value)) return options[1];
@@ -343,11 +351,12 @@ function normalizeSurveyChoice(key: string, answer: string, options: string[]): 
   return '';
 }
 
-function Survey({project,command,maxSlides}: Props & {maxSlides: number}) {
-  const choices = surveyChoices(maxSlides);
+function Survey({project,command,volume,proMessage}: Props & {volume: {choices: string[]; pro: string}; proMessage: string}) {
+  const choices = surveyChoices();
+  const [pro, setPro] = useState(false);
   const [answers, setAnswers] = useState<Record<string, string>>(() => Object.fromEntries(project.questions.map(question => {
     const raw = project.answers[question.key] || '';
-    const choice = choices[question.key];
+    const choice = question.key === volumeKey ? {options: volume.choices} : choices[question.key];
     return [question.key, choice ? normalizeSurveyChoice(question.key, raw, choice.options) : raw === 'Не указано' ? '' : raw];
   })));
   const [other, setOther] = useState(() => {
@@ -359,20 +368,30 @@ function Survey({project,command,maxSlides}: Props & {maxSlides: number}) {
     answers: needsOther ? {...answers, [usageKey]: other.trim()} : answers,
   });
   return <section className="card form-card">
-    <span className="eyebrow">ШАГ 2 / УТОЧНЕНИЯ</span><h2>Проверим, что всё поняли</h2>
-    <p>Мы нашли часть ответов в ваших материалах. Дополните или исправьте их. Поля можно оставить пустыми.</p>
+    <span className="eyebrow">ШАГ 2 / БРИФ</span><h2>Проверьте бриф на презентацию</h2>
+    <p>Мы собрали бриф из вашего описания и материалов. Дополните или исправьте его. Поля можно оставить пустыми — кроме объёма.</p>
     <div className="survey-grid">{project.questions.map(question => {
       const choice = choices[question.key];
       const value = answers[question.key] || '';
       const raw = project.answers[question.key]?.trim();
       const change = (text: string) => setAnswers(current => ({...current, [question.key]: text}));
+      if (question.key === volumeKey) return <div key={question.key}>
+        <span className="field-label">{question.brief || question.text}</span>
+        <div className="opts" role="group" aria-label={question.text}>
+          {volume.choices.map(option => <button type="button" key={option} className={'chip' + (value === option ? ' on' : '')} aria-pressed={value === option} onClick={() => { change(option); setPro(false); }}>{option}</button>)}
+          <button type="button" className={'chip' + (pro ? ' on' : '')} aria-pressed={pro} onClick={() => setPro(true)}>{volume.pro}</button>
+        </div>
+        <p className="hint">Для выступления — примерно 1–2 минуты на слайд.</p>
+        {pro && <div className="alert pro" role="status"><ProNote message={proMessage}/></div>}
+        {!value && raw && raw.toLowerCase() !== 'не указано' && <p className="hint survey-previous-answer">Ранее найденный ответ: {raw}</p>}
+      </div>;
       return <div key={question.key}>
-        <label>{choice?.label ?? question.text}{choice ?
+        <label>{choice?.label ?? question.brief ?? question.text}{choice ?
           <select value={value} onChange={e => change(e.target.value)}>
             <option value="">Не выбрано</option>
             {choice.options.map(option => <option key={option}>{option}</option>)}
           </select> :
-          <textarea value={value} onChange={e => change(e.target.value)} maxLength={10000} rows={3}/>}
+          <textarea value={value} onChange={e => change(e.target.value)} maxLength={10000} rows={3} placeholder={question.text}/>}
         </label>
         {choice && !value && raw && raw.toLowerCase() !== 'не указано' && <p className="hint survey-previous-answer">Ранее найденный ответ: {raw}</p>}
         {question.key === usageKey && needsOther && <label>Как именно будет использоваться презентация?
@@ -380,7 +399,7 @@ function Survey({project,command,maxSlides}: Props & {maxSlides: number}) {
         </label>}
       </div>;
     })}</div>
-    <div className="form-actions"><button className="primary" disabled={needsOther && !other.trim()} onClick={confirm}>Подтвердить и подготовить план →</button></div>
+    <div className="form-actions"><button className="primary" disabled={(needsOther && !other.trim()) || !answers[volumeKey]} title={answers[volumeKey] ? undefined : 'Выберите объём'} onClick={confirm}>Всё верно — подготовить план →</button></div>
   </section>;
 }
 type SlideDraft = { title: string; type: string; content: string };

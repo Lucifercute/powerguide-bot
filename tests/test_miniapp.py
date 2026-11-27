@@ -116,7 +116,10 @@ class MiniAppTests(unittest.IsolatedAsyncioTestCase):
         await self.work(); p = await self.get(p)
         self.assertEqual(p['stage'],'survey')
         self.assertEqual(p['answers']['about.type'],'Компания')
-        p = await self.command(p,'confirm_survey',answers={'about.type':'Компания','source.research':'Нет'})
+        r = await self.client.post(f'/api/v1/projects/{p["id"]}/commands',json={'revision':p['revision'],'action':'confirm_survey','answers':{'audience.volume':'10-15 слайдов'}})
+        self.assertGreaterEqual(r.status_code,400); self.assertIn('объём',r.text)  # the volume is a button: no plan without it
+        p = await self.command(p,'confirm_survey',answers={'audience.volume':'5–6 слайдов','about.type':'Компания','source.research':'Нет'})
+        self.assertEqual(p['answers']['audience.volume'],'5–6 слайдов')
         await self.work(); p = await self.get(p)
         self.assertEqual(p['stage'],'plan'); self.assertEqual(len(p['slides']),2)
         return p
@@ -289,7 +292,7 @@ class MiniAppTests(unittest.IsolatedAsyncioTestCase):
         old=p['revision']; p=await self.command(p,'analyze',description='Описание')
         r=await self.client.post(f'/api/v1/projects/{p["id"]}/commands',json={'revision':old,'action':'analyze','description':'Описание'})
         self.assertEqual(r.status_code,409)
-        await self.work();p=await self.get(p);p=await self.command(p,'confirm_survey',answers={})
+        await self.work();p=await self.get(p);p=await self.command(p,'confirm_survey',answers={'audience.volume':'5–6 слайдов'})
         await self.work();p=await self.get(p)
         r=await self.client.post(f'/api/v1/projects/{p["id"]}/uploads?kind=slide&number=1&caption=Фото&revision={p["revision"]}',files={'file':('photo.png',self.image.data,'image/png')})
         self.assertEqual(r.status_code,200,r.text);p=r.json()
@@ -384,7 +387,7 @@ class MiniAppTests(unittest.IsolatedAsyncioTestCase):
             return [PicturePlacement(slide=1,picture=next(x.id for x in pictures if x.source=='b.png'),fit='whole',reason='схема процесса')]
         self.pipeline.place_pictures=place_pictures
         p=await self.command(p,'analyze',description='Описание')
-        await self.work();p=await self.get(p);p=await self.command(p,'confirm_survey',answers={})
+        await self.work();p=await self.get(p);p=await self.command(p,'confirm_survey',answers={'audience.volume':'5–6 слайдов'})
         await self.work()
         self.assertEqual(seen,['ваше изображение «IMG_2.png»','b.png'])
         # Step 3: the card of the placed picture, its fit, a picture from the set put on another slide.

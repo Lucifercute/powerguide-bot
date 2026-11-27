@@ -129,10 +129,41 @@ USER_IMAGES_PROMPT = "06a_user_images"  # added to 06 when the user attached pic
 USER_IMAGE_AREA_PROMPT = "07b_user_image_area"  # added to 07 for a slide with the user's picture
 NO_USER_IMAGE_PROMPT = "07c_no_user_image"  # added to 07 when the area didn't come out: draw without it
 MAX_SLIDES = 6  # standard version (26.11.2026); the extended version will allow more
-SLIDE_LIMIT_NOTE = (
+SLIDE_LIMIT_NOTE = (  # sessions without a volume button answer (older ones)
     f"\n\nОГРАНИЧЕНИЕ ОБЪЁМА: в плане не больше {MAX_SLIDES} слайдов, включая титульный и завершающий. "
     f"Если заказчик просит больше — уложи главное в {MAX_SLIDES} слайдов: объединяй близкие темы, второстепенное убирай."
 )
+# Volume is chosen by a button (27.11.2026): the plan gets the chosen range, MAX_SLIDES stays a ceiling.
+# More than MAX_SLIDES is the Pro version (prompts/pro: the same plan prompts without this note).
+VOLUME_KEY = "audience.volume"
+VOLUME_CHOICES = ("3–4 слайда", "5–6 слайдов")
+VOLUME_PRO = f"Больше {MAX_SLIDES} — Pro-версия"
+
+
+def volume_choice(answer: str | None) -> str | None:
+    """The volume button an answer means: the button's own text, or a number of slides («5»,
+    «4-5 слайдов» — the largest number counts). None for minutes, no number or more than
+    MAX_SLIDES: then the user chooses by a button."""
+    text = (answer or "").strip().lower().replace("–", "-").replace("—", "-")
+    for choice in VOLUME_CHOICES:
+        if text == choice.lower().replace("–", "-"):
+            return choice
+    if re.search(r"мин|час", text):
+        return None
+    numbers = [int(n) for n in re.findall(r"\d+", text) if int(n) <= 100]  # not a year
+    if not numbers or not 1 <= max(numbers) <= MAX_SLIDES:
+        return None
+    return VOLUME_CHOICES[0] if max(numbers) <= 4 else VOLUME_CHOICES[1]
+
+
+def slide_limit_note(answers: dict[str, str]) -> str:
+    """Volume for the plan prompts: the range the user chose, or the old ceiling note."""
+    choice = volume_choice(answers.get(VOLUME_KEY))
+    if choice is None:
+        return SLIDE_LIMIT_NOTE
+    return (f"\n\nОБЪЁМ: {choice}, включая титульный и завершающий — так выбрал заказчик; небольшое "
+            f"отклонение допустимо. Больше {MAX_SLIDES} слайдов нельзя: тогда объединяй близкие темы, "
+            "второстепенное убирай.")
 _DESCRIPTION_HEADER = re.compile(r"^[\s#*_«\"]*Изображение\s+(\d+)\b", re.MULTILINE)
 
 BACKGROUND_PROMPT = "04_background"
@@ -234,7 +265,7 @@ def build_prompt(
             f"{template}\n\n"
             f"ТЕХНИЧЕСКОЕ ЗАДАНИЕ НА ПРЕЗЕНТАЦИЮ\n\n{artifacts[TZ.kind]}\n\n"
             f"СТРУКТУРА ДАННЫХ\n\n{artifacts[DATA.kind]}"
-            f"{SLIDE_LIMIT_NOTE}"
+            f"{slide_limit_note(answers)}"
         )
     raise ValueError(f"unknown step: {step.kind}")
 
@@ -412,7 +443,7 @@ class Pipeline:
             if invented:
                 log.warning("DATA result cites URLs that were not in search results: %s", sorted(invented))
         if step is PLAN:
-            result = await self.fit_plan(await self.check_plan(artifacts, strip_review_request(result)))
+            result = await self.fit_plan(await self.check_plan(artifacts, strip_review_request(result), answers))
             result, fixes = normalize_plan(result)
             if fixes:  # how often the model breaks the plan format: the code fixes it, the log counts it
                 log.warning("Plan format fixed by the code (%d): %s", len(fixes), "; ".join(fixes))
@@ -484,7 +515,7 @@ class Pipeline:
             log.warning("Plan shortening failed: %s", e)
         return keep_slides(plan, MAX_SLIDES)
 
-    async def check_plan(self, artifacts: dict[str, str], plan: str) -> str:
+    async def check_plan(self, artifacts: dict[str, str], plan: str, answers: dict[str, str] | None = None) -> str:
         """Prompt 03-2: the plan checked against the ТЗ and the data structure and corrected.
         On any failure the plan of 03-1 is kept: the check only improves it."""
         try:
@@ -494,7 +525,7 @@ class Pipeline:
                 f"ТЕХНИЧЕСКОЕ ЗАДАНИЕ НА ПРЕЗЕНТАЦИЮ\n\n{artifacts[TZ.kind]}\n\n"
                 f"СТРУКТУРА ДАННЫХ\n\n{artifacts[DATA.kind]}\n\n"
                 f"ПОСЛАЙДОВЫЙ ПЛАН ПРЕЗЕНТАЦИИ\n\n{plan}"
-                f"{SLIDE_LIMIT_NOTE}"
+                f"{slide_limit_note(answers or {})}"
             )
         except (LLMError, OSError) as e:  # OSError: no prompt file, e.g. after rolling the prompts back
             log.warning("Plan check failed, keeping the plan as is: %s", e)

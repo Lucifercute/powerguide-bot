@@ -27,11 +27,7 @@ class PresentationEngine:
                     await db.save_answer(sid, q.key, q.text, found[q.key])
             missing = [q.key for q in questions if q.key not in found]
             await db.save_artifact(sid, ASKED_QUESTIONS, json.dumps(missing), model)
-            # Preserve the existing chat behavior; the Mini App always offers review.
-            if p['origin'] == 'chat' and not missing:
-                await db.save_artifact(sid, SURVEY_CONFIRMED, '', model='auto')
-                return await self.run(sid, 'plan', progress)
-            await update_project(db, sid, stage='survey', waiting_for=None)
+            await update_project(db, sid, stage='survey', waiting_for=None)  # the brief is always checked
         elif action == 'plan':
             await presentation.prepare_plan(db, self.bank, pipeline, sid, progress)
             from bot.plan import plan_slides
