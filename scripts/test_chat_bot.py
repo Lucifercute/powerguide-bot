@@ -51,7 +51,7 @@ async def main() -> None:
         return {q.key: 'ТЕСТ' for q in bank.load().questions}, 'fake'
     pipeline.analyze_survey = analyze_survey
 
-    async def place_pictures(plan, pictures):
+    async def place_pictures(plan, pictures, **_):
         logging.info('TEST placement gets %d pictures: %s', len(pictures), [p.source for p in pictures])
         return [PicturePlacement(slide=n, picture=p.id, fit='cover', reason=reason)
                 for n, p, reason in zip((1, 2), pictures, ('ТЕСТ: вид объекта', 'ТЕСТ: к тексту слайда'))]

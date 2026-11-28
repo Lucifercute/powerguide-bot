@@ -16,7 +16,7 @@ from pathlib import Path
 from google.genai import types
 from PIL import Image as PILImage
 
-from bot.pipeline import PLAN, TZ, DATA, STYLE, STYLE_PRESET, MAX_SLIDES
+from bot.pipeline import PLAN, TZ, DATA, STYLE, STYLE_PRESET, MAX_SLIDES, UNIVERSAL_DIR, for_reading
 from bot.plan import photo_numbers, plan_slides, slide_fields
 from bot.presets import PresetStore
 from bot.runtime import chosen_background, load_user_images, session_ratio
@@ -292,6 +292,10 @@ class EditableService:
         preset = context.get('style_preset')
         if preset and str(preset).isdigit():
             context.update(self.presets.html_options(int(preset)))
+            details = self.presets.path / str(int(preset)) / 'style_html_details.md'
+            if for_reading(await db.get_answers(session_id)) and details.is_file() and context.get('style_description'):
+                # A presentation also read on a computer: the passport's addition for the details floor.
+                context['style_description'] += '\n\n' + details.read_text(encoding='utf-8').strip()
         write(request, {'source_fingerprint': fingerprint, 'context': context, 'background_sha256': sha(background[0])})
         return context, pictures, user_assets
 
@@ -304,6 +308,9 @@ class EditableService:
             instructions = prompts.PromptSet(**read_json(saved_prompts))
         else:
             instructions = self.prompt_set or prompts.load(self.prompts_dir)
+            if self.prompt_set is None and for_reading(await db.get_answers(session_id)):
+                # The corridor for reading: its own visual plan and HTML prompts, if they are there.
+                instructions = prompts.with_overrides(instructions, self.prompts_dir / UNIVERSAL_DIR)
             write(saved_prompts, vars(instructions))
         artifacts = await db.get_artifacts(session_id)
         numbers = list(plan_slides(artifacts[PLAN.kind]))

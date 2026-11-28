@@ -13,7 +13,7 @@ export type Project = Summary & {
 };
 // Pictures for the slides on step 1: taken out of the source files (own=false) or added by the user.
 export type Picture = { key: string; url: string; source: string; width: number; height: number; own: boolean; use: boolean };
-export type Config = { dev_login: boolean; modes: string[]; max_slides: number; max_photo_slides: number; photo_min?: [number, number]; daily_limit: number; slide_types: string[]; pro_message?: string; volume_choices?: string[]; volume_pro?: string };
+export type Config = { dev_login: boolean; modes: string[]; max_slides: number; max_photo_slides: number; photo_min?: [number, number]; daily_limit: number; slide_types: string[]; pro_message?: string; volume_choices?: string[]; volume_pro?: string; usage_choices?: string[] };
 export type Me = { user_id: number; is_dev: boolean; is_guest?: boolean; name?: string; used_today: number; daily_limit: number };
 export type Preset = { number: number; preview: string };
 export class ApiError extends Error {

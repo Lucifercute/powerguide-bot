@@ -28,6 +28,8 @@ groups:
       - key: usage
         text: "Как будет использоваться презентация (выступление, рассылка, всё вместе)?"
         brief: "Как используется"
+        # Answered by a button (chat and Mini App): «Только выступление» / «Рассылка» / «И выступление, и рассылка».
+        # Mailing or both: the corridor for reading (prompts/universal, details in small print).
       - key: viewers
         text: "Сколько будет зрителей?"
         brief: "Зрителей"

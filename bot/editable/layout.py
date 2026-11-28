@@ -3,6 +3,8 @@ import json
 
 # Smallest readable size on a 1600 px wide slide (scaled for other canvases).
 MIN_FONT_PX = 20
+# Details (the lower floor of a presentation for reading, block data-tier="2"): 10 pt in PowerPoint.
+MIN_DETAIL_FONT_PX = 17
 EXEMPT = {'cover', 'closing'}
 
 
@@ -47,7 +49,7 @@ def slide_issues(result) -> dict:
                 + '. Держи весь текст в зоне контента паспорта; поля слайда — padding у &, а не позиционирование.')
     for row in result.get('smallText', []):
         if row['items']:
-            add(row['slide'], f'Кегль ниже минимума {MIN_FONT_PX} px: '
+            add(row['slide'], f'Кегль ниже минимума ({MIN_FONT_PX} px; у деталей data-tier="2" — {MIN_DETAIL_FONT_PX} px): '
                 + json.dumps(row['items'][:6], ensure_ascii=False) + '. Подними кегль, при нехватке места — '
                 'перестрой композицию или сократи отступы.')
     for row in result.get('brokenWords', []):

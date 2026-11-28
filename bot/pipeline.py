@@ -9,7 +9,7 @@ from google.genai import types
 from pydantic import BaseModel, TypeAdapter, ValidationError
 
 from bot.llm import Image, ImageLLM, LLMError, TextLLM
-from bot.plan import keep_slides, normalize_plan, picture_slides, plan_slides, title_slide
+from bot.plan import PICTURE_MAX_WORDS, PICTURE_MAX_WORDS_READING, keep_slides, normalize_plan, picture_slides, plan_slides, title_slide
 from bot.questions import Survey
 from bot.search import SearchResult, WebSearch
 from bot.sources import SourceFile
@@ -154,6 +154,48 @@ def volume_choice(answer: str | None) -> str | None:
     if not numbers or not 1 <= max(numbers) <= MAX_SLIDES:
         return None
     return VOLUME_CHOICES[0] if max(numbers) <= 4 else VOLUME_CHOICES[1]
+
+
+# How the presentation is used, chosen by a button (28.11.2026). «Рассылка» and «И выступление, и
+# рассылка» take the corridor for reading: prompts from prompts/universal (text in two floors, details
+# in small print) and the passport addition style_html_details.md. No answer: for a talk, as before.
+USAGE_KEY = "audience.usage"
+USAGE_CHOICES = ("Только выступление", "Рассылка", "И выступление, и рассылка")
+UNIVERSAL_DIR = "universal"
+
+
+def usage_choice(answer: str | None) -> str | None:
+    """The usage button an answer means: the button's text, or words about a talk and/or mailing
+    («для выступления», «рассылка и показ», «всё вместе»). None if it cannot be told."""
+    text = (answer or "").strip().lower().replace("ё", "е")
+    for choice in USAGE_CHOICES:
+        if text == choice.lower():
+            return choice
+    talk = bool(re.search(r"выступ|доклад|показ|презентовать|на экране|в зале|конференц", text))
+    mail = bool(re.search(r"рассыл|отправ|почт|читат|прочт|самостоятельн|без докладчик|раздат", text))
+    if (talk and mail) or re.search(r"вс[её] вместе|оба|универсальн|на все случаи|и то,? и другое", text):
+        return USAGE_CHOICES[2]
+    if mail:
+        return USAGE_CHOICES[1]
+    if talk:
+        return USAGE_CHOICES[0]
+    return None
+
+
+def for_reading(answers: dict[str, str] | None) -> bool:
+    """The presentation is also read on a computer: the corridor with details in small print."""
+    return usage_choice((answers or {}).get(USAGE_KEY)) in USAGE_CHOICES[1:]
+
+
+def prompt_dir(prompts_dir: Path, answers: dict[str, str] | None) -> Path:
+    """The prompts of the presentation's corridor: prompts/universal for reading; a prompt missing
+    there is taken from prompts/."""
+    return prompts_dir / UNIVERSAL_DIR if for_reading(answers) else prompts_dir
+
+
+def load_corridor_prompt(prompts_dir: Path, name: str, answers: dict[str, str] | None) -> str:
+    folder = prompt_dir(prompts_dir, answers)
+    return load_prompt(folder if (folder / f"{name}.md").is_file() else prompts_dir, name)
 
 
 def slide_limit_note(answers: dict[str, str]) -> str:
@@ -332,19 +374,19 @@ def valid_placements(placements, slides, pictures) -> list[PicturePlacement]:
 PLACE_ON_TITLE = "Самое подходящее изображение из материалов — на титульном слайде"
 
 
-def picture_slides_note(plan: str) -> str:
+def picture_slides_note(plan: str, max_words: int = PICTURE_MAX_WORDS) -> str:
     """Added by the code to prompt 03-3: the slides a picture may go on (see plan.picture_slides)."""
-    listed = ", ".join(map(str, picture_slides(plan))) or "нет"
+    listed = ", ".join(map(str, picture_slides(plan, max_words))) or "нет"
     return (f"\n\nСЛАЙДЫ, НА КОТОРЫЕ МОЖНО СТАВИТЬ ИЗОБРАЖЕНИЯ: {listed}. На остальных будет насыщенная "
             "инфографика — изображения туда не ставь. Если какое-то изображение уместно в презентации, "
             "хотя бы одно поставь на один из этих слайдов (например, на титульный).")
 
 
-def restrict_placements(placements, plan: str) -> list[PicturePlacement]:
+def restrict_placements(placements, plan: str, max_words: int = PICTURE_MAX_WORDS) -> list[PicturePlacement]:
     """Only the placements on slides a picture may go on. If the model placed pictures, but none of
     them there, the first one goes on the title slide: a presentation keeps at least one picture
     the model found fitting."""
-    allowed = set(picture_slides(plan))
+    allowed = set(picture_slides(plan, max_words))
     kept = [p for p in placements if p.slide in allowed]
     title = title_slide(plan)
     if not kept and placements and title is not None:
@@ -454,7 +496,7 @@ class Pipeline:
     ) -> tuple[str, str]:
         """Return (result, model). Raises LLMError if every model failed."""
         files = await self._file_parts(sources) if step is DATA else None
-        template = load_prompt(self.prompts_dir, step.prompt)
+        template = load_corridor_prompt(self.prompts_dir, step.prompt, answers)
         file_comments = [
             f"Файл №{i} «{file.name}»: {file.comment}"
             for i, file in enumerate(sources, start=1) if file.comment
@@ -472,7 +514,7 @@ class Pipeline:
                 log.warning("Plan format fixed by the code (%d): %s", len(fixes), "; ".join(fixes))
         return result, model
 
-    async def place_pictures(self, plan: str, pictures) -> list[PicturePlacement]:
+    async def place_pictures(self, plan: str, pictures, max_words: int = PICTURE_MAX_WORDS) -> list[PicturePlacement]:
         """Prompt 03-3: which source pictures go on which plan slides. The model looks at a small
         copy of each picture. No prompt file or a failed request: no placements."""
         try:
@@ -483,7 +525,7 @@ class Pipeline:
         # "u…": added by the user on step 1, "p…": taken out of the source files.
         listing = "\n".join(f"{p.id}: {p.width}×{p.height} px, "
                             + ("добавлено заказчиком" if p.id.startswith("u") else f"из «{p.source}»") for p in pictures)
-        parts = [f"{template}\n\nПОСЛАЙДОВЫЙ ПЛАН\n\n{plan}\n\nИЗОБРАЖЕНИЯ ИЗ МАТЕРИАЛОВ\n\n{listing}{picture_slides_note(plan)}"]
+        parts = [f"{template}\n\nПОСЛАЙДОВЫЙ ПЛАН\n\n{plan}\n\nИЗОБРАЖЕНИЯ ИЗ МАТЕРИАЛОВ\n\n{listing}{picture_slides_note(plan, max_words)}"]
         for p in pictures:
             parts += [f"Изображение {p.id}:", types.Part.from_bytes(data=_preview(p.path), mime_type="image/jpeg")]
         text, model = await self.llm.generate(parts, config=types.GenerateContentConfig(
@@ -542,7 +584,7 @@ class Pipeline:
         """Prompt 03-2: the plan checked against the ТЗ and the data structure and corrected.
         On any failure the plan of 03-1 is kept: the check only improves it."""
         try:
-            template = load_prompt(self.prompts_dir, PLAN_CHECK_PROMPT)
+            template = load_corridor_prompt(self.prompts_dir, PLAN_CHECK_PROMPT, answers)
             checked, model = await self.llm.generate(
                 f"{template}\n\n"
                 f"ТЕХНИЧЕСКОЕ ЗАДАНИЕ НА ПРЕЗЕНТАЦИЮ\n\n{artifacts[TZ.kind]}\n\n"

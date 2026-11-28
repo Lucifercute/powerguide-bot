@@ -23,6 +23,7 @@ from bot.pipeline import (
     BACKGROUND, BACKGROUND_ALT, BACKGROUND_ACCEPTED, BACKGROUND_CHOICE,
     BACKGROUND_ATTEMPT, BACKGROUND_COMMENT, RATIO_ANSWER_KEY, SKIPPED_ANSWER,
     user_image_kind, slide_kind, VOLUME_CHOICES, VOLUME_KEY, VOLUME_PRO, volume_choice,
+    USAGE_CHOICES, USAGE_KEY, usage_choice,
     SOURCE_PICTURES, SOURCE_PICTURES_HIDDEN, SOURCE_PICTURES_OFF, OWN_PICTURES, MAX_OWN_PICTURES,
 )
 from bot.source_images import for_slide
@@ -194,7 +195,7 @@ def create_app(settings: WebSettings | None = None):
         return {'dev_login': settings.dev_auth and is_loopback(request),
                 'modes': [m for m, enabled in [('standard', settings.standard_enabled), ('editable', settings.editable_enabled)] if enabled],
                 'max_slides': MAX_SLIDES, 'max_photo_slides': MAX_PHOTO_SLIDES, 'photo_min': [PHOTO_MIN_WIDTH, PHOTO_MIN_HEIGHT], 'daily_limit': settings.daily_limit, 'slide_types': list(SLIDE_TYPES),
-                'pro_message': PRO_STUB, 'volume_choices': list(VOLUME_CHOICES), 'volume_pro': VOLUME_PRO}
+                'pro_message': PRO_STUB, 'volume_choices': list(VOLUME_CHOICES), 'volume_pro': VOLUME_PRO, 'usage_choices': list(USAGE_CHOICES)}
 
     @app.post('/api/v1/auth/telegram')
     async def login(body: Login, request: Request):
@@ -422,8 +423,9 @@ def create_app(settings: WebSettings | None = None):
                     volume = volume_choice(body.answers.get(VOLUME_KEY))
                     if volume is None:
                         raise ValueError('Выберите объём презентации')
+                    usage = usage_choice(body.answers.get(USAGE_KEY)) or USAGE_CHOICES[0]  # no answer: for a talk
                     for q in questions:
-                        answer = volume if q.key == VOLUME_KEY else body.answers.get(q.key,'').strip() or SKIPPED_ANSWER
+                        answer = volume if q.key == VOLUME_KEY else usage if q.key == USAGE_KEY else body.answers.get(q.key,'').strip() or SKIPPED_ANSWER
                         await db.save_answer(sid, q.key, q.text, answer)
                     await db.save_artifact(sid, SURVEY_CONFIRMED, '', 'user')
                     await queue('plan')

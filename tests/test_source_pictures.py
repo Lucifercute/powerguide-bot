@@ -128,7 +128,7 @@ class PlacementTests(unittest.IsolatedAsyncioTestCase):
             await db.save_artifact(sid, user_image_kind(3), own.to_json(), 'user')
             calls = []
 
-            async def place_pictures(text, pictures):
+            async def place_pictures(text, pictures, **_):
                 calls.append([p.id for p in pictures])
                 by_source = {p.source: p.id for p in pictures}
                 return [PicturePlacement(slide=1, picture=by_source['a.jpg'], fit='cover', reason='вид объекта'),

@@ -33,3 +33,12 @@ def load(directory: Path) -> PromptSet:
     values.update({key: (directory / name).read_text(encoding="utf-8")
                    for key, name in OPTIONAL.items() if (directory / name).is_file()})
     return PromptSet(**values)
+
+def with_overrides(base: PromptSet, directory: Path) -> PromptSet:
+    """The prompts of `base` with the files present in `directory` instead (a corridor's prompts)."""
+    values = dict(vars(base))
+    for key, name in {**FILES, **OPTIONAL}.items():
+        path = directory / name
+        if path.is_file() and path.read_text(encoding="utf-8").strip():
+            values[key] = path.read_text(encoding="utf-8")
+    return PromptSet(**values)

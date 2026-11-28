@@ -54,6 +54,8 @@ from bot.pipeline import (
     STYLE_REF,
     SURVEY_CONFIRMED,
     TZ,
+    USAGE_CHOICES,
+    USAGE_KEY,
     VOLUME_CHOICES,
     VOLUME_KEY,
     VOLUME_PRO,
@@ -61,6 +63,7 @@ from bot.pipeline import (
     Pipeline,
     search_declined,
     user_image_kind,
+    usage_choice,
     volume_choice,
 )
 from bot.plan import (
@@ -111,6 +114,7 @@ SURVEY_EDIT = "survey_edit"
 SURVEY_SHOW = "survey_show"
 SKIP_QUESTION_PREFIX = "skip_question:"  # + question key: «Пропустить / Не знаю» under a question
 EDIT_QUESTION_PREFIX = "edit_question:"  # + question key: re-ask this question from the summary
+USAGE_PREFIX = "usage:"  # + 0/1/2: a usage button (USAGE_CHOICES)
 VOLUME_PREFIX = "volume:"  # + 0/1: a volume button (VOLUME_CHOICES); + "pro": «Больше 6 — Pro-версия»
 BRIEF_TITLE = "Проверьте бриф на презентацию"
 STYLE_REF_SKIP = "style_ref_skip"
@@ -166,6 +170,12 @@ def volume_keyboard() -> InlineKeyboardMarkup:
         [InlineKeyboardButton(text=text, callback_data=f"{VOLUME_PREFIX}{i}") for i, text in enumerate(VOLUME_CHOICES)],
         [InlineKeyboardButton(text=VOLUME_PRO, callback_data=f"{VOLUME_PREFIX}pro")],
     ])
+
+
+def usage_keyboard(question: Question) -> InlineKeyboardMarkup:
+    """How the presentation is used: a button (it chooses the corridor of the prompts) or skip (a talk)."""
+    rows = [[InlineKeyboardButton(text=text, callback_data=f"{USAGE_PREFIX}{i}")] for i, text in enumerate(USAGE_CHOICES)]
+    return InlineKeyboardMarkup(inline_keyboard=rows + skip_keyboard(question).inline_keyboard)
 
 
 def edit_question_keyboard(questions: list[Question]) -> InlineKeyboardMarkup:
@@ -405,7 +415,7 @@ async def ask_next_question(message: Message, db: Database, bank: QuestionBank, 
         await show_summary(message, db, bank, session_id)
         return
     number, q = current
-    keyboard = volume_keyboard() if q.key == VOLUME_KEY else skip_keyboard(q)
+    keyboard = volume_keyboard() if q.key == VOLUME_KEY else usage_keyboard(q) if q.key == USAGE_KEY else skip_keyboard(q)
     await message.answer(f"<b>Вопрос {number}/{len(questions)}</b>\n{escape(q.text)}", reply_markup=keyboard)
 
 
@@ -1276,6 +1286,25 @@ async def on_skip_question(callback: CallbackQuery, db: Database, bank: Question
     await ask_next_question(callback.message, db, bank, session_id)
 
 
+@router.callback_query(F.data.startswith(USAGE_PREFIX))
+async def on_usage(callback: CallbackQuery, db: Database, bank: QuestionBank) -> None:
+    """A usage button: for a talk, for mailing, or both."""
+    await ack(callback)
+    session_id = await db.get_active_session(callback.from_user.id)
+    current = await current_question(db, bank.load(), session_id) if session_id is not None else None
+    if current is None or current[1].key != USAGE_KEY:  # an old question's button
+        await callback.message.answer("Этот вопрос уже неактуален.")
+        return
+    value = callback.data.removeprefix(USAGE_PREFIX)
+    if value not in ("0", "1", "2"):
+        return
+    await callback.message.edit_reply_markup(reply_markup=None)
+    choice = USAGE_CHOICES[int(value)]
+    await db.save_answer(session_id, USAGE_KEY, current[1].text, choice)
+    await callback.message.answer(f"Использование: {choice}.")
+    await ask_next_question(callback.message, db, bank, session_id)
+
+
 @router.callback_query(F.data.startswith(VOLUME_PREFIX))
 async def on_volume(callback: CallbackQuery, db: Database, bank: QuestionBank) -> None:
     """A volume button. «Больше 6 — Pro-версия» answers with the Pro stub and leaves the question open."""
@@ -1812,6 +1841,12 @@ async def on_answer(
         choice = volume_choice(answer)
         if choice is None:
             await message.answer("Выберите объём кнопкой:", reply_markup=volume_keyboard())
+            return
+        answer = choice
+    if q.key == USAGE_KEY:  # a button's text or clear words; otherwise the buttons again
+        choice = usage_choice(answer)
+        if choice is None:
+            await message.answer("Выберите кнопкой, как будет использоваться презентация:", reply_markup=usage_keyboard(q))
             return
         answer = choice
     await db.save_answer(session_id, q.key, q.text, answer)

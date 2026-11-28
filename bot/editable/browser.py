@@ -13,7 +13,7 @@ import aiohttp
 from lxml import etree
 from pptx import Presentation
 from .composition import composition_issues
-from .layout import MIN_FONT_PX, layout_issues, slide_issues
+from .layout import MIN_DETAIL_FONT_PX, MIN_FONT_PX, layout_issues, slide_issues
 
 
 def chrome_path():
@@ -101,8 +101,8 @@ async def render(source: Path, output: Path, count: int, width: int, height: int
                             await asyncio.sleep(.1)
                     result = await cdp.evaluate('''(async()=>{
                       if([...document.images].some(i=>!i.complete||!i.naturalWidth))throw Error('Broken image');
-                      const cfg=POWERGUIDE_EXPORT_CONFIG, minFont=''' + str(MIN_FONT_PX) + '''*cfg.width/1600;
-                      const scene=await PowerGuidePptx.collectSlides({minFont});
+                      const cfg=POWERGUIDE_EXPORT_CONFIG, minFont=''' + str(MIN_FONT_PX) + '''*cfg.width/1600, minDetailFont=''' + str(MIN_DETAIL_FONT_PX) + '''*cfg.width/1600;
+                      const scene=await PowerGuidePptx.collectSlides({minFont,minDetailFont});
                       const result=PowerGuidePptx.buildPptx(scene,POWERGUIDE_PPTX_TEMPLATE);
                       let binary='';for(let i=0;i<result.bytes.length;i+=32768)binary+=String.fromCharCode(...result.bytes.subarray(i,i+32768));
                       return {pptx:btoa(binary),counters:result.counters,
@@ -113,7 +113,7 @@ async def render(source: Path, output: Path, count: int, width: int, height: int
                         // Text inside the slide but closer than 3 % of the width to its edge: no margin.
                         edgeText:scene.map((s,i)=>({slide:i+1,items:s.objects.filter(o=>{if(o.type!=='text')return false;const m=cfg.width*.03;
                           return o.x+o.w>0&&o.x<cfg.width&&o.y+o.h>0&&o.y<cfg.height&&(o.x<m||o.y<m*.6||o.x+o.w>cfg.width-m||o.y+o.h>cfg.height-m*.6);}).map(o=>o.text.slice(0,40))})),
-                        smallText:scene.map((s,i)=>({slide:i+1,items:s.objects.filter(o=>o.type==='text'&&o.fontSize<minFont-.5).map(o=>[o.text.slice(0,40),Math.round(o.fontSize)])})),
+                        smallText:scene.map((s,i)=>({slide:i+1,items:s.objects.filter(o=>o.type==='text'&&o.fontSize<(o.tier===2?minDetailFont:minFont)-.5).map(o=>[o.text.slice(0,40),Math.round(o.fontSize)])})),
                         brokenWords:scene.map((s,i)=>({slide:i+1,items:s.objects.filter(o=>o.type==='text'&&o.broken).map(o=>o.text.slice(0,60))})),
                         wordFit:scene.map((s,i)=>({slide:i+1,...s.fit})),
                         collisions:scene.map((s,i)=>({slide:i+1,...s.collisions})),

@@ -357,10 +357,11 @@ def keep_slides(plan: str, count: int) -> str:
 # (decision 28.11.2026; on the plans of sessions 9–14 every slide with 5 points and a picture came
 # out cramped or with remarks). The user may still put a picture on any slide by hand.
 PICTURE_MAX_POINTS, PICTURE_MAX_WORDS = 4, 45
+PICTURE_MAX_WORDS_READING = 70  # a presentation also read on a computer: main points and «Детали:»
 _ALWAYS_PICTURE = ("титульный", "текст + иллюстрация")
 
 
-def picture_slides(plan: str) -> list[int]:
+def picture_slides(plan: str, max_words: int = PICTURE_MAX_WORDS) -> list[int]:
     """Plan slides a picture from the sources may be put on by the model: the title, «текст +
     иллюстрация» and a short «текст» (at most PICTURE_MAX_POINTS lines and PICTURE_MAX_WORDS words).
     Not a table, chart, scheme or photo slide: they are infographics or a picture already."""
@@ -370,8 +371,9 @@ def picture_slides(plan: str) -> list[int]:
         if fields.type in _ALWAYS_PICTURE:
             allowed.append(number)
         elif fields.type in ("текст", ""):
-            points = [line for line in fields.content.splitlines() if line.strip()]
-            if len(points) <= PICTURE_MAX_POINTS and len(re.findall(r"\w+", fields.content)) <= PICTURE_MAX_WORDS:
+            points = [line for line in fields.content.splitlines()  # «Детали:» lines are no points
+                      if line.strip() and not line.strip().lower().startswith("детали:")]
+            if len(points) <= PICTURE_MAX_POINTS and len(re.findall(r"\w+", fields.content)) <= max_words:
                 allowed.append(number)
     return allowed
 

@@ -328,7 +328,7 @@ function textObjects(node,root){
   line.text+=node.textContent[i];line.right=Math.max(line.right,r.right);
  }
  const font=c.fontFamily.split(',')[0].replace(/["']/g,'');
- const base={type:'text',fontSize:parseFloat(c.fontSize)*fontScale,font:/system|-apple|BlinkMac/i.test(font)?'Arial':font,bold:parseInt(c.fontWeight)>=600,italic:c.fontStyle==='italic',color:svgMatrix?(color(c.fill)||color(c.color)):color(c.color),spacing:parseFloat(c.letterSpacing)||0};
+ const base={type:'text',fontSize:parseFloat(c.fontSize)*fontScale,font:/system|-apple|BlinkMac/i.test(font)?'Arial':font,bold:parseInt(c.fontWeight)>=600,italic:c.fontStyle==='italic',color:svgMatrix?(color(c.fill)||color(c.color)):color(c.color),spacing:parseFloat(c.letterSpacing)||0,tier:el.closest('[data-tier="2"]')?2:1};
  const cased=s=>c.textTransform==='uppercase'?s.toUpperCase():c.textTransform==='lowercase'?s.toLowerCase():s;
  const kept=lines.filter(l=>l.text.trim()).map(l=>({...l,text:cased(l.text.replace(/\s+/g,' '))}));
  const align=/center/.test(c.textAlign)?'ctr':/right|end/.test(c.textAlign)?'r':'l';
@@ -425,7 +425,7 @@ function widestWord(el){
  }
  return [width,word];
 }
-function fitWords(slide,minFont){
+function fitWords(slide,minFont,minDetail=minFont){
  const fitted=[],failed=[];
  const holders=Array.from(slide.querySelectorAll('*')).filter(el=>!el.closest('svg')&&Array.from(el.childNodes).some(n=>n.nodeType===3&&n.textContent.trim()));
  for(const el of holders){
@@ -437,7 +437,7 @@ function fitWords(slide,minFont){
   if(box!==slide&&parent&&/flex|grid/.test(getComputedStyle(parent).display))avail=Math.min(avail,contentWidth(parent));
   if(avail<=0)continue;
   let [w,word]=widestWord(el);if(w<=avail+.5)continue; // shrink-to-fit boxes are exactly as wide as their text
-  const original=parseFloat(c.fontSize),floor=Math.max(minFont,original*.75);let size=original;
+  const original=parseFloat(c.fontSize),floor=Math.max(el.closest('[data-tier="2"]')?minDetail:minFont,original*.75);let size=original;
   for(let i=0;i<4&&w*FIT_MARGIN>avail&&size>floor+.1;i++){
    size=Math.max(floor,size*avail/(w*FIT_MARGIN));el.style.setProperty('font-size',size.toFixed(2)+'px','important');
    [w]=widestWord(el);
@@ -560,7 +560,7 @@ async function collectSlides(options={}){
   s.textContent='section.slide,section.slide *{overflow-wrap:normal!important;word-wrap:normal!important;word-break:normal!important;hyphens:manual!important}';
   document.head.appendChild(s);
  }
- const minFont=options.minFont??20*W/1600;
+ const minFont=options.minFont??20*W/1600,minDetail=options.minDetailFont??minFont;
  await document.fonts.ready;
  await Promise.all(Array.from(document.images).map(i=>i.decode().catch(()=>{})));
  const slides=Array.from(document.querySelectorAll('section.slide')),viewport=document.getElementById('presentation-viewport');
@@ -573,7 +573,7 @@ async function collectSlides(options={}){
   for(const slide of slides)slide.style.cssText+=`;display:${slideDisplay}!important;width:${W}px!important;height:${H}px!important;transform:none!important;flex-shrink:0!important;`;
   const results=[];
   for(const slide of slides){
-   const userPhotos=measureUserPhotos(slide),fit=fitWords(slide,minFont),collisions=measureCollisions(slide);
+   const userPhotos=measureUserPhotos(slide),fit=fitWords(slide,minFont,minDetail),collisions=measureCollisions(slide);
    const root=slide.getBoundingClientRect(),objects=[];
    const bg=getComputedStyle(slide).backgroundImage;
    const raster=bg.match(/^url\(["']?(data:image\/[^;]+;base64,[A-Za-z0-9+/=]+)["']?\)$/);

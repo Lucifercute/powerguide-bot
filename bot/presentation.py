@@ -20,6 +20,7 @@ from bot.pipeline import (
     RESEARCH_ANSWER_KEY, search_declined, BACKGROUND_FIELDS, STYLE_REF, BACKGROUND,
     BACKGROUND_ALT, BACKGROUND_ALT_FIELDS, BACKGROUND_ATTEMPT, BACKGROUND_COMMENT,
     ATTEMPT_EDIT, BackgroundFields, MAX_SLIDES, VOLUME_KEY, volume_choice, restrict_placements,
+    PICTURE_MAX_WORDS, PICTURE_MAX_WORDS_READING, for_reading, USAGE_KEY, usage_choice,
 )
 from bot.runtime import load_image, save_image, session_ratio
 
@@ -39,6 +40,9 @@ def volume_found(found: dict[str, str]) -> dict[str, str]:
     if VOLUME_KEY in found:
         choice = volume_choice(found[VOLUME_KEY])
         found = {k: v for k, v in found.items() if k != VOLUME_KEY} | ({VOLUME_KEY: choice} if choice else {})
+    if USAGE_KEY in found:  # the usage too: a button's text, or the user is asked
+        choice = usage_choice(found[USAGE_KEY])
+        found = {k: v for k, v in found.items() if k != USAGE_KEY} | ({USAGE_KEY: choice} if choice else {})
     return found
 
 
@@ -206,13 +210,14 @@ async def place_source_pictures(db, pipeline, sid, progress):
     pictures = [p for p in pool(artifacts)
                 if not (p.key and p.key in off)][:MAX_PICTURES]
     placements = []
+    max_words = PICTURE_MAX_WORDS_READING if for_reading(await db.get_answers(sid)) else PICTURE_MAX_WORDS
     if pictures:
         await progress('Подбираю изображения из материалов…')
         try:
-            placements = await pipeline.place_pictures(artifacts[PLAN.kind], pictures)
+            placements = await pipeline.place_pictures(artifacts[PLAN.kind], pictures, max_words=max_words)
         except LLMError as e:
             logging.getLogger(__name__).warning('Source pictures not placed in session %s: %s', sid, e)
-        placements = restrict_placements(placements, artifacts[PLAN.kind])
+        placements = restrict_placements(placements, artifacts[PLAN.kind], max_words)
     by_id = {p.id: p for p in pictures}
     for p in placements:
         if user_image_kind(p.slide) in artifacts:  # the user's own picture stays

@@ -385,7 +385,7 @@ class MiniAppTests(unittest.IsolatedAsyncioTestCase):
         p=await self.command(p,'delete_source',source_position=3)  # pictures taken out again, the choice kept
         self.assertEqual([(x['source'],x['use']) for x in p['pictures'] if not x['own']],[('a.png',False),('b.png',True)])
         seen=[]
-        async def place_pictures(plan,pictures):
+        async def place_pictures(plan,pictures, **_):
             seen.extend(x.source for x in pictures)
             return [PicturePlacement(slide=1,picture=next(x.id for x in pictures if x.source=='b.png'),fit='whole',reason='схема процесса')]
         self.pipeline.place_pictures=place_pictures

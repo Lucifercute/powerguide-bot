@@ -176,7 +176,7 @@ function App() {
             <fieldset className="workspace" disabled={working || project.busy}>
               {project.origin === 'chat' && project.status === 'in_progress' ? <section className="card empty"><h2>Продолжите в чате бота</h2><p>Эта презентация начата в Telegram-чате. Здесь появятся её готовые результаты.</p><button className="secondary" onClick={() => void create()}>Создать новую в приложении</button></section> : <>
                 {project.stage === 'sources' && <Sources key={project.id} project={project} command={command} upload={upload}/>}
-                {project.stage === 'survey' && <Survey key={project.id+':survey'} project={project} command={command} volume={{choices: config?.volume_choices ?? VOLUME_CHOICES, pro: config?.volume_pro ?? 'Больше 6 — Pro-версия'}} proMessage={config?.pro_message ?? PRO_MESSAGE}/>}
+                {project.stage === 'survey' && <Survey key={project.id+':survey'} project={project} command={command} volume={{choices: config?.volume_choices ?? VOLUME_CHOICES, pro: config?.volume_pro ?? 'Больше 6 — Pro-версия'}} usage={config?.usage_choices ?? USAGE_CHOICES} proMessage={config?.pro_message ?? PRO_MESSAGE}/>}
                 {project.stage === 'plan' && <Plan project={project} command={command} upload={upload} slideTypes={config?.slide_types ?? []} limits={{slides: config?.max_slides ?? 6, photos: config?.max_photo_slides ?? 2, photoMin: config?.photo_min ?? [1280, 720]}} proMessage={config?.pro_message ?? PRO_MESSAGE}/>}
                 {project.stage === 'style' && <section className="card form-card"><span className="eyebrow">ШАГ 4 / ДИЗАЙН</span><h2>Выберите настроение</h2><p>Готовый стиль задаст оформление всех слайдов. Или загрузите свой референс.</p>
                   <div className="preset-grid">{presets.map(p => <button key={p.number} className="preset" onClick={() => void command('select_style',{preset:p.number})}><img src={p.preview} alt={`Пример оформления стиля ${p.number}`}/><span>Стиль {p.number} →</span></button>)}</div>
@@ -291,14 +291,14 @@ function Pictures({project,command,upload}: Props & Upload) {
   </section>;
 }
 const usageKey = 'audience.usage';
-const otherUsage = 'другое';
+// How the presentation is used — a button (the server sends the same texts); it chooses the prompts' corridor.
+const USAGE_CHOICES = ['Только выступление', 'Рассылка', 'И выступление, и рассылка'];
 
 const volumeKey = 'audience.volume';
 // The volume is chosen by a button (the server sends the same texts); more slides is the Pro version.
 const VOLUME_CHOICES = ['3–4 слайда', '5–6 слайдов'];
 function surveyChoices(): Record<string, {label?: string; options: string[]}> {
   return {
-    [usageKey]: {label: 'Как будет использоваться презентация?', options: ['выступление', 'рассылка', 'все вместе', otherUsage]},
     'audience.viewers': {options: ['1', 'до 5', 'до 20', 'до 100', 'больше 100', 'не знаю']},
     'source.task': {label: 'Что нужно сделать?', options: ['Разработать презентацию с нуля', 'Переработать существующую презентацию']},
     'source.research': {options: ['да', 'нет']},
@@ -312,13 +312,11 @@ function normalizeSurveyChoice(key: string, answer: string, options: string[]): 
   if (exact) return exact;
   if (!value || value === 'не указано') return '';
 
-  if (key === usageKey) {
-    const speaking = /выступлен/.test(value);
-    const mailing = /рассылк/.test(value);
-    if (speaking && mailing && /(?:выступлен\S*\s+и\s+рассылк|рассылк\S*\s+и\s+выступлен)/.test(value)) return 'все вместе';
-    if (/^(?:для )?выступлен(?:ие|ия)$/.test(value)) return 'выступление';
-    if (/^(?:для )?рассылк[аиу]$/.test(value)) return 'рассылка';
-    return otherUsage;
+  if (key === usageKey) {  // as the server reads it (usage_choice)
+    const talk = /выступ|доклад|показ|презентовать|на экране|в зале|конференц/.test(value);
+    const mail = /рассыл|отправ|почт|читат|прочт|самостоятельн|без докладчик|раздат/.test(value);
+    if ((talk && mail) || /вс[её] вместе|оба|универсальн|на все случаи|и то,? и другое/.test(value)) return options[2] ?? '';
+    return mail ? options[1] ?? '' : talk ? options[0] ?? '' : '';
   }
   if (key === 'audience.viewers') {
     if (/^(?:неизвестно|пока не знаю)$/.test(value)) return 'не знаю';
@@ -351,22 +349,15 @@ function normalizeSurveyChoice(key: string, answer: string, options: string[]): 
   return '';
 }
 
-function Survey({project,command,volume,proMessage}: Props & {volume: {choices: string[]; pro: string}; proMessage: string}) {
+function Survey({project,command,volume,usage,proMessage}: Props & {volume: {choices: string[]; pro: string}; usage: string[]; proMessage: string}) {
   const choices = surveyChoices();
   const [pro, setPro] = useState(false);
   const [answers, setAnswers] = useState<Record<string, string>>(() => Object.fromEntries(project.questions.map(question => {
     const raw = project.answers[question.key] || '';
-    const choice = question.key === volumeKey ? {options: volume.choices} : choices[question.key];
+    const choice = question.key === volumeKey ? {options: volume.choices} : question.key === usageKey ? {options: usage} : choices[question.key];
     return [question.key, choice ? normalizeSurveyChoice(question.key, raw, choice.options) : raw === 'Не указано' ? '' : raw];
   })));
-  const [other, setOther] = useState(() => {
-    const raw = project.answers[usageKey]?.trim() || '';
-    return answers[usageKey] === otherUsage && raw.toLowerCase() !== otherUsage ? raw : '';
-  });
-  const needsOther = answers[usageKey] === otherUsage;
-  const confirm = () => void command('confirm_survey', {
-    answers: needsOther ? {...answers, [usageKey]: other.trim()} : answers,
-  });
+  const confirm = () => void command('confirm_survey', {answers});
   return <section className="card form-card">
     <span className="eyebrow">ШАГ 2 / БРИФ</span><h2>Проверьте бриф на презентацию</h2>
     <p>Мы собрали бриф из вашего описания и материалов. Дополните или исправьте его. Поля можно оставить пустыми — кроме объёма.</p>
@@ -375,6 +366,14 @@ function Survey({project,command,volume,proMessage}: Props & {volume: {choices: 
       const value = answers[question.key] || '';
       const raw = project.answers[question.key]?.trim();
       const change = (text: string) => setAnswers(current => ({...current, [question.key]: text}));
+      if (question.key === usageKey) return <div key={question.key}>
+        <span className="field-label">{question.brief || question.text}</span>
+        <div className="opts" role="group" aria-label={question.text}>
+          {usage.map(option => <button type="button" key={option} className={'chip' + (value === option ? ' on' : '')} aria-pressed={value === option} onClick={() => change(value === option ? '' : option)}>{option}</button>)}
+        </div>
+        <p className="hint">Для рассылки слайды получат второй, мелкий уровень текста — детали для чтения на компьютере. Не выбрано — как для выступления.</p>
+        {!value && raw && raw.toLowerCase() !== 'не указано' && <p className="hint survey-previous-answer">Ранее найденный ответ: {raw}</p>}
+      </div>;
       if (question.key === volumeKey) return <div key={question.key}>
         <span className="field-label">{question.brief || question.text}</span>
         <div className="opts" role="group" aria-label={question.text}>
@@ -394,12 +393,9 @@ function Survey({project,command,volume,proMessage}: Props & {volume: {choices: 
           <textarea value={value} onChange={e => change(e.target.value)} maxLength={10000} rows={3} placeholder={question.text}/>}
         </label>
         {choice && !value && raw && raw.toLowerCase() !== 'не указано' && <p className="hint survey-previous-answer">Ранее найденный ответ: {raw}</p>}
-        {question.key === usageKey && needsOther && <label>Как именно будет использоваться презентация?
-          <textarea value={other} onChange={e => setOther(e.target.value)} maxLength={10000} rows={2}/>
-        </label>}
       </div>;
     })}</div>
-    <div className="form-actions"><button className="primary" disabled={(needsOther && !other.trim()) || !answers[volumeKey]} title={answers[volumeKey] ? undefined : 'Выберите объём'} onClick={confirm}>Всё верно — подготовить план →</button></div>
+    <div className="form-actions"><button className="primary" disabled={!answers[volumeKey]} title={answers[volumeKey] ? undefined : 'Выберите объём'} onClick={confirm}>Всё верно — подготовить план →</button></div>
   </section>;
 }
 type SlideDraft = { title: string; type: string; content: string };
