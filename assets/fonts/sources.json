@@ -220,5 +220,491 @@
     "file": "robotomono/RobotoMono[wght].ttf",
     "source": "https://raw.githubusercontent.com/google/fonts/main/ofl/robotomono/RobotoMono%5Bwght%5D.ttf",
     "sha256": "66a80e79d17e4c7cabd162e2916578a4cc08fd19eef6e2a643305eae9c567b2b"
+  },
+  {
+    "family": "ptserif",
+    "file": "ptserif/METADATA.pb",
+    "source": "https://raw.githubusercontent.com/google/fonts/main/ofl/ptserif/METADATA.pb",
+    "sha256": "b173b56702527b128dd173db3e70e8ff2420f92e7048ee7cb6ede34f20cd2aac"
+  },
+  {
+    "family": "ptserif",
+    "file": "ptserif/OFL.txt",
+    "source": "https://raw.githubusercontent.com/google/fonts/main/ofl/ptserif/OFL.txt",
+    "sha256": "ddf311c28ddf5a5ad9747649837346b67bed9d356789c3072bb27dbce49e514d"
+  },
+  {
+    "family": "ptserif",
+    "file": "ptserif/PT_Serif-Web-Bold.ttf",
+    "source": "https://raw.githubusercontent.com/google/fonts/main/ofl/ptserif/PT_Serif-Web-Bold.ttf",
+    "sha256": "038ba7336bd7ea14f12ad155bed51a4345cac5153275d521dec3ba04021c526e"
+  },
+  {
+    "family": "ptserif",
+    "file": "ptserif/PT_Serif-Web-Regular.ttf",
+    "source": "https://raw.githubusercontent.com/google/fonts/main/ofl/ptserif/PT_Serif-Web-Regular.ttf",
+    "sha256": "a4951fade06ff8f09b7673aa81ffb65a8cd409e24d3289a6dc670bc4dda2557a"
+  },
+  {
+    "family": "lora",
+    "file": "lora/Lora[wght].ttf",
+    "source": "https://raw.githubusercontent.com/google/fonts/main/ofl/lora/Lora%5Bwght%5D.ttf",
+    "sha256": "822a6621ccbe8d97d20ac88c1c41f5615c9c2c202eaa75f272cd452aac6475a7"
+  },
+  {
+    "family": "lora",
+    "file": "lora/METADATA.pb",
+    "source": "https://raw.githubusercontent.com/google/fonts/main/ofl/lora/METADATA.pb",
+    "sha256": "6d9e38cc8926e903359a1c4c358fd2e71864f422aae9550d0d9a2ae0c62ddb8d"
+  },
+  {
+    "family": "lora",
+    "file": "lora/OFL.txt",
+    "source": "https://raw.githubusercontent.com/google/fonts/main/ofl/lora/OFL.txt",
+    "sha256": "1d9a970809ac804b582a6ce7f0ebc4e7fefcbfd7ff6299cad35ee656a21be716"
+  },
+  {
+    "family": "merriweather",
+    "file": "merriweather/METADATA.pb",
+    "source": "https://raw.githubusercontent.com/google/fonts/main/ofl/merriweather/METADATA.pb",
+    "sha256": "50aa12ab94b75275eb90b6353dd3f9b187c101ce0a89071f5456c052490a4345"
+  },
+  {
+    "family": "merriweather",
+    "file": "merriweather/Merriweather[opsz,wdth,wght].ttf",
+    "source": "https://raw.githubusercontent.com/google/fonts/main/ofl/merriweather/Merriweather%5Bopsz%2Cwdth%2Cwght%5D.ttf",
+    "sha256": "d0ed0e359e396af7ad05e73dffd11a3a4c326ea0d0283c56bd9361cb2cc86a96"
+  },
+  {
+    "family": "merriweather",
+    "file": "merriweather/OFL.txt",
+    "source": "https://raw.githubusercontent.com/google/fonts/main/ofl/merriweather/OFL.txt",
+    "sha256": "715bd349bfa6116f99e351e1548321dcfa25b91df65502d22ca8d624557697d2"
+  },
+  {
+    "family": "playfairdisplay",
+    "file": "playfairdisplay/METADATA.pb",
+    "source": "https://raw.githubusercontent.com/google/fonts/main/ofl/playfairdisplay/METADATA.pb",
+    "sha256": "c517b3fff83a7fc2cf41648efccc298eb55ff4776677685d6b5753e8be1e4eef"
+  },
+  {
+    "family": "playfairdisplay",
+    "file": "playfairdisplay/OFL.txt",
+    "source": "https://raw.githubusercontent.com/google/fonts/main/ofl/playfairdisplay/OFL.txt",
+    "sha256": "566be814f8e96e93dfa16101331557eb6b5467e9e03f627c0910fe93ca12300e"
+  },
+  {
+    "family": "playfairdisplay",
+    "file": "playfairdisplay/PlayfairDisplay[wght].ttf",
+    "source": "https://raw.githubusercontent.com/google/fonts/main/ofl/playfairdisplay/PlayfairDisplay%5Bwght%5D.ttf",
+    "sha256": "c40f2293766a503bc70cce9e512ef844a4ccb7cbcde792fe2ea31d191917d8d6"
+  },
+  {
+    "family": "notoserif",
+    "file": "notoserif/METADATA.pb",
+    "source": "https://raw.githubusercontent.com/google/fonts/main/ofl/notoserif/METADATA.pb",
+    "sha256": "659cf6a2475eabfa3e3bbb92e3ed15c604e6fb035b3b1057d469cc88e67357bb"
+  },
+  {
+    "family": "notoserif",
+    "file": "notoserif/NotoSerif[wdth,wght].ttf",
+    "source": "https://raw.githubusercontent.com/google/fonts/main/ofl/notoserif/NotoSerif%5Bwdth%2Cwght%5D.ttf",
+    "sha256": "4d8e6761424656867019081a1a01336f3cb086982682698714054fc33f782713"
+  },
+  {
+    "family": "notoserif",
+    "file": "notoserif/OFL.txt",
+    "source": "https://raw.githubusercontent.com/google/fonts/main/ofl/notoserif/OFL.txt",
+    "sha256": "cee9892f9f0cc8fe882c9e9537ee6a89621d86ee7ceaf70b02e2b2b1c25c061a"
+  },
+  {
+    "family": "spectral",
+    "file": "spectral/METADATA.pb",
+    "source": "https://raw.githubusercontent.com/google/fonts/main/ofl/spectral/METADATA.pb",
+    "sha256": "e5801c5af1e0cad014ffd493e5f6e3d526db3e34f6ed3d20d840092068d5ad4f"
+  },
+  {
+    "family": "spectral",
+    "file": "spectral/OFL.txt",
+    "source": "https://raw.githubusercontent.com/google/fonts/main/ofl/spectral/OFL.txt",
+    "sha256": "501d6ceca8e552630fe3aa9442b9a818565680a1a2f79f3fb8c13d6f309a9e98"
+  },
+  {
+    "family": "spectral",
+    "file": "spectral/Spectral-Bold.ttf",
+    "source": "https://raw.githubusercontent.com/google/fonts/main/ofl/spectral/Spectral-Bold.ttf",
+    "sha256": "70ddb1ec6ae3b0b8d0c79231f670de786978f19baeba2130757526e407aebf9b"
+  },
+  {
+    "family": "spectral",
+    "file": "spectral/Spectral-Regular.ttf",
+    "source": "https://raw.githubusercontent.com/google/fonts/main/ofl/spectral/Spectral-Regular.ttf",
+    "sha256": "c89021dc20720c8d0dcf40b0b2f6e00c13665fa8041717f581396f51b8c78f5d"
+  },
+  {
+    "family": "robotocondensed",
+    "file": "robotocondensed/METADATA.pb",
+    "source": "https://raw.githubusercontent.com/google/fonts/main/ofl/robotocondensed/METADATA.pb",
+    "sha256": "2661545ea47047600f634d2b2485b9794758c1088b2dac15024ebc6c20fc1f47"
+  },
+  {
+    "family": "robotocondensed",
+    "file": "robotocondensed/OFL.txt",
+    "source": "https://raw.githubusercontent.com/google/fonts/main/ofl/robotocondensed/OFL.txt",
+    "sha256": "0e4cc6ece88573545be2ed25835363662a6182ba4a4c1b5c8feda52add30e8a6"
+  },
+  {
+    "family": "robotocondensed",
+    "file": "robotocondensed/RobotoCondensed[wght].ttf",
+    "source": "https://raw.githubusercontent.com/google/fonts/main/ofl/robotocondensed/RobotoCondensed%5Bwght%5D.ttf",
+    "sha256": "dace262afcee68a5276f200d8026c57221735c0118ab5fda8c2c0d3dc409a8d0"
+  },
+  {
+    "family": "ptsansnarrow",
+    "file": "ptsansnarrow/METADATA.pb",
+    "source": "https://raw.githubusercontent.com/google/fonts/main/ofl/ptsansnarrow/METADATA.pb",
+    "sha256": "247286e90c363dc76ae910088e001c3d132015f717668cb5aa1e7ca1c055ce82"
+  },
+  {
+    "family": "ptsansnarrow",
+    "file": "ptsansnarrow/OFL.txt",
+    "source": "https://raw.githubusercontent.com/google/fonts/main/ofl/ptsansnarrow/OFL.txt",
+    "sha256": "2758cf7a872827f39661cf8cc24188113c030447aefb5ca7145993650076ca8c"
+  },
+  {
+    "family": "ptsansnarrow",
+    "file": "ptsansnarrow/PT_Sans-Narrow-Web-Bold.ttf",
+    "source": "https://raw.githubusercontent.com/google/fonts/main/ofl/ptsansnarrow/PT_Sans-Narrow-Web-Bold.ttf",
+    "sha256": "e69d83bcf5bd647892b4e2b22f5098dabd55c989413513197722fc156fb9f00e"
+  },
+  {
+    "family": "ptsansnarrow",
+    "file": "ptsansnarrow/PT_Sans-Narrow-Web-Regular.ttf",
+    "source": "https://raw.githubusercontent.com/google/fonts/main/ofl/ptsansnarrow/PT_Sans-Narrow-Web-Regular.ttf",
+    "sha256": "4102edda03059163771869d258df54ac8563c408fa6e9ef75b2ddc85eabea6f4"
+  },
+  {
+    "family": "firasanscondensed",
+    "file": "firasanscondensed/FiraSansCondensed-Bold.ttf",
+    "source": "https://raw.githubusercontent.com/google/fonts/main/ofl/firasanscondensed/FiraSansCondensed-Bold.ttf",
+    "sha256": "b9371052e58ec5b709153dd0fffc60b5205b4d3435cf957c2522705b31b0dbcc"
+  },
+  {
+    "family": "firasanscondensed",
+    "file": "firasanscondensed/FiraSansCondensed-Regular.ttf",
+    "source": "https://raw.githubusercontent.com/google/fonts/main/ofl/firasanscondensed/FiraSansCondensed-Regular.ttf",
+    "sha256": "c67609f14fc9d328442bfffcc31988b0f76e5575cf460fcc1f3dd8e4912fe257"
+  },
+  {
+    "family": "firasanscondensed",
+    "file": "firasanscondensed/METADATA.pb",
+    "source": "https://raw.githubusercontent.com/google/fonts/main/ofl/firasanscondensed/METADATA.pb",
+    "sha256": "d11b531fc9c16426cf7b6f7dc58a43102e22d19a6ebaa2b1df577300d2bf5c70"
+  },
+  {
+    "family": "firasanscondensed",
+    "file": "firasanscondensed/OFL.txt",
+    "source": "https://raw.githubusercontent.com/google/fonts/main/ofl/firasanscondensed/OFL.txt",
+    "sha256": "8f24842e9174beda18a556c2ae7d54f5dc444340c19a3a9ef77e23bca366adbd"
+  },
+  {
+    "family": "ptsans",
+    "file": "ptsans/METADATA.pb",
+    "source": "https://raw.githubusercontent.com/google/fonts/main/ofl/ptsans/METADATA.pb",
+    "sha256": "9a3eccc9a5d01c95b9262adb208fc40bfac4d9e465a80ad3bfaf634528434ab8"
+  },
+  {
+    "family": "ptsans",
+    "file": "ptsans/OFL.txt",
+    "source": "https://raw.githubusercontent.com/google/fonts/main/ofl/ptsans/OFL.txt",
+    "sha256": "2758cf7a872827f39661cf8cc24188113c030447aefb5ca7145993650076ca8c"
+  },
+  {
+    "family": "ptsans",
+    "file": "ptsans/PT_Sans-Web-Bold.ttf",
+    "source": "https://raw.githubusercontent.com/google/fonts/main/ofl/ptsans/PT_Sans-Web-Bold.ttf",
+    "sha256": "3128bd5ecf01816e59a23d54c57a7a6b14615b07db53ff277c77376010265b05"
+  },
+  {
+    "family": "ptsans",
+    "file": "ptsans/PT_Sans-Web-Regular.ttf",
+    "source": "https://raw.githubusercontent.com/google/fonts/main/ofl/ptsans/PT_Sans-Web-Regular.ttf",
+    "sha256": "9cc831490532009bae2b3ce0d39c62adfc889060beb421593bfd9d2396d0f10a"
+  },
+  {
+    "family": "ibmplexsans",
+    "file": "ibmplexsans/IBMPlexSans[wdth,wght].ttf",
+    "source": "https://raw.githubusercontent.com/google/fonts/main/ofl/ibmplexsans/IBMPlexSans%5Bwdth%2Cwght%5D.ttf",
+    "sha256": "3b031aa4216174205bd8471f88a49b91f093169e9e87bd5262242bc5967fe2e3"
+  },
+  {
+    "family": "ibmplexsans",
+    "file": "ibmplexsans/METADATA.pb",
+    "source": "https://raw.githubusercontent.com/google/fonts/main/ofl/ibmplexsans/METADATA.pb",
+    "sha256": "85f7e73668461cfacc4d9ecf94a7b67dd14dc24a71c0ae2cecd36215f0ca856c"
+  },
+  {
+    "family": "ibmplexsans",
+    "file": "ibmplexsans/OFL.txt",
+    "source": "https://raw.githubusercontent.com/google/fonts/main/ofl/ibmplexsans/OFL.txt",
+    "sha256": "7e6b2818edbd8f6a01ae80641cc8f16a51080d08fb4e532be3a0b6f74adb07da"
+  },
+  {
+    "family": "sourcesans3",
+    "file": "sourcesans3/METADATA.pb",
+    "source": "https://raw.githubusercontent.com/google/fonts/main/ofl/sourcesans3/METADATA.pb",
+    "sha256": "f855c7833e0c780c90e5a797a003f86e1201990c0af65b9c75d0a04c9be05ed7"
+  },
+  {
+    "family": "sourcesans3",
+    "file": "sourcesans3/OFL.txt",
+    "source": "https://raw.githubusercontent.com/google/fonts/main/ofl/sourcesans3/OFL.txt",
+    "sha256": "09746787287a289323b0ec3cff4d1a4a801331b82b7207c1e186f5d26619a392"
+  },
+  {
+    "family": "sourcesans3",
+    "file": "sourcesans3/SourceSans3[wght].ttf",
+    "source": "https://raw.githubusercontent.com/google/fonts/main/ofl/sourcesans3/SourceSans3%5Bwght%5D.ttf",
+    "sha256": "042fe2cc0b933e328410d7acbd0aa6a1873dca5aef81875f4bc214b08825c7b9"
+  },
+  {
+    "family": "firasans",
+    "file": "firasans/FiraSans-Bold.ttf",
+    "source": "https://raw.githubusercontent.com/google/fonts/main/ofl/firasans/FiraSans-Bold.ttf",
+    "sha256": "a4d8e149ecdd4874a0726eb0af894488b3b31c423d6b0017c8f415ed1b795b45"
+  },
+  {
+    "family": "firasans",
+    "file": "firasans/FiraSans-Regular.ttf",
+    "source": "https://raw.githubusercontent.com/google/fonts/main/ofl/firasans/FiraSans-Regular.ttf",
+    "sha256": "c29556a2719bf613ef3d5e070e40d903a8965d9c081beca1375dc1e6e0f93c23"
+  },
+  {
+    "family": "firasans",
+    "file": "firasans/METADATA.pb",
+    "source": "https://raw.githubusercontent.com/google/fonts/main/ofl/firasans/METADATA.pb",
+    "sha256": "ae2cacb4937d28984ebeca17016571133a3a03bc5acfa3cf83599fb03f2bb511"
+  },
+  {
+    "family": "firasans",
+    "file": "firasans/OFL.txt",
+    "source": "https://raw.githubusercontent.com/google/fonts/main/ofl/firasans/OFL.txt",
+    "sha256": "8f24842e9174beda18a556c2ae7d54f5dc444340c19a3a9ef77e23bca366adbd"
+  },
+  {
+    "family": "golostext",
+    "file": "golostext/GolosText[wght].ttf",
+    "source": "https://raw.githubusercontent.com/google/fonts/main/ofl/golostext/GolosText%5Bwght%5D.ttf",
+    "sha256": "7beaf350d662e9304e61f0781d90ff340ed013c04b2e56607a160db444be2a4c"
+  },
+  {
+    "family": "golostext",
+    "file": "golostext/METADATA.pb",
+    "source": "https://raw.githubusercontent.com/google/fonts/main/ofl/golostext/METADATA.pb",
+    "sha256": "62c193c0578e0793e7277ab6bcdb79957c5a291ff4f1aec94844452303fb4f03"
+  },
+  {
+    "family": "golostext",
+    "file": "golostext/OFL.txt",
+    "source": "https://raw.githubusercontent.com/google/fonts/main/ofl/golostext/OFL.txt",
+    "sha256": "ff532f9e8789f09a9fdffc3c0954eedfb0a48be77b2e2eb90f5f82e4f347f50c"
+  },
+  {
+    "family": "onest",
+    "file": "onest/METADATA.pb",
+    "source": "https://raw.githubusercontent.com/google/fonts/main/ofl/onest/METADATA.pb",
+    "sha256": "4cdcb62dc6cce7746ef080848a352e8ff7ac37fe543b4bde0aec6ab478e4123a"
+  },
+  {
+    "family": "onest",
+    "file": "onest/OFL.txt",
+    "source": "https://raw.githubusercontent.com/google/fonts/main/ofl/onest/OFL.txt",
+    "sha256": "071195d8806e226faeee60259c28ca67b458227af5195a73f5cfcab06e3003bc"
+  },
+  {
+    "family": "onest",
+    "file": "onest/Onest[wght].ttf",
+    "source": "https://raw.githubusercontent.com/google/fonts/main/ofl/onest/Onest%5Bwght%5D.ttf",
+    "sha256": "966c5c29b4755da84b6854d5c21dd4eaa2420225d0e9874de602de176d4a9f31"
+  },
+  {
+    "family": "ubuntu",
+    "file": "ubuntu/LICENCE.txt",
+    "source": "https://raw.githubusercontent.com/google/fonts/main/ufl/ubuntu/LICENCE.txt",
+    "sha256": "2f0015108d68627bd788d313f529c21ff4da2c2c42a5e1f3883acc83480f9002"
+  },
+  {
+    "family": "ubuntu",
+    "file": "ubuntu/METADATA.pb",
+    "source": "https://raw.githubusercontent.com/google/fonts/main/ufl/ubuntu/METADATA.pb",
+    "sha256": "fe1e0f3e0663e6ed9752de75a73b8a436fbfd47e55b5b309b191e0d75f9a93eb"
+  },
+  {
+    "family": "ubuntu",
+    "file": "ubuntu/UFL.txt",
+    "source": "https://raw.githubusercontent.com/google/fonts/main/ufl/ubuntu/UFL.txt",
+    "sha256": "2f0015108d68627bd788d313f529c21ff4da2c2c42a5e1f3883acc83480f9002"
+  },
+  {
+    "family": "ubuntu",
+    "file": "ubuntu/Ubuntu-Bold.ttf",
+    "source": "https://raw.githubusercontent.com/google/fonts/main/ufl/ubuntu/Ubuntu-Bold.ttf",
+    "sha256": "679b5c1e09cab3156bb8ef529735f9382bf31ca7ac737382ab959297f8d82ad4"
+  },
+  {
+    "family": "ubuntu",
+    "file": "ubuntu/Ubuntu-Regular.ttf",
+    "source": "https://raw.githubusercontent.com/google/fonts/main/ufl/ubuntu/Ubuntu-Regular.ttf",
+    "sha256": "3128df86a31805618436d0ae5651ba4285d0c9de0a39057d025f64ee33bceb64"
+  },
+  {
+    "family": "notosans",
+    "file": "notosans/METADATA.pb",
+    "source": "https://raw.githubusercontent.com/google/fonts/main/ofl/notosans/METADATA.pb",
+    "sha256": "9fd9566184e9833ae3a33b8950e2782a8abb1f0a9d6fb2c51b3fb615f2d78cfe"
+  },
+  {
+    "family": "notosans",
+    "file": "notosans/NotoSans[wdth,wght].ttf",
+    "source": "https://raw.githubusercontent.com/google/fonts/main/ofl/notosans/NotoSans%5Bwdth%2Cwght%5D.ttf",
+    "sha256": "bfb7bb691513f12e734dc346c03a03f784912432d7e3fa8e56efcf906fe86b3d"
+  },
+  {
+    "family": "notosans",
+    "file": "notosans/OFL.txt",
+    "source": "https://raw.githubusercontent.com/google/fonts/main/ofl/notosans/OFL.txt",
+    "sha256": "cee9892f9f0cc8fe882c9e9537ee6a89621d86ee7ceaf70b02e2b2b1c25c061a"
+  },
+  {
+    "family": "raleway",
+    "file": "raleway/METADATA.pb",
+    "source": "https://raw.githubusercontent.com/google/fonts/main/ofl/raleway/METADATA.pb",
+    "sha256": "206017b9829b8f0a9aa3d2af2e8118520d8bff4930b4c834a52f057fc5965c9f"
+  },
+  {
+    "family": "raleway",
+    "file": "raleway/OFL.txt",
+    "source": "https://raw.githubusercontent.com/google/fonts/main/ofl/raleway/OFL.txt",
+    "sha256": "7e946cf1171784d1015279e7dc35f827957a6b5d1f1f659ae0c98e5f5e37ed9b"
+  },
+  {
+    "family": "raleway",
+    "file": "raleway/Raleway[wght].ttf",
+    "source": "https://raw.githubusercontent.com/google/fonts/main/ofl/raleway/Raleway%5Bwght%5D.ttf",
+    "sha256": "8bbcc3eb8275c388f4bcd998832f8a4b943eadbaf6a595205312774b5951aefb"
+  },
+  {
+    "family": "unbounded",
+    "file": "unbounded/METADATA.pb",
+    "source": "https://raw.githubusercontent.com/google/fonts/main/ofl/unbounded/METADATA.pb",
+    "sha256": "1783291bc9f242703a27cc385f9094c0a0672e74905d23c889eb80e96e70bb75"
+  },
+  {
+    "family": "unbounded",
+    "file": "unbounded/OFL.txt",
+    "source": "https://raw.githubusercontent.com/google/fonts/main/ofl/unbounded/OFL.txt",
+    "sha256": "31e5d4e83955e7103c34570dd49b0570ef490800bd65b42923c0dd02445263b3"
+  },
+  {
+    "family": "unbounded",
+    "file": "unbounded/Unbounded[wght].ttf",
+    "source": "https://raw.githubusercontent.com/google/fonts/main/ofl/unbounded/Unbounded%5Bwght%5D.ttf",
+    "sha256": "323b511be380c8d474ef030686b71aedde501f8d9cd46da558b7c40454372c3f"
+  },
+  {
+    "family": "comfortaa",
+    "file": "comfortaa/Comfortaa[wght].ttf",
+    "source": "https://raw.githubusercontent.com/google/fonts/main/ofl/comfortaa/Comfortaa%5Bwght%5D.ttf",
+    "sha256": "0fc3f45dc48b614db9c39181502544b37217ecbf8bee2fb35886992bc96c5bd3"
+  },
+  {
+    "family": "comfortaa",
+    "file": "comfortaa/METADATA.pb",
+    "source": "https://raw.githubusercontent.com/google/fonts/main/ofl/comfortaa/METADATA.pb",
+    "sha256": "70de3bdcdbe33269ad4e584eaa8514ff5e3359307edd534addfdbc199262a539"
+  },
+  {
+    "family": "comfortaa",
+    "file": "comfortaa/OFL.txt",
+    "source": "https://raw.githubusercontent.com/google/fonts/main/ofl/comfortaa/OFL.txt",
+    "sha256": "bc85bae0b512b799bbfb2b916e4d0a34cfd963d09778cd783e248b479e67760a"
+  },
+  {
+    "family": "jost",
+    "file": "jost/Jost[wght].ttf",
+    "source": "https://raw.githubusercontent.com/google/fonts/main/ofl/jost/Jost%5Bwght%5D.ttf",
+    "sha256": "6343b70971000b04c5d401c96ae08ce371086135e999d5e1e1413039c0213076"
+  },
+  {
+    "family": "jost",
+    "file": "jost/METADATA.pb",
+    "source": "https://raw.githubusercontent.com/google/fonts/main/ofl/jost/METADATA.pb",
+    "sha256": "b77b091262da7d6bd4c9f6aced3be39f70da1d807066ff3e0c7792fac7b32163"
+  },
+  {
+    "family": "jost",
+    "file": "jost/OFL.txt",
+    "source": "https://raw.githubusercontent.com/google/fonts/main/ofl/jost/OFL.txt",
+    "sha256": "1af3438a4d5f0ed2bdbc5751a5a67ebf6d537334161184b7fbb68503ef0ea0c5"
+  },
+  {
+    "family": "carlito",
+    "file": "carlito/Carlito-Bold.ttf",
+    "source": "https://raw.githubusercontent.com/google/fonts/main/ofl/carlito/Carlito-Bold.ttf",
+    "sha256": "bb5d20f79b82599ec72983597437373a80f2d2085fa91fc144fd74e876a594db"
+  },
+  {
+    "family": "carlito",
+    "file": "carlito/Carlito-Regular.ttf",
+    "source": "https://raw.githubusercontent.com/google/fonts/main/ofl/carlito/Carlito-Regular.ttf",
+    "sha256": "f6418f708baede9789daef5d458c0f53d2a888af9820e8062934e504fedc6595"
+  },
+  {
+    "family": "carlito",
+    "file": "carlito/METADATA.pb",
+    "source": "https://raw.githubusercontent.com/google/fonts/main/ofl/carlito/METADATA.pb",
+    "sha256": "df30d0f10b8a16549dbb1c2031d71b0efaaad6907b0596bcc00ab9ef256aa332"
+  },
+  {
+    "family": "carlito",
+    "file": "carlito/OFL.txt",
+    "source": "https://raw.githubusercontent.com/google/fonts/main/ofl/carlito/OFL.txt",
+    "sha256": "58402f82a7c332a700294988fe7554fbb0a63a8d27ccc1ee3bbc640311990a00"
+  },
+  {
+    "family": "arimo",
+    "file": "arimo/Arimo[wght].ttf",
+    "source": "https://raw.githubusercontent.com/google/fonts/main/ofl/arimo/Arimo%5Bwght%5D.ttf",
+    "sha256": "e43898b143ec826ac8cb4034816458a7047fbe0836558de2a1f8c6223ae3e0ca"
+  },
+  {
+    "family": "arimo",
+    "file": "arimo/METADATA.pb",
+    "source": "https://raw.githubusercontent.com/google/fonts/main/ofl/arimo/METADATA.pb",
+    "sha256": "3ea06d7e7151a1241987ffa38efa1bfa1f6e8b1f5b6a0d0af393577b53a8091c"
+  },
+  {
+    "family": "arimo",
+    "file": "arimo/OFL.txt",
+    "source": "https://raw.githubusercontent.com/google/fonts/main/ofl/arimo/OFL.txt",
+    "sha256": "11cce536cd2f3864d767003af5dcd739e2e15818cf2279b6175edeadd3960992"
+  },
+  {
+    "family": "tinos",
+    "file": "tinos/METADATA.pb",
+    "source": "https://raw.githubusercontent.com/google/fonts/main/ofl/tinos/METADATA.pb",
+    "sha256": "d38a1f84e7f80a56f7d0b362223e60698554d2eca5a0946e733e6107c4a47056"
+  },
+  {
+    "family": "tinos",
+    "file": "tinos/Tinos-Bold.ttf",
+    "source": "https://raw.githubusercontent.com/google/fonts/main/ofl/tinos/Tinos-Bold.ttf",
+    "sha256": "393269dbab8899f938db19783eca5eac92eb431f7ae0ab45b8349ca895f1a06b"
+  },
+  {
+    "family": "tinos",
+    "file": "tinos/Tinos-Regular.ttf",
+    "source": "https://raw.githubusercontent.com/google/fonts/main/ofl/tinos/Tinos-Regular.ttf",
+    "sha256": "60a0e8ef0c04dd5dd69ffe91025fa2ae5836cbd35600a82ba031977557e2cb61"
   }
 ]
