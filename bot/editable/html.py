@@ -305,6 +305,24 @@ def uri(data: bytes, mime: str) -> str:
     return f'data:{mime};base64,' + base64.b64encode(data).decode()
 
 
+# Chrome drops a URL longer than 2 MB: a background past it vanished from the slides and the PPTX
+# without an error. Base64 adds a third, so a larger file is re-encoded as JPEG.
+MAX_BACKGROUND_BYTES = 1_400_000
+
+
+def fit_background(data: bytes, mime: str) -> tuple[bytes, str]:
+    if len(data) <= MAX_BACKGROUND_BYTES:
+        return data, mime
+    from PIL import Image
+    im = Image.open(io.BytesIO(data)).convert('RGB')
+    for quality in (92, 85, 75):
+        buf = io.BytesIO()
+        im.save(buf, 'JPEG', quality=quality)
+        if buf.tell() <= MAX_BACKGROUND_BYTES:
+            break
+    return buf.getvalue(), 'image/jpeg'
+
+
 def template(count, width, height, faces=()):
     p = Presentation()
     p.slide_width, p.slide_height = Inches(width / 120), Inches(height / 120)
@@ -344,7 +362,7 @@ def package(deck, plan, assets, user_images, background, width, height, session_
     head.insert(0, policy)
     style = html.Element('style')
     style.text = f'''
-    :root{{--exact-preset-background:url("{uri(*background)}");}}
+    :root{{--exact-preset-background:url("{uri(*fit_background(*background))}");}}
     html,body{{margin:0;overflow:hidden;background:#222;}}
     #presentation-viewport{{width:{width}px!important;height:{height}px!important;background:transparent!important;}}
     section.slide{{box-sizing:border-box;width:{width}px!important;height:{height}px!important;

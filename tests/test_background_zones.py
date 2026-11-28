@@ -92,5 +92,19 @@ class BusyRenderTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(any('занятом месте фона' in h for h in issues.get(3, [])))
 
 
+class LargeBackgroundTests(unittest.TestCase):
+    def test_background_past_the_url_limit_is_reencoded(self):
+        import os
+        from bot.editable.html import fit_background, MAX_BACKGROUND_BYTES
+        noise = Image.frombytes('RGB', (1400, 800), os.urandom(1400 * 800 * 3))
+        buf = io.BytesIO()
+        noise.save(buf, 'PNG')
+        data, mime = fit_background(buf.getvalue(), 'image/png')
+        self.assertGreater(buf.tell(), MAX_BACKGROUND_BYTES)
+        self.assertEqual(mime, 'image/jpeg')
+        self.assertLessEqual(len(data), MAX_BACKGROUND_BYTES)
+        small = background()
+        self.assertEqual(fit_background(small, 'image/png'), (small, 'image/png'))
+
 if __name__ == '__main__':
     unittest.main()
