@@ -114,37 +114,32 @@ def _free(rows, x0, x1, y0, y1):
 
 def free_zones(rows, margin=5, title_to=20, bottom=92) -> dict:
     """Two zones in % of the slide: {'title': (x0, x1, y0, y1), 'content': (...)}, either may be None.
-    Title strip: rows margin..title_to, the widest free run of columns. Content: the whole slide
-    below the strip within the margins, without side and bottom bands of decor."""
+    Content: the slide below the title strip within the margins, without bands of decor along the
+    sides and the bottom. Title strip: rows margin..title_to from the content's left edge (one left
+    edge for every slide, as in the prepared passports), cut on the right before the first busy
+    place of the right half (a logo); busy corners on the left stay places without text."""
     if not rows or busy_share(rows) > PATTERN_SHARE:
         return {'title': None, 'content': None}
     rows = _grow(rows)  # 20 px of air between text and decor
-    cx =lambda p: round(p * GRID_W / 100)
+    cx = lambda p: round(p * GRID_W / 100)
     cy = lambda p: round(p * GRID_H / 100)
-    cols, top, strip = (cx(margin), cx(100 - margin)), cy(margin), cy(title_to)
-    title, run = None, None
-    for x in range(*cols):
-        if _free(rows, x, x + 1, top, strip):
-            run = (run[0], x + 1) if run and run[1] == x else (x, x + 1)
-            if not title or run[1] - run[0] > title[1] - title[0]:
-                title = run
     pct = lambda c, total: round(c * 100 / total)
-    zones = {'title': (pct(title[0], GRID_W), pct(title[1], GRID_W), margin, title_to) if title else None}
-    # Content: the full width between the margins, minus bands of decor along the sides (columns
-    # busy in over half of the rows below the strip) and along the bottom. Busy corners stay
-    # inside: the passport lists them as places without text, the render check holds them.
+    top, strip = cy(margin), cy(title_to)
     ys = range(strip, cy(bottom))
     side = lambda x: sum(rows[y][x] == '1' for y in ys) > len(ys) * .5
-    x0, x1 = cols
+    x0, x1 = cx(margin), cx(100 - margin)
     while x0 < x1 and side(x0):
         x0 += 1
     while x1 > x0 and side(x1 - 1):
         x1 -= 1
+    if x1 - x0 <= GRID_W * .3:
+        return {'title': None, 'content': None}
     y1 = cy(bottom)
     while y1 > strip and sum(rows[y1 - 1][x] == '1' for x in range(x0, x1)) > (x1 - x0) * .5:
         y1 -= 1
-    zones['content'] = (pct(x0, GRID_W), pct(x1, GRID_W), title_to, pct(y1, GRID_H)) if x1 - x0 > GRID_W * .3 else None
-    return zones
+    end = next((x for x in range(max(x0, GRID_W // 2), x1) if not _free(rows, x, x + 1, top, strip)), x1)
+    return {'title': (pct(x0, GRID_W), pct(end, GRID_W), margin, title_to),
+            'content': (pct(x0, GRID_W), pct(x1, GRID_W), title_to, pct(y1, GRID_H))}
 
 
 def describe(rows) -> str:

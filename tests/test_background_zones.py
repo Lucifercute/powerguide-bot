@@ -38,6 +38,14 @@ class ZoneTests(unittest.TestCase):
         self.assertEqual((x0, x1), (5, 95))
         self.assertGreaterEqual(y0, 20)
 
+    def test_corner_decor_on_the_left_keeps_one_left_edge(self):
+        im = Image.new('RGB', (1600, 900), 'white')
+        ImageDraw.Draw(im).rectangle([60, 20, 380, 280], fill=(30, 120, 60))  # decor in the top-left corner
+        buf = io.BytesIO()
+        im.save(buf, 'PNG')
+        zones = free_zones(busy_mask(buf.getvalue()))
+        self.assertEqual(zones['title'][0], zones['content'][0])
+
     def test_side_band_narrows_the_content_zone(self):
         x0, x1, _, _ = free_zones(busy_mask(background()))['content']
         self.assertGreaterEqual(x0, 8)
