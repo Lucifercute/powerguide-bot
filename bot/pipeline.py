@@ -9,7 +9,7 @@ from google.genai import types
 from pydantic import BaseModel, TypeAdapter, ValidationError
 
 from bot.llm import Image, ImageLLM, LLMError, TextLLM
-from bot.plan import keep_slides, normalize_plan, plan_slides
+from bot.plan import keep_slides, normalize_plan, picture_slides, plan_slides, title_slide
 from bot.questions import Survey
 from bot.search import SearchResult, WebSearch
 from bot.sources import SourceFile
@@ -329,6 +329,29 @@ def valid_placements(placements, slides, pictures) -> list[PicturePlacement]:
     return kept[:MAX_PLACED_PICTURES]
 
 
+PLACE_ON_TITLE = "Самое подходящее изображение из материалов — на титульном слайде"
+
+
+def picture_slides_note(plan: str) -> str:
+    """Added by the code to prompt 03-3: the slides a picture may go on (see plan.picture_slides)."""
+    listed = ", ".join(map(str, picture_slides(plan))) or "нет"
+    return (f"\n\nСЛАЙДЫ, НА КОТОРЫЕ МОЖНО СТАВИТЬ ИЗОБРАЖЕНИЯ: {listed}. На остальных будет насыщенная "
+            "инфографика — изображения туда не ставь. Если какое-то изображение уместно в презентации, "
+            "хотя бы одно поставь на один из этих слайдов (например, на титульный).")
+
+
+def restrict_placements(placements, plan: str) -> list[PicturePlacement]:
+    """Only the placements on slides a picture may go on. If the model placed pictures, but none of
+    them there, the first one goes on the title slide: a presentation keeps at least one picture
+    the model found fitting."""
+    allowed = set(picture_slides(plan))
+    kept = [p for p in placements if p.slide in allowed]
+    title = title_slide(plan)
+    if not kept and placements and title is not None:
+        kept = [placements[0].model_copy(update={'slide': title, 'reason': PLACE_ON_TITLE})]
+    return kept
+
+
 def _preview(path, size: int = 768) -> bytes:
     """A copy of a picture for the model to look at: at most `size` px, JPEG."""
     import io
@@ -460,7 +483,7 @@ class Pipeline:
         # "u…": added by the user on step 1, "p…": taken out of the source files.
         listing = "\n".join(f"{p.id}: {p.width}×{p.height} px, "
                             + ("добавлено заказчиком" if p.id.startswith("u") else f"из «{p.source}»") for p in pictures)
-        parts = [f"{template}\n\nПОСЛАЙДОВЫЙ ПЛАН\n\n{plan}\n\nИЗОБРАЖЕНИЯ ИЗ МАТЕРИАЛОВ\n\n{listing}"]
+        parts = [f"{template}\n\nПОСЛАЙДОВЫЙ ПЛАН\n\n{plan}\n\nИЗОБРАЖЕНИЯ ИЗ МАТЕРИАЛОВ\n\n{listing}{picture_slides_note(plan)}"]
         for p in pictures:
             parts += [f"Изображение {p.id}:", types.Part.from_bytes(data=_preview(p.path), mime_type="image/jpeg")]
         text, model = await self.llm.generate(parts, config=types.GenerateContentConfig(

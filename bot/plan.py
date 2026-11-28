@@ -351,3 +351,32 @@ def keep_slides(plan: str, count: int) -> str:
     for block in sorted(extra, key=lambda b: b.start, reverse=True):
         plan = plan[: block.start] + plan[block.end :]
     return plan
+
+
+# A picture from the sources goes, unasked, only where the slide will not be dense infographics
+# (decision 28.11.2026; on the plans of sessions 9–14 every slide with 5 points and a picture came
+# out cramped or with remarks). The user may still put a picture on any slide by hand.
+PICTURE_MAX_POINTS, PICTURE_MAX_WORDS = 4, 45
+_ALWAYS_PICTURE = ("титульный", "текст + иллюстрация")
+
+
+def picture_slides(plan: str) -> list[int]:
+    """Plan slides a picture from the sources may be put on by the model: the title, «текст +
+    иллюстрация» and a short «текст» (at most PICTURE_MAX_POINTS lines and PICTURE_MAX_WORDS words).
+    Not a table, chart, scheme or photo slide: they are infographics or a picture already."""
+    allowed = []
+    for number, text in plan_slides(plan).items():
+        fields = slide_fields(text)
+        if fields.type in _ALWAYS_PICTURE:
+            allowed.append(number)
+        elif fields.type in ("текст", ""):
+            points = [line for line in fields.content.splitlines() if line.strip()]
+            if len(points) <= PICTURE_MAX_POINTS and len(re.findall(r"\w+", fields.content)) <= PICTURE_MAX_WORDS:
+                allowed.append(number)
+    return allowed
+
+
+def title_slide(plan: str) -> int | None:
+    """The plan's title slide: the first of type «титульный», else the first slide."""
+    slides = plan_slides(plan)
+    return next((n for n, text in slides.items() if slide_fields(text).type == "титульный"), min(slides, default=None))

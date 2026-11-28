@@ -19,7 +19,7 @@ from bot.pipeline import (
     ASKED_QUESTIONS, DESCRIPTION, SOURCES_NOTE, SOURCES, STEPS, DATA, TZ,
     RESEARCH_ANSWER_KEY, search_declined, BACKGROUND_FIELDS, STYLE_REF, BACKGROUND,
     BACKGROUND_ALT, BACKGROUND_ALT_FIELDS, BACKGROUND_ATTEMPT, BACKGROUND_COMMENT,
-    ATTEMPT_EDIT, BackgroundFields, MAX_SLIDES, VOLUME_KEY, volume_choice,
+    ATTEMPT_EDIT, BackgroundFields, MAX_SLIDES, VOLUME_KEY, volume_choice, restrict_placements,
 )
 from bot.runtime import load_image, save_image, session_ratio
 
@@ -212,6 +212,7 @@ async def place_source_pictures(db, pipeline, sid, progress):
             placements = await pipeline.place_pictures(artifacts[PLAN.kind], pictures)
         except LLMError as e:
             logging.getLogger(__name__).warning('Source pictures not placed in session %s: %s', sid, e)
+        placements = restrict_placements(placements, artifacts[PLAN.kind])
     by_id = {p.id: p for p in pictures}
     for p in placements:
         if user_image_kind(p.slide) in artifacts:  # the user's own picture stays
