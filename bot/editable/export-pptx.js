@@ -529,6 +529,50 @@ function measureCollisions(slide){
  }
  return {text,panels:panelHits,dangling,spill};
 }
+// Text and text panels over busy places of the background (logo, footer, decor). The mask comes
+// from the code (bot/editable/zones.py): rows of '0'/'1' cells over the whole slide. Pictures may
+// overlap decor; text may not; a text panel may cover large decor, not a mark (logo, footer).
+function measureBusy(slide){
+ const cfg=globalThis.POWERGUIDE_EXPORT_CONFIG,rows=cfg?.busy;if(!rows?.length)return [];
+ if(!/^url\(["']?data:image\//.test(getComputedStyle(slide).backgroundImage))return []; // the slide hides the background
+ const gw=rows[0].length,gh=rows.length,root=slide.getBoundingClientRect(),cw=root.width/gw,ch=root.height/gh;
+ const short=s=>s.replace(/\s+/g,' ').trim().slice(0,40);
+ // Busy area under a box, and which busy places (cfg.busyBoxes, % of the slide) it touches.
+ // only: count busy cells inside these boxes only (marks for panels: a dense panel may cover large decor).
+ const inside=(gx,gy,boxes)=>boxes.some(([a,c,e,f])=>gx*100/gw>=a-.01&&(gx+1)*100/gw<=c+.01&&gy*100/gh>=e-.01&&(gy+1)*100/gh<=f+.01);
+ const hit=(b,only)=>{
+  const x0=b.left-root.left,x1=b.right-root.left,y0=b.top-root.top,y1=b.bottom-root.top;let area=0;
+  for(let gy=Math.max(0,Math.floor(y0/ch));gy<Math.min(gh,Math.ceil(y1/ch));gy++)for(let gx=Math.max(0,Math.floor(x0/cw));gx<Math.min(gw,Math.ceil(x1/cw));gx++)
+   if(rows[gy][gx]==='1'&&(!only||inside(gx,gy,only)))area+=Math.max(0,Math.min(x1,(gx+1)*cw)-Math.max(x0,gx*cw))*Math.max(0,Math.min(y1,(gy+1)*ch)-Math.max(y0,gy*ch));
+  const px=root.width/100,py=root.height/100;
+  const where=(only||cfg.busyBoxes||[]).filter(([a,c,e,f])=>a*px<x1&&c*px>x0&&e*py<y1&&f*py>y0);
+  return {area,where};
+ };
+ // Text on a dense panel does not touch the background: the panel itself is checked (marks only).
+ const onDense=el=>{for(let e=el;e&&e!==slide;e=e.parentElement){const c=getComputedStyle(e),f=color(c.backgroundColor);
+  if((f&&f.alpha>=.85)||c.backgroundImage!=='none')return true;}return false;};
+ const slideArea=root.width*root.height,found=[],flagged=[];
+ for(const el of slide.querySelectorAll('*')){
+  if(el.closest('svg')||!visibleEl(el)||!el.innerText?.trim())continue;
+  const c=getComputedStyle(el),r=el.getBoundingClientRect();
+  const filled=!/^(transparent|rgba\(.*,\s*0\))$/.test(c.backgroundColor)||c.backgroundImage!=='none';
+  const bordered=['Top','Right','Bottom','Left'].some(s=>parseFloat(c[`border${s}Width`])>0&&c[`border${s}Style`]!=='none');
+  if(!(filled||bordered)||r.width<=4||r.height<=4||r.width*r.height>=slideArea*.4||flagged.some(p=>p.contains(el)))continue;
+  const h=hit(r,cfg.busyMarks||[]);
+  if(h.area>cw*ch*2){flagged.push(el);found.push(['panel',short(el.innerText),h.where]);}
+ }
+ const walker=document.createTreeWalker(slide,NodeFilter.SHOW_TEXT),seen=new Set();let n;
+ while((n=walker.nextNode())){
+  if(!n.textContent.trim()||!visibleEl(n.parentElement)||flagged.some(p=>p.contains(n))||onDense(n.parentElement))continue;
+  const range=document.createRange();range.selectNodeContents(n);
+  for(const b of range.getClientRects()){
+   if(b.width<=2||b.height<=2)continue;
+   const h=hit(b),key=short(n.textContent);
+   if(h.area>b.width*b.height*.15&&!seen.has(key)){seen.add(key);found.push(['text',key,h.where]);}
+  }
+ }
+ return found;
+}
 // The user's photo: its frame must keep the photo's proportions and nothing may cover it.
 // A frame far off the proportions would crop too much with cover: the photo is then shown whole
 // (contain), so the user's picture never loses more than USER_MAX_CROP of itself.
@@ -581,7 +625,7 @@ async function collectSlides(options={}){
   for(const slide of slides)slide.style.cssText+=`;display:${displays.get(slide)}!important;width:${W}px!important;height:${H}px!important;transform:none!important;flex-shrink:0!important;`;
   const results=[];
   for(const slide of slides){
-   const userPhotos=measureUserPhotos(slide),fit=fitWords(slide,minFont,minDetail),collisions=measureCollisions(slide);
+   const userPhotos=measureUserPhotos(slide),fit=fitWords(slide,minFont,minDetail),collisions=measureCollisions(slide),busy=measureBusy(slide);
    const root=slide.getBoundingClientRect(),objects=[];
    const bg=getComputedStyle(slide).backgroundImage;
    const raster=bg.match(/^url\(["']?(data:image\/[^;]+;base64,[A-Za-z0-9+/=]+)["']?\)$/);
@@ -607,7 +651,7 @@ async function collectSlides(options={}){
     for(const node of children){if(node.nodeType===3)objects.push(...textObjects(node,root));else if(node.nodeType===1)walk(node,childClips);}
    }
    walk(slide);
-   results.push({background:visibleBackground(slide),objects,fit,collisions,userPhotos,composition:measureComposition(slide,root),layout:measureLayout(slide,objects,results.length+1)});
+   results.push({background:visibleBackground(slide),objects,fit,collisions,busy,userPhotos,composition:measureComposition(slide,root),layout:measureLayout(slide,objects,results.length+1)});
   }
   return results;
  }finally{for(const [el,style] of saved){if(style===null)el.removeAttribute('style');else el.setAttribute('style',style);}}

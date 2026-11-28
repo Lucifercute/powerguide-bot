@@ -118,6 +118,7 @@ async def render(source: Path, output: Path, count: int, width: int, height: int
                         brokenWords:scene.map((s,i)=>({slide:i+1,items:s.objects.filter(o=>o.type==='text'&&o.broken).map(o=>o.text.slice(0,60))})),
                         wordFit:scene.map((s,i)=>({slide:i+1,...s.fit})),
                         collisions:scene.map((s,i)=>({slide:i+1,...s.collisions})),
+                        busyBackground:scene.map((s,i)=>({slide:i+1,items:s.busy||[]})),
                         userPhotos:scene.map((s,i)=>({slide:i+1,items:s.userPhotos})),
                         layout:scene.map(s=>s.layout)};
                     })()''')

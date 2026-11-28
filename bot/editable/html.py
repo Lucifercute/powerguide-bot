@@ -13,6 +13,7 @@ from pptx.util import Inches
 
 from .models import Deck, VisualPlan, FORM_TYPES, Illustration, SlideMarkup
 from .fonts import embed_fonts, font_bundle
+from .zones import check_zones
 
 GRAPHS = {'process', 'timeline', 'matrix', 'before_after', 'comparison',
           'bar_chart', 'stack_map', 'network', 'table'}
@@ -363,7 +364,8 @@ def package(deck, plan, assets, user_images, background, width, height, session_
     body.append(nav)
     config = {'sessionId': session_id, 'slideCount': len(plan.slides), 'width': width, 'height': height,
               'fileName': f'presentation-{session_id}-editable.pptx',
-              'fontPolicy': fonts['policy'], 'fontCoverage': fonts['coverage']}
+              'fontPolicy': fonts['policy'], 'fontCoverage': fonts['coverage'],
+              **check_zones(background[0])}
     script = html.Element('script')
     script.text = ('globalThis.POWERGUIDE_EXPORT_CONFIG=' + json.dumps(config) + ';\n'
                    'globalThis.POWERGUIDE_PPTX_TEMPLATE=' + json.dumps(template(len(plan.slides), width, height, fonts['faces'])) + ';\n')

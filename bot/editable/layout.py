@@ -76,6 +76,14 @@ def slide_issues(result) -> dict:
             add(row['slide'], 'Текст выходит за край своей плашки или упирается в него без отступа (текст, на сколько px за край): '
                 + json.dumps(row['spill'][:4], ensure_ascii=False)
                 + '. Дай плашке высоту по содержимому или больше места; кегль не ниже минимума, текст не сокращай.')
+    for row in result.get('busyBackground', []):
+        if row.get('items'):
+            kinds = {'panel': 'плашка', 'text': 'текст'}
+            items = [[kinds.get(kind, kind), text, '; '.join(f'x {a}–{b} %, y {c}–{d} %' for a, b, c, d in where) or 'край декора']
+                     for kind, text, where in row['items'][:4]]
+            add(row['slide'], 'Текст или плашка лежит на занятом месте фона — логотипе, колонтитуле, декоре '
+                '(что, начало текста, занятое место): ' + json.dumps(items, ensure_ascii=False)
+                + '. Сдвинь или сузь эти блоки, чтобы они обходили занятые места; зоны — по паспорту, кегль не уменьшай.')
     for row in result.get('userPhotos', []):
         for photo in row.get('items') or []:
             if photo.get('badFrame'):

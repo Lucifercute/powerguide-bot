@@ -1,0 +1,163 @@
+"""Busy places of a slide background (logos, footers, decor) and the free zones around them.
+
+The background is cut into a GRID_W×GRID_H grid; a cell is busy when it differs from the
+dominant colour or has a sharp light step inside. The rendered layout is checked against the
+busy cells (text and text panels must not sit on them); a personal passport gets two zones
+computed from them: a title strip beside the busy places and a full-width content zone below.
+"""
+import io
+from collections import Counter
+
+from PIL import Image
+
+GRID_W, GRID_H = 64, 36  # 25 px cells on a 1600×900 slide: zones
+CHECK_W, CHECK_H = 160, 90  # 10 px cells: the render check (a card edge on a logo is a few px)
+CELL = 5  # pixels per cell when measuring
+# Over this share of busy cells the background is a pattern everywhere: zones and the overlap
+# check say nothing useful, the passport puts text on dense panels instead.
+PATTERN_SHARE = .35
+# A busy place smaller than this (in %² of the slide, i.e. 3 % of its area) is a mark: a logo, a
+# footer, a small figure. Nothing may cover a mark. A larger one is decor: a dense panel may lie
+# on it, text may not.
+MARK_AREA = 300
+MARK_SIDE = 4  # % of the slide: thinner pieces are bits of decor lines
+
+
+def busy_mask(data: bytes, gw=GRID_W, gh=GRID_H) -> list[str]:
+    """gh rows of gw characters, '1' for a busy cell."""
+    im = Image.open(io.BytesIO(data)).convert('RGB')
+    # The slide shows the background with background-size: cover: crop it the same way.
+    w = min(im.width, round(im.height * gw / gh))
+    h = min(im.height, round(im.width * gh / gw))
+    x, y = (im.width - w) // 2, (im.height - h) // 2
+    im = im.crop((x, y, x + w, y + h)).resize((gw * CELL, gh * CELL))
+    px = im.load()
+    base = Counter(px[x, y] for x in range(0, im.width, 2) for y in range(0, im.height, 2)).most_common(1)[0][0]
+    rows = []
+    for gy in range(gh):
+        row = []
+        for gx in range(gw):
+            vals = [px[x, y] for x in range(gx * CELL, gx * CELL + CELL) for y in range(gy * CELL, gy * CELL + CELL)]
+            off = sum(1 for v in vals if sum(abs(a - b) for a, b in zip(v, base)) > 60)
+            light = [sum(v) / 3 for v in vals]
+            row.append('1' if off > len(vals) * .15 or max(light) - min(light) > 50 else '0')
+        rows.append(''.join(row))
+    return rows
+
+
+def busy_share(rows) -> float:
+    return sum(r.count('1') for r in rows) / (len(rows) * len(rows[0])) if rows else 0.
+
+
+def check_mask(data: bytes) -> list[str]:
+    """The mask the layout is checked against: empty for a calm or an all-over patterned background."""
+    try:
+        rows = busy_mask(data, CHECK_W, CHECK_H)
+    except Exception:  # an unreadable background: the check is advisory, the deck is built without it
+        return []
+    share = busy_share(rows)
+    return rows if 0 < share <= PATTERN_SHARE else []
+
+
+def check_zones(data: bytes) -> dict:
+    """Export config for the render check: the fine mask and its busy places in %."""
+    rows = check_mask(data)
+    boxes = busy_boxes(rows)
+    return {'busy': rows, 'busyBoxes': [list(b) for b in boxes],
+            'busyMarks': [list(b) for b in boxes if is_mark(b)]}
+
+
+def is_mark(box) -> bool:
+    """A logo, footer or small figure: compact, not a thin piece of a decor line."""
+    w, h = box[1] - box[0], box[3] - box[2]
+    return w * h < MARK_AREA and min(w, h) >= MARK_SIDE
+
+
+def busy_boxes(rows, min_cells=2) -> list[tuple[int, int, int, int]]:
+    """Connected busy places as boxes (x0, x1, y0, y1) in % of the slide, largest first."""
+    if not rows:
+        return []
+    gw, gh = len(rows[0]), len(rows)
+    busy = {(x, y) for y, r in enumerate(rows) for x, c in enumerate(r) if c == '1'}
+    seen, boxes = set(), []
+    for start in sorted(busy):
+        if start in seen:
+            continue
+        stack, comp = [start], []
+        seen.add(start)
+        while stack:
+            x, y = stack.pop()
+            comp.append((x, y))
+            for dx in (-1, 0, 1):
+                for dy in (-1, 0, 1):
+                    n = (x + dx, y + dy)
+                    if n in busy and n not in seen:
+                        seen.add(n)
+                        stack.append(n)
+        if len(comp) >= min_cells:
+            xs = [x for x, _ in comp]
+            ys = [y for _, y in comp]
+            boxes.append((len(comp), min(xs) * 100 // gw, -(-(max(xs) + 1) * 100 // gw),
+                          min(ys) * 100 // gh, -(-(max(ys) + 1) * 100 // gh)))
+    return [b[1:] for b in sorted(boxes, reverse=True)]
+
+
+def _grow(rows):
+    busy = lambda x, y: 0 <= x < GRID_W and 0 <= y < GRID_H and rows[y][x] == '1'
+    return [''.join('1' if any(busy(x + dx, y + dy) for dx in (-1, 0, 1) for dy in (-1, 0, 1)) else '0'
+                    for x in range(GRID_W)) for y in range(GRID_H)]
+
+
+def _free(rows, x0, x1, y0, y1):
+    return all(rows[y][x] == '0' for y in range(y0, y1) for x in range(x0, x1))
+
+
+def free_zones(rows, margin=5, title_to=20, bottom=92) -> dict:
+    """Two zones in % of the slide: {'title': (x0, x1, y0, y1), 'content': (...)}, either may be None.
+    Title strip: rows margin..title_to, the widest free run of columns. Content: the whole slide
+    below the strip within the margins, without side and bottom bands of decor."""
+    if not rows or busy_share(rows) > PATTERN_SHARE:
+        return {'title': None, 'content': None}
+    rows = _grow(rows)  # a cell of air between text and decor
+    cx =lambda p: round(p * GRID_W / 100)
+    cy = lambda p: round(p * GRID_H / 100)
+    cols, top, strip = (cx(margin), cx(100 - margin)), cy(margin), cy(title_to)
+    title, run = None, None
+    for x in range(*cols):
+        if _free(rows, x, x + 1, top, strip):
+            run = (run[0], x + 1) if run and run[1] == x else (x, x + 1)
+            if not title or run[1] - run[0] > title[1] - title[0]:
+                title = run
+    pct = lambda c, total: round(c * 100 / total)
+    zones = {'title': (pct(title[0], GRID_W), pct(title[1], GRID_W), margin, title_to) if title else None}
+    # Content: the full width between the margins, minus bands of decor along the sides (columns
+    # busy in over half of the rows below the strip) and along the bottom. Busy corners stay
+    # inside: the passport lists them as places without text, the render check holds them.
+    ys = range(strip, cy(bottom))
+    side = lambda x: sum(rows[y][x] == '1' for y in ys) > len(ys) * .5
+    x0, x1 = cols
+    while x0 < x1 and side(x0):
+        x0 += 1
+    while x1 > x0 and side(x1 - 1):
+        x1 -= 1
+    y1 = cy(bottom)
+    while y1 > strip and sum(rows[y1 - 1][x] == '1' for x in range(x0, x1)) > (x1 - x0) * .5:
+        y1 -= 1
+    zones['content'] = (pct(x0, GRID_W), pct(x1, GRID_W), title_to, pct(y1, GRID_H)) if x1 - x0 > GRID_W * .3 else None
+    return zones
+
+
+def describe(rows) -> str:
+    """Lines for a passport prompt: busy places and the computed zones (in %, ≈ px on 1600×900)."""
+    share = busy_share(rows)
+    if share > PATTERN_SHARE:
+        return f'Фон пёстрый: занято {share:.0%} площади. Зоны не рассчитаны — весь мелкий текст на плотной подложке.'
+    px = lambda z: f'≈ {z[0] * 16}–{z[1] * 16} × {z[2] * 9}–{z[3] * 9} px'
+    zones = free_zones(rows)
+    out = []
+    for key, name in (('title', 'Зона заголовка'), ('content', 'Зона контента')):
+        z = zones[key]
+        out.append(f'{name}: x {z[0]}–{z[1]} %, y {z[2]}–{z[3]} % ({px(z)}).' if z else f'{name}: не найдена.')
+    boxes = busy_boxes(rows)
+    out.append('Зоны без текста: ' + ('; '.join(f'x {a}–{b} %, y {c}–{d} %' for a, b, c, d in boxes[:8]) if boxes else 'нет') + '.')
+    return '\n'.join(out)
