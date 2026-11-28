@@ -32,7 +32,7 @@ import dataclasses
 from bot.source_images import short_source
 from bot.source_images import SourcePicture
 from bot.plan import (plan_slides, parse_slide_edit, replace_slide, missing_data, slide_fields, compose_slide, SLIDE_TYPES,
-                      MAX_PHOTO_SLIDES, photo_numbers)
+                      MAX_PHOTO_SLIDES, PHOTO_MIN_WIDTH, PHOTO_MIN_HEIGHT, photo_numbers, photo_problem)
 from bot.presets import PresetStore
 from bot.questions import QuestionBank
 from bot.user_images import UserImage
@@ -193,7 +193,7 @@ def create_app(settings: WebSettings | None = None):
     async def config(request: Request):
         return {'dev_login': settings.dev_auth and is_loopback(request),
                 'modes': [m for m, enabled in [('standard', settings.standard_enabled), ('editable', settings.editable_enabled)] if enabled],
-                'max_slides': MAX_SLIDES, 'max_photo_slides': MAX_PHOTO_SLIDES, 'daily_limit': settings.daily_limit, 'slide_types': list(SLIDE_TYPES),
+                'max_slides': MAX_SLIDES, 'max_photo_slides': MAX_PHOTO_SLIDES, 'photo_min': [PHOTO_MIN_WIDTH, PHOTO_MIN_HEIGHT], 'daily_limit': settings.daily_limit, 'slide_types': list(SLIDE_TYPES),
                 'pro_message': PRO_STUB, 'volume_choices': list(VOLUME_CHOICES), 'volume_pro': VOLUME_PRO}
 
     @app.post('/api/v1/auth/telegram')
@@ -579,8 +579,8 @@ def create_app(settings: WebSettings | None = None):
                     own.append(SourcePicture(f'u{n}', str(path), *dimensions, f'ваше изображение «{name}»', path.stem[:16]))
                     await db.save_artifact(sid, OWN_PICTURES, json.dumps([pic.to_dict() for pic in own], ensure_ascii=False), 'user')
                 else:
-                    if number in photo_numbers(await db.get_artifact(sid, PLAN.kind) or '') and dimensions[0] <= dimensions[1]:
-                        raise ValueError('На фото-слайд можно поставить только горизонтальное изображение')
+                    if number in photo_numbers(await db.get_artifact(sid, PLAN.kind) or '') and (problem := photo_problem(*dimensions)):
+                        raise ValueError(problem)
                     await db.save_artifact(sid, user_image_kind(number), UserImage(str(path), *dimensions, caption or None).to_json(), 'user')
                 await update_project(db, sid, stage=p['stage'])
         except BaseException:

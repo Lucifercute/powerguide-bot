@@ -13,6 +13,21 @@ SLIDE_TYPES = ("титульный", "текст", "таблица", "диагр
 # Not one of SLIDE_TYPES: the plan model never writes it and the user does not pick it from the list.
 PHOTO_TYPE = "фото"
 MAX_PHOTO_SLIDES = 2
+# The smallest picture for a photo slide: the 16:9 part of it shown on the whole slide (1920×1080)
+# is stretched at most 1.5 times, otherwise it looks blurred.
+PHOTO_MIN_WIDTH, PHOTO_MIN_HEIGHT = 1280, 720
+PHOTO_NOT_WIDE = "На весь слайд можно поставить только горизонтальное изображение"
+PHOTO_TOO_SMALL = (f"Изображение мелкое для всего слайда — будет нечётким "
+                   f"(нужно от {PHOTO_MIN_WIDTH}×{PHOTO_MIN_HEIGHT})")
+
+
+def photo_problem(width: int, height: int) -> str | None:
+    """Why a picture of this size cannot be a photo slide; None if it can."""
+    if width <= height:
+        return PHOTO_NOT_WIDE
+    if width < PHOTO_MIN_WIDTH or height < PHOTO_MIN_HEIGHT:
+        return PHOTO_TOO_SMALL
+    return None
 FIELDS = ("ЗАГОЛОВОК", "ТИП", "СОДЕРЖАНИЕ")
 
 _SLIDE_HEADER = re.compile(r"^[ \t#*_]*СЛАЙД[ \t]+(\d+)[^\n]*$", re.MULTILINE | re.IGNORECASE)

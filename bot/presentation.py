@@ -12,7 +12,7 @@ from bot.source_images import MAX_PICTURES, Extracted, SourcePicture, extract_al
 from bot.user_images import UserImage
 import dataclasses
 
-from bot.plan import MAX_PHOTO_SLIDES, PHOTO_TYPE, photo_numbers, photo_slide, plan_slides, reorder, slide_fields
+from bot.plan import MAX_PHOTO_SLIDES, PHOTO_TYPE, photo_numbers, photo_problem, photo_slide, plan_slides, reorder, slide_fields
 from bot.pipeline import (
     PLAN, SOURCE_PICTURES, SOURCE_PICTURES_CHOSEN, PICTURE_PLACEMENTS, SOURCE_PICTURES_FOR, SOURCE_PICTURES_HIDDEN,
     SOURCE_PICTURES_OFF, OWN_PICTURES, user_image_kind,
@@ -126,8 +126,8 @@ async def use_picture(db, sid, number: int, key: str, fit: str | None = None) ->
     if picture is None:
         raise ValueError('Изображение не найдено')
     photos = photo_numbers(a[PLAN.kind])
-    if number in photos and picture.width <= picture.height:
-        raise ValueError('На фото-слайд можно поставить только горизонтальное изображение')
+    if number in photos and (problem := photo_problem(picture.width, picture.height)):
+        raise ValueError(problem)
     if fit is None:
         placed = {p['picture']: p['fit'] for p in json.loads(a.get(PICTURE_PLACEMENTS) or '[]')}
         fit = placed.get(picture.id, 'cover')
@@ -319,8 +319,8 @@ def _photo_check(a, number: int, full_ok: bool = False) -> UserImage:
     if user_image_kind(number) not in a:
         raise ValueError('У слайда нет изображения')
     image = UserImage.from_json(a[user_image_kind(number)])
-    if image.width <= image.height:
-        raise ValueError('На весь слайд можно поставить только горизонтальное изображение')
+    if problem := photo_problem(image.width, image.height):
+        raise ValueError(problem)
     if len(photo_numbers(a[PLAN.kind])) >= MAX_PHOTO_SLIDES:
         raise ValueError(f'Фото-слайдов может быть не больше {MAX_PHOTO_SLIDES}')
     if not full_ok and len(slides) >= MAX_SLIDES:

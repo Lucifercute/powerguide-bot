@@ -177,7 +177,7 @@ function App() {
               {project.origin === 'chat' && project.status === 'in_progress' ? <section className="card empty"><h2>Продолжите в чате бота</h2><p>Эта презентация начата в Telegram-чате. Здесь появятся её готовые результаты.</p><button className="secondary" onClick={() => void create()}>Создать новую в приложении</button></section> : <>
                 {project.stage === 'sources' && <Sources key={project.id} project={project} command={command} upload={upload}/>}
                 {project.stage === 'survey' && <Survey key={project.id+':survey'} project={project} command={command} volume={{choices: config?.volume_choices ?? VOLUME_CHOICES, pro: config?.volume_pro ?? 'Больше 6 — Pro-версия'}} proMessage={config?.pro_message ?? PRO_MESSAGE}/>}
-                {project.stage === 'plan' && <Plan project={project} command={command} upload={upload} slideTypes={config?.slide_types ?? []} limits={{slides: config?.max_slides ?? 6, photos: config?.max_photo_slides ?? 2}} proMessage={config?.pro_message ?? PRO_MESSAGE}/>}
+                {project.stage === 'plan' && <Plan project={project} command={command} upload={upload} slideTypes={config?.slide_types ?? []} limits={{slides: config?.max_slides ?? 6, photos: config?.max_photo_slides ?? 2, photoMin: config?.photo_min ?? [1280, 720]}} proMessage={config?.pro_message ?? PRO_MESSAGE}/>}
                 {project.stage === 'style' && <section className="card form-card"><span className="eyebrow">ШАГ 4 / ДИЗАЙН</span><h2>Выберите настроение</h2><p>Готовый стиль задаст оформление всех слайдов. Или загрузите свой референс.</p>
                   <div className="preset-grid">{presets.map(p => <button key={p.number} className="preset" onClick={() => void command('select_style',{preset:p.number})}><img src={p.preview} alt={`Пример оформления стиля ${p.number}`}/><span>Стиль {p.number} →</span></button>)}</div>
                   <label className="upload-box">＋ Загрузить референс <small>JPG, PNG или WebP, до 10 МБ</small><input type="file" accept="image/jpeg,image/png,image/webp" onChange={e => { void upload('reference',e.currentTarget.files); e.currentTarget.value=''; }}/></label>
@@ -417,7 +417,11 @@ function ProNote({message}: {message: string}) {
   return <p className="pro-note">{before}<a href={`https://${link}`} onClick={e => { e.preventDefault(); openTelegramChat(`https://${link}`); }}>{link}</a>{after}</p>;
 }
 type PlanDialog = { kind: 'delete' | 'photo'; number: number } | null;
-type Limits = { slides: number; photos: number };
+type Limits = { slides: number; photos: number; photoMin: [number, number] };
+// Why a picture cannot go on a photo slide (the same rule as the server's photo_problem); '' if it can.
+const photoProblem = (width: number, height: number, [minW, minH]: [number, number]) =>
+  width <= height ? 'На весь слайд можно поставить только горизонтальное изображение'
+  : width < minW || height < minH ? `Изображение мелкое для всего слайда — будет нечётким (нужно от ${minW}×${minH})` : '';
 type Slide = Project['slides'][number];
 
 function Plan({project,command,upload,slideTypes,limits,proMessage}: Props & Upload & {slideTypes: string[]; limits: Limits; proMessage: string}) {
@@ -473,7 +477,7 @@ function Plan({project,command,upload,slideTypes,limits,proMessage}: Props & Upl
       };
       const className = 'card slide-editor' + (photo ? ' photo-slide' : '') + (dragged !== null && dragged !== s.number ? ' drop-target' : '') + (dragged === s.number ? ' dragging' : '');
       if (photo) return <article className={className} key={s.number} {...drop}>{number}<div className="slide-body">
-        <PhotoSlide project={project} slide={s} command={command} upload={upload} save={values => save(s.number, values)} error={error}/>
+        <PhotoSlide project={project} slide={s} limits={limits} command={command} upload={upload} save={values => save(s.number, values)} error={error}/>
       </div></article>;
       return <article className={className} key={s.number} {...drop}>{number}<div className="slide-body">
         <label>Заголовок<input aria-label={`Заголовок слайда ${s.number}`} aria-invalid={!!error} aria-describedby={describedBy} maxLength={1000} value={draft.title} onChange={e=>change(s,'title',e.target.value)}/></label>
@@ -518,13 +522,13 @@ function PlanModal({project, command, dialog, limits, proMessage, close}: Props 
   </section></div>;
 }
 
-function PhotoSlide({project, slide: s, command, upload, save, error}: Props & Upload & {slide: Slide; save: (values: SlideDraft) => Promise<void>; error?: string}) {
+function PhotoSlide({project, slide: s, limits, command, upload, save, error}: Props & Upload & {slide: Slide; limits: Limits; save: (values: SlideDraft) => Promise<void>; error?: string}) {
   const [caption, setCaption] = useState(s.content);
   const [open, setOpen] = useState(false);
   useEffect(() => setCaption(s.content), [s.content]);
   const changed = caption.trim() !== s.content.trim();
   const photos = new Set(project.slides.filter(x => x.type === PHOTO).map(x => x.picture));
-  const choices = byUse(project.pictures).filter(p => p.width > p.height && p.key !== s.picture && !photos.has(p.key));
+  const choices = byUse(project.pictures).filter(p => !photoProblem(p.width, p.height, limits.photoMin) && p.key !== s.picture && !photos.has(p.key));
   return <>
     <div className="photo-preview">{s.image && <img src={s.image} alt={`Фото на весь слайд ${s.number}`}/>}{caption.trim() && <span>{caption}</span>}</div>
     <p className="hint">Фото на весь слайд: края по длинной стороне могут обрезаться, главное держите ближе к центру. Подпись — на подложке внизу.</p>
@@ -534,7 +538,7 @@ function PhotoSlide({project, slide: s, command, upload, save, error}: Props & U
     <div className="acts"><button type="button" className="text-button" aria-expanded={open} onClick={() => setOpen(!open)}>Заменить фото</button><button type="button" className="text-button danger" onClick={() => void command('remove_photo_slide', {number: s.number})}>Убрать фото-слайд</button></div>
     {open && <div className="picker">
       {!!choices.length && <div className="mini">{choices.map(p => <button type="button" key={p.key} title={p.source} aria-label={`Поставить ${p.source}`} onClick={() => { void command('use_picture', {number: s.number, picture: p.key}); setOpen(false); }}><img src={p.url} alt="" loading="lazy"/></button>)}</div>}
-      <p className="hint">Только горизонтальные изображения.</p>
+      <p className="hint">Только горизонтальные изображения от {limits.photoMin[0]}×{limits.photoMin[1]}.</p>
       <label className="upload-link">＋ Загрузить новое<input type="file" accept="image/jpeg,image/png,image/webp" onChange={e => { void upload('slide', e.currentTarget.files, s.number, ''); e.currentTarget.value=''; setOpen(false); }}/></label>
     </div>}
   </>;
@@ -562,7 +566,8 @@ function SlidePicture({project, slide: s, command, upload, limits, caption, setC
   const pick = async (key: string) => { await command('use_picture', {number: s.number, picture: key}); setOpen(false); };
   const from = s.source ? (s.source.startsWith('ваше изображение') ? 'Ваше изображение' : `Из материалов: ${s.source}`) : 'Ваше изображение';
   const wide = !!s.width && !!s.height && s.width > s.height;
-  const full = photoSlides.length >= limits.photos ? `Фото на весь слайд — не больше ${limits.photos} на презентацию.` : '';
+  const small = wide ? photoProblem(s.width!, s.height!, limits.photoMin) : '';
+  const full = photoSlides.length >= limits.photos ? `Фото на весь слайд — не больше ${limits.photos} на презентацию.` : small;
   const planFull = project.slides.length >= limits.slides;  // the user chooses: delete a slide or the Pro version
   return <div className={'slot' + (s.image ? '' : ' empty')}>
     {s.image ? <>

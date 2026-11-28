@@ -311,7 +311,10 @@ class MiniAppTests(unittest.IsolatedAsyncioTestCase):
         async def refused(p,action,**values):
             r=await self.client.post(f'/api/v1/projects/{p["id"]}/commands',json={'revision':p['revision'],'action':action,**values})
             self.assertNotEqual(r.status_code,200,r.text)
-        p=await put(1,photo(1200,800,1),'Цех')
+        p=await put(2,photo(1100,700,3))
+        r=await self.client.post(f'/api/v1/projects/{p["id"]}/commands',json={'revision':p['revision'],'action':'add_photo_slide','number':2})
+        self.assertEqual(r.status_code,422); self.assertIn('мелкое',r.json()['detail'])  # blurred on the whole slide
+        p=await put(1,photo(1500,1000,1),'Цех')
         p=await put(2,photo(600,900,2))
         await refused(p,'add_photo_slide',number=2)  # vertical: not on the whole slide
         p=await self.command(p,'add_photo_slide',number=1)
@@ -328,7 +331,7 @@ class MiniAppTests(unittest.IsolatedAsyncioTestCase):
         p=await self.command(p,'move_slide',number=1,to=2)
         p=await self.command(p,'remove_photo_slide',number=2)  # its picture returns to the slide before
         self.assertEqual([(s['title'],bool(s['image'])) for s in p['slides']],[('Проверка 1',True),('Проверка 2',True)])
-        self.assertEqual(p['slides'][0]['width'],1200)
+        self.assertEqual(p['slides'][0]['width'],1500)
 
     async def test_delete_slide_and_full_plan_photo_slide(self):
         from test_source_pictures import photo
@@ -337,7 +340,7 @@ class MiniAppTests(unittest.IsolatedAsyncioTestCase):
         kinds=['титульный','текст','таблица','текст','схема','текст']
         await self.db.save_artifact(p['id'],PLAN_STEP.kind,'\n\n'.join(f'СЛАЙД {n}\nЗАГОЛОВОК: Слайд {n}\nТИП: {k}\nСОДЕРЖАНИЕ: Факт {n}' for n,k in enumerate(kinds,1)))
         p=await self.get(p)
-        r=await self.client.post(f'/api/v1/projects/{p["id"]}/uploads?kind=slide&number=4&revision={p["revision"]}',files={'file':('p.png',photo(1200,700,1),'image/png')})
+        r=await self.client.post(f'/api/v1/projects/{p["id"]}/uploads?kind=slide&number=4&revision={p["revision"]}',files={'file':('p.png',photo(1400,800,1),'image/png')})
         p=r.json()
         async def post(**values):
             return await self.client.post(f'/api/v1/projects/{p["id"]}/commands',json={'revision':p['revision'],**values})

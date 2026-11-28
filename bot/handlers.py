@@ -70,6 +70,7 @@ from bot.plan import (
     missing_data,
     parse_slide_edit,
     photo_numbers,
+    photo_problem,
     plan_slides,
     replace_slide,
     slide_fields,
@@ -863,8 +864,8 @@ async def receive_slide_photo(message: Message, db: Database, files_dir: Path, s
     if (photo.file_size or 0) > MAX_IMAGE_BYTES:
         await message.answer("Фото слишком большое (больше 10 МБ). Пришлите поменьше.")
         return
-    if number in photo_numbers(await db.get_artifact(session_id, PLAN.kind) or "") and photo.width <= photo.height:
-        await message.answer("На фото-слайд можно поставить только горизонтальное фото.", reply_markup=slide_cancel_keyboard)
+    if number in photo_numbers(await db.get_artifact(session_id, PLAN.kind) or "") and (problem := photo_problem(photo.width, photo.height)):
+        await message.answer(f"{problem}. Пришлите другое фото.", reply_markup=slide_cancel_keyboard)
         return
     data = (await message.bot.download(photo)).read()
     path = save_image(files_dir, session_id, f"Фото_слайд_{number:02d}", Image(data, "image/jpeg"))
