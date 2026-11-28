@@ -4,8 +4,11 @@ Build static font faces with scripts/build_editable_fonts.py. Full fonts (not
 text subsets) keep Cyrillic available when the recipient edits the document.
 """
 import base64
+import io
 import json
+import re
 from pathlib import Path
+from zipfile import ZIP_DEFLATED, ZipFile
 
 from lxml import etree
 
@@ -42,6 +45,46 @@ def font_bundle(policy=None):
       #presentation-viewport [data-font-role="heading"]{{font-family:"{policy['heading']}",Inter,sans-serif;}}
       #presentation-viewport [data-font-role="numbers"]{{font-family:"{policy['numbers']}",Inter,sans-serif;}}''')
     return {'css': '\n'.join(css), 'faces': faces, 'coverage': coverage, 'policy': policy}
+
+
+def drop_unused_fonts(data: bytes) -> bytes:
+    """Remove embedded families that no slide text uses. Inter is embedded up front as the
+    exporter's fallback for glyphs the style font lacks; usually no text needs it."""
+    with ZipFile(io.BytesIO(data)) as z:
+        infos = z.infolist()
+        files = {i.filename: z.read(i.filename) for i in infos}
+    used = set()
+    for name, content in files.items():
+        if re.fullmatch(r'ppt/(slides|slideLayouts|slideMasters|notesSlides)/[^/]+\.xml', name):
+            used.update(t.decode('utf-8') for t in re.findall(rb'typeface="([^"]+)"', content))
+    presentation = etree.fromstring(files['ppt/presentation.xml'])
+    font_list = presentation.find(f'{{{P}}}embeddedFontLst')
+    if font_list is None:
+        return data
+    dropped = set()
+    for entry in list(font_list):
+        if entry.find(f'{{{P}}}font').get('typeface') in used:
+            continue
+        dropped.update(child.get(f'{{{R}}}id') for child in entry if child.get(f'{{{R}}}id'))
+        font_list.remove(entry)
+    if not dropped:
+        return data
+    if not len(font_list):
+        presentation.remove(font_list)
+        presentation.attrib.pop('embedTrueTypeFonts', None)
+    rels = etree.fromstring(files['ppt/_rels/presentation.xml.rels'])
+    for rel in list(rels):
+        if rel.get('Id') in dropped:
+            files.pop('ppt/' + rel.get('Target'), None)
+            rels.remove(rel)
+    for path, root in [('ppt/presentation.xml', presentation), ('ppt/_rels/presentation.xml.rels', rels)]:
+        files[path] = etree.tostring(root, encoding='UTF-8', xml_declaration=True, standalone=True)
+    out = io.BytesIO()
+    with ZipFile(out, 'w', ZIP_DEFLATED) as z:
+        for info in infos:
+            if info.filename in files:
+                z.writestr(info, files[info.filename])
+    return out.getvalue()
 
 
 def embed_fonts(files, faces):

@@ -13,6 +13,7 @@ import aiohttp
 from lxml import etree
 from pptx import Presentation
 from .composition import composition_issues
+from .fonts import drop_unused_fonts
 from .layout import MIN_DETAIL_FONT_PX, MIN_FONT_PX, layout_issues, slide_issues
 
 
@@ -127,6 +128,7 @@ async def render(source: Path, output: Path, count: int, width: int, height: int
                     result['issues'] = slide_issues(result)
                     (source.parent / 'export-check.json').write_text(json.dumps(result, ensure_ascii=False, indent=2),
                                                                      encoding='utf-8')
+                    data = await asyncio.to_thread(drop_unused_fonts, data)
                     await asyncio.to_thread(validate_pptx, data, count, width, height)
                     tmp = output.with_suffix('.pptx.tmp')
                     tmp.write_bytes(data)
