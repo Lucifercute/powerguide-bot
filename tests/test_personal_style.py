@@ -10,7 +10,7 @@ from pathlib import Path
 from pptx import Presentation
 from pptx.util import Inches, Pt
 
-from bot.editable.passport import Passport, PassportAnswer, Fonts, finish, style_note, fix_contrast, solid, contrast
+from bot.editable.passport import Passport, PassportAnswer, Fonts, finish, style_note, fix_contrast, solid, contrast, measured_zones
 from bot.editable.reference import picked, slides_deck, layout_deck, pptx_fonts, slide_number, add_slide_numbers, kind_of
 from bot.pipeline import STYLE_PASSPORT, STYLE_PASSPORT_ALT, STYLE_SAMPLE, STYLE_REF, BACKGROUND_CHOICE
 
@@ -103,9 +103,22 @@ class PassportFinishTests(unittest.TestCase):
         self.assertGreaterEqual(contrast(col['on-primary'], col['primary']), 4.5)  # the accent got darker
         self.assertTrue(p.details.endswith('Блоки с деталями — не на primary.'))
         self.assertEqual(p.details.count('Цвет детали'), 1)
-        self.assertEqual(p.substitutions[0], 'Arial Narrow → Montserrat')
+        self.assertEqual(p.substitutions[0], 'Arial Narrow → Inter')  # the most used font is the body text's
         self.assertIn('Arial Narrow', style_note(p.to_json()))
         self.assertEqual(Passport.from_json(p.to_json()), p)
+
+
+class MeasuredZonesTests(unittest.TestCase):
+    def test_code_zones_replace_the_models_and_a_patterned_background_keeps_them(self):
+        model = ('## ФОН\n- Базовый цвет: #FFFFFF.\n- Зона заголовка: x 35–84 %, y 5–20 %.\n- Зона контента: x 35–95 %, y 20–92 %.\n'
+                 '- Зоны без текста: x 0–34 %, y 0–100 % (дуга).\n\n## ТОКЕНЫ\n')
+        code = 'Зона заголовка: x 5–84 %, y 5–20 %.\nЗона контента: x 5–95 %, y 20–92 %.\nЗоны без текста: x 85–96 %, y 3–22 %.'
+        out = measured_zones(model, code)
+        self.assertIn('- Зона контента: x 5–95 %', out)
+        self.assertNotIn('35–95', out)
+        self.assertNotIn('дуга', out)
+        self.assertLess(out.index('Зоны без текста'), out.index('## ТОКЕНЫ'))
+        self.assertEqual(measured_zones(model, 'Фон пёстрый: занято 50% площади.'), model)
 
 
 class PersonalStyleFlowTests(unittest.IsolatedAsyncioTestCase):
