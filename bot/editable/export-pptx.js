@@ -553,6 +553,15 @@ function measureUserPhotos(slide){
  }
  return found;
 }
+// The slide's own display from its CSS, not the one the viewer or a previous step put inline:
+// slides differ (block, flex column, flex row, grid), and one slide's value breaks another's layout.
+function ownDisplay(slide){
+ const value=slide.style.getPropertyValue('display'),priority=slide.style.getPropertyPriority('display');
+ slide.style.removeProperty('display');
+ const display=getComputedStyle(slide).display;
+ if(value)slide.style.setProperty('display',value,priority);
+ return display==='none'?'block':display;
+}
 async function collectSlides(options={}){
  normalizeFonts();
  if(!document.getElementById('pg-no-word-split')){
@@ -565,12 +574,11 @@ async function collectSlides(options={}){
  await Promise.all(Array.from(document.images).map(i=>i.decode().catch(()=>{})));
  const slides=Array.from(document.querySelectorAll('section.slide')),viewport=document.getElementById('presentation-viewport');
  if(slides.length!==(globalThis.POWERGUIDE_EXPORT_CONFIG?.slideCount||5))throw Error('Unexpected slide count');
- const active=slides.find(s=>getComputedStyle(s).display!=='none')||slides[0];
- const slideDisplay=getComputedStyle(active).display==='none'?'block':getComputedStyle(active).display;
+ const displays=new Map(slides.map(s=>[s,ownDisplay(s)]));
  const nodes=[viewport,...slides].filter(Boolean),saved=nodes.map(el=>[el,el.getAttribute('style')]);
  try{
   if(viewport)viewport.style.cssText+=`;transform:none!important;position:relative!important;top:0!important;left:0!important;width:${W}px!important;height:auto!important;`;
-  for(const slide of slides)slide.style.cssText+=`;display:${slideDisplay}!important;width:${W}px!important;height:${H}px!important;transform:none!important;flex-shrink:0!important;`;
+  for(const slide of slides)slide.style.cssText+=`;display:${displays.get(slide)}!important;width:${W}px!important;height:${H}px!important;transform:none!important;flex-shrink:0!important;`;
   const results=[];
   for(const slide of slides){
    const userPhotos=measureUserPhotos(slide),fit=fitWords(slide,minFont,minDetail),collisions=measureCollisions(slide);
@@ -605,7 +613,7 @@ async function collectSlides(options={}){
  }finally{for(const [el,style] of saved){if(style===null)el.removeAttribute('style');else el.setAttribute('style',style);}}
 }
 function download(data,name,type){const blob=new Blob([data],{type}),a=document.createElement('a'),url=URL.createObjectURL(blob);a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),30000);}
-globalThis.PowerGuidePptx={buildPptx,collectSlides,zipStore,shapeXML,textXML,pictureXML,clipPoints,color,coverCrop,roundedPoints,intersectPolygon,clipObjects};
+globalThis.PowerGuidePptx={buildPptx,collectSlides,ownDisplay,zipStore,shapeXML,textXML,pictureXML,clipPoints,color,coverCrop,roundedPoints,intersectPolygon,clipObjects};
 if(typeof document!=='undefined'){
  normalizeFonts();
  const button=document.createElement('button');button.textContent='Скачать редактируемый PPTX';button.style.cssText='position:fixed;top:16px;right:20px;z-index:10000;border:0;border-radius:8px;background:#0E5FC4;color:white;padding:14px 22px;font:600 16px Arial;cursor:pointer;box-shadow:0 3px 12px #0002';

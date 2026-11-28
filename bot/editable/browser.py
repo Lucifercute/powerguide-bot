@@ -137,11 +137,11 @@ async def render(source: Path, output: Path, count: int, width: int, height: int
                         await cdp.evaluate('''(()=>{
                           document.querySelectorAll('#pg-nav,#export-editable-pptx').forEach(e=>e.style.display='none');
                           const slides=[...document.querySelectorAll('section.slide')];
-                          globalThis.previewDisplay=getComputedStyle(slides.find(s=>getComputedStyle(s).display!=='none')).display;
+                          globalThis.previewDisplays=slides.map(s=>PowerGuidePptx.ownDisplay(s));
                         })()''')
                         for index in range(count):
                             await cdp.evaluate(f'''(()=>{{
-                              [...document.querySelectorAll('section.slide')].forEach((s,i)=>s.style.setProperty('display',i==={index}?previewDisplay:'none','important'));
+                              [...document.querySelectorAll('section.slide')].forEach((s,i)=>s.style.setProperty('display',i==={index}?previewDisplays[i]:'none','important'));
                             }})()''')
                             shot = await cdp.call('Page.captureScreenshot', {'format': 'png', 'captureBeyondViewport': False})
                             (source.parent / f'preview-slide-{index + 1}.png').write_bytes(base64.b64decode(shot['data']))
