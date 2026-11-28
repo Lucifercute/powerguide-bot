@@ -77,8 +77,21 @@ def busy_boxes(rows, min_cells=2) -> list[tuple[int, int, int, int]]:
     if not rows:
         return []
     gw, gh = len(rows[0]), len(rows)
-    busy = {(x, y) for y, r in enumerate(rows) for x, c in enumerate(r) if c == '1'}
-    seen, boxes = set(), []
+    # A band across the slide (a stripe along the top or bottom edge) is its own busy place: else
+    # it glues the decor of both sides into one box over the whole slide.
+    band = [r.count('1') > gw * .8 for r in rows]
+    boxes = []
+    y = 0
+    while y < gh:
+        if band[y]:
+            y0 = y
+            while y < gh and band[y]:
+                y += 1
+            boxes.append((gw * (y - y0), 0, 100, y0 * 100 // gh, -(-y * 100 // gh)))
+        else:
+            y += 1
+    busy = {(x, y) for y, r in enumerate(rows) for x, c in enumerate(r) if c == '1' and not band[y]}
+    seen = set()
     for start in sorted(busy):
         if start in seen:
             continue

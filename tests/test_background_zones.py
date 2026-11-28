@@ -11,7 +11,7 @@ from PIL import Image, ImageDraw
 from bot.editable.browser import render, chrome_path
 from bot.editable.html import template
 from bot.editable.layout import slide_issues
-from bot.editable.zones import busy_mask, check_zones, free_zones, is_mark
+from bot.editable.zones import busy_mask, busy_boxes, check_zones, free_zones, is_mark
 
 
 def background(logo=True, decor=True, size=(1600, 900)):
@@ -37,6 +37,19 @@ class ZoneTests(unittest.TestCase):
         x0, x1, y0, y1 = zones['content']
         self.assertEqual((x0, x1), (5, 95))
         self.assertGreaterEqual(y0, 20)
+
+    def test_bands_do_not_glue_side_decor_into_one_box(self):
+        im = Image.new('RGB', (1600, 900), 'white')
+        d = ImageDraw.Draw(im)
+        d.rectangle([0, 0, 1600, 40], fill=(20, 60, 140))      # band along the top
+        d.rectangle([0, 860, 1600, 900], fill=(20, 60, 140))   # band along the bottom
+        d.rectangle([0, 40, 200, 860], fill=(120, 160, 220))   # decor on the left
+        d.rectangle([1450, 600, 1600, 860], fill=(120, 160, 220))  # decor bottom right
+        buf = io.BytesIO()
+        im.save(buf, 'PNG')
+        boxes = busy_boxes(busy_mask(buf.getvalue()))
+        self.assertNotIn((0, 100, 0, 100), boxes)
+        self.assertTrue(any(b[:2] == (0, 100) and b[3] <= 6 for b in boxes))  # the top band itself
 
     def test_corner_decor_on_the_left_keeps_one_left_edge(self):
         im = Image.new('RGB', (1600, 900), 'white')
