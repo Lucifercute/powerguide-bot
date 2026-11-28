@@ -16,6 +16,7 @@ import httpx
 from PIL import Image as PILImage
 
 from bot.db import Database
+from bot.editable.passport import Passport
 from bot.llm import Image
 from bot.pipeline import BackgroundFields, Pipeline, PLAN, PicturePlacement
 from bot.questions import QuestionBank
@@ -37,6 +38,10 @@ def signed_data(token, uid=42, timestamp=None):
     return urlencode(data)
 
 
+FAKE_PASSPORT = Passport('# ПЕРСОНАЛЬНЫЙ СТИЛЬ', {'heading': 'Inter', 'body': 'Inter', 'numbers': 'Inter'}, '- Деталь',
+                         ['Arial Narrow → Roboto Condensed'])
+
+
 def fake_pipeline(image):
     return SimpleNamespace(
         analyze_survey=AsyncMock(return_value=({'about.type':'Компания'},'fake')),
@@ -49,7 +54,8 @@ def fake_pipeline(image):
         style=AsyncMock(return_value=('simple','fake')),descriptions=AsyncMock(return_value=(DESCRIPTIONS,'fake')),
         slide_prompt=Mock(return_value='prompt'),slide=AsyncMock(return_value=(image,'fake')),
         check_slide_text=AsyncMock(return_value=([],'fake')),
-        editable_service=SimpleNamespace(generate=AsyncMock()),
+        editable_service=SimpleNamespace(generate=AsyncMock(), passport=AsyncMock(return_value=FAKE_PASSPORT),
+                                         sample=AsyncMock(return_value=image.data)),
         )
 
 

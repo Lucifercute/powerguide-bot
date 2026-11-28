@@ -38,7 +38,8 @@ class PresentationEngine:
             await update_project(db, sid, stage='plan', waiting_for=None)
         elif action in ('background', 'background_change'):
             await progress('Рисую фон для слайдов…')
-            await presentation.draw_background(db, pipeline, self.files_dir, sid, change=action == 'background_change')
+            await presentation.draw_background(db, pipeline, self.files_dir, sid, change=action == 'background_change',
+                                               progress=progress)
             await update_project(db, sid, stage='background', waiting_for=None)
         elif action == 'generate':
             if await db.get_artifact(sid, BACKGROUND_ACCEPTED) is None:

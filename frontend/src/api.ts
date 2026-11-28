@@ -8,6 +8,7 @@ export type Project = Summary & {
   job: { id: number; action: string; status: string; progress: string; error: string | null } | null;
   busy: boolean; actions: string[]; backgrounds: { choice: string; url: string }[];
   can_change_background: boolean; reference: string | null; mode: string | null;
+  can_redraw_background?: boolean; reference_kind?: string | null; reference_name?: string; style_note?: string;
   files: { kind: string; label: string; url: string }[];
   previews: { number: number; url: string }[]; html_preview: string | null; text_report: string;
 };

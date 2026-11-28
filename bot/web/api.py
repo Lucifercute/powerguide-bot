@@ -25,8 +25,11 @@ from bot.pipeline import (
     user_image_kind, slide_kind, VOLUME_CHOICES, VOLUME_KEY, VOLUME_PRO, volume_choice,
     USAGE_CHOICES, USAGE_KEY, usage_choice,
     SOURCE_PICTURES, SOURCE_PICTURES_HIDDEN, SOURCE_PICTURES_OFF, OWN_PICTURES, MAX_OWN_PICTURES,
+    STYLE_PASSPORT, STYLE_SAMPLE, STYLE_SAMPLE_ALT,
 )
 from bot.source_images import for_slide
+from bot.editable.passport import style_note
+from bot.editable.reference import kind_of as reference_kind
 from bot.presentation import (refresh_source_pictures, load_pictures, turned_off, hidden_pictures, pool, picture_set, use_picture, all_pictures,
                               move_slide, add_photo_slide, remove_photo_slide, delete_slide, PRO_STUB)
 import dataclasses
@@ -41,7 +44,7 @@ from bot.web.auth import current_user, telegram_user, issue_session, is_loopback
 from bot.web.settings import WebSettings
 from bot.web.storage import (Conflict, QuotaExceeded, row, rows, project, latest_job,
                              update_project, enqueue, cancel, result_files)
-from bot.web.uploads import source_file, inspect_image
+from bot.web.uploads import source_file, inspect_image, reference_document
 
 
 class Login(BaseModel):
@@ -297,9 +300,14 @@ def create_app(settings: WebSettings | None = None):
                         **slide_image(n)} for n, text in slides.items()],
             'notes': general, 'job': {k: job[k] for k in ('id','action','status','progress','error')} if job else None,
             'busy': busy, 'actions': actions,
-            'backgrounds': [{'choice': choice, 'url': root+f'/assets/{kind}'} for choice, kind in [('1',BACKGROUND),('2',BACKGROUND_ALT)] if a.get(kind)],
+            'backgrounds': [{'choice': choice, 'url': root+f'/assets/{sample if a.get(sample) else kind}'}
+                            for choice, kind, sample in [('1',BACKGROUND,STYLE_SAMPLE),('2',BACKGROUND_ALT,STYLE_SAMPLE_ALT)] if a.get(kind)],
             'can_change_background': BACKGROUND_ATTEMPT not in a,
+            'can_redraw_background': reference_kind(a.get(STYLE_REF) or '') != 'pptx',
             'reference': root+'/assets/'+STYLE_REF if a.get(STYLE_REF) else None,
+            'reference_kind': reference_kind(a[STYLE_REF]) if a.get(STYLE_REF) else None,
+            'reference_name': a.get('style_ref_name', ''),
+            'style_note': style_note(a.get(STYLE_PASSPORT)),
             'mode': a.get('generation_mode'), 'files': [{'kind': k,'label': v['label'],'url': root+'/files/'+k} for k,v in files.items() if Path(v['path']).is_file()],
             'previews': previews, 'html_preview': root+'/preview' if a.get('editable_html') and p['status']=='completed' else None,
             'text_report': a.get('text_report', ''),
@@ -480,6 +488,8 @@ def create_app(settings: WebSettings | None = None):
                 elif action == 'change_background' and stage == 'background' and BACKGROUND_ATTEMPT not in a:
                     if body.change == 'edit' and not body.text.strip():
                         raise ValueError('Опишите, что изменить в фоне')
+                    if body.change == 'redraw' and reference_kind(a.get(STYLE_REF) or '') == 'pptx':
+                        raise ValueError('Фон взят из вашей презентации. Опишите, что изменить в стиле')
                     await db.save_artifact(sid, BACKGROUND_ATTEMPT, body.change, 'user')
                     await db.save_artifact(sid, BACKGROUND_COMMENT, body.text.strip(), 'user')
                     await queue('background_change')
@@ -534,7 +544,8 @@ def create_app(settings: WebSettings | None = None):
         if kind == 'slide' and (number not in plan_slides((await db.get_artifacts(sid)).get(PLAN.kind,'')) or len(caption)>100):
             raise ValueError('Неверный слайд или подпись длиннее 100 символов')
         chunks, size = [], 0
-        limit = 20_000_000 if kind=='source' else 10_000_000
+        document = kind == 'reference' and Path(file.filename or '').suffix.lower() in ('.pdf', '.pptx')
+        limit = 20_000_000 if kind=='source' or document else 10_000_000
         try:
             while chunk := await file.read(1024*1024):
                 size += len(chunk)
@@ -552,6 +563,8 @@ def create_app(settings: WebSettings | None = None):
             import os
             source = await source_file(folder/'sources', file.filename or 'file', data, os.getenv('LIBREOFFICE_PATH') or _find_libreoffice())
             path = source.path
+        elif document:
+            path = await reference_document(folder, file.filename or 'reference', data)
         else:
             dimensions, suffix = await asyncio.to_thread(inspect_image, data)
             if kind == 'picture':  # like the pictures taken from the sources: shorter side at most 1000 px
@@ -572,6 +585,7 @@ def create_app(settings: WebSettings | None = None):
                     await db.add_source_file(sid, source)
                 elif kind == 'reference':
                     await db.save_artifact(sid, STYLE_REF, str(path), 'user')
+                    await db.save_artifact(sid, 'style_ref_name', Path(file.filename or '').name[:100], 'user')
                 elif kind == 'picture':
                     own = load_pictures(await db.get_artifact(sid, OWN_PICTURES))
                     if len(own) >= MAX_OWN_PICTURES:
@@ -604,7 +618,7 @@ def create_app(settings: WebSettings | None = None):
     @app.get('/api/v1/projects/{sid}/assets/{kind}')
     async def asset(sid: int, kind: str, user=Depends(current_user), db=Depends(database)):
         await owned(db, sid, user)
-        allowed = {BACKGROUND, BACKGROUND_ALT, STYLE_REF} | {user_image_kind(n) for n in range(1,11)} | {slide_kind(n) for n in range(1,11)}
+        allowed = {BACKGROUND, BACKGROUND_ALT, STYLE_REF, STYLE_SAMPLE, STYLE_SAMPLE_ALT} | {user_image_kind(n) for n in range(1,11)} | {slide_kind(n) for n in range(1,11)}
         if kind not in allowed:
             raise HTTPException(404)
         value = await db.get_artifact(sid, kind)

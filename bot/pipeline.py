@@ -78,6 +78,12 @@ BACKGROUND_COMMENT = "background_comment"  # the user's comment for "edit"
 BACKGROUND_ALT = "background_alt"  # path to the second background
 BACKGROUND_ALT_FIELDS = "background_alt_fields"  # JSON of BackgroundFields for "redraw", reused on retry
 BACKGROUND_CHOICE = "background_choice"  # "2" = the user picked the second background; else the first
+# The style passport for the editable slides when no prepared design is picked (bot.editable.passport):
+# JSON of Passport per background, and the sample slide shown instead of the bare background.
+STYLE_PASSPORT = "style_passport"
+STYLE_PASSPORT_ALT = "style_passport_alt"
+STYLE_SAMPLE = "style_sample"
+STYLE_SAMPLE_ALT = "style_sample_alt"
 ATTEMPT_EDIT = "edit"
 ATTEMPT_REDRAW = "redraw"
 
@@ -211,6 +217,7 @@ _DESCRIPTION_HEADER = re.compile(r"^[\s#*_«\"]*Изображение\s+(\d+)\b
 BACKGROUND_PROMPT = "04_background"
 BACKGROUND_FIELDS_PROMPT = "04a_background_fields"
 BACKGROUND_EDIT_PROMPT = "04b_background_edit"
+BACKGROUND_REFERENCE_PROMPT = "04h_background_reference"  # added to 04 with a reference: a calm middle for the text
 BACKGROUND_REDRAW_PROMPT = "04c_background_redraw"  # added to 04 when the previous background is attached
 BACKGROUND_FIELDS_REDRAW_PROMPT = "04d_background_fields_redraw"  # added to 04a for a different direction
 STYLE_PROMPT = "05_style"
@@ -714,6 +721,8 @@ class Pipeline:
         prompt = build_background_prompt(load_prompt(self.prompts_dir, BACKGROUND_PROMPT), ratio, fields)
         if previous is not None:
             prompt += "\n\n" + load_prompt(self.prompts_dir, BACKGROUND_REDRAW_PROMPT)
+        if reference is not None and (self.prompts_dir / f"{BACKGROUND_REFERENCE_PROMPT}.md").is_file():
+            prompt += "\n\n" + load_prompt(self.prompts_dir, BACKGROUND_REFERENCE_PROMPT)
         log.info("Background prompt:\n%s", prompt)
         contents: list = [prompt]
         for image in (reference, previous):

@@ -21,8 +21,11 @@ from bot.pipeline import (
     BACKGROUND_ALT, BACKGROUND_ALT_FIELDS, BACKGROUND_ATTEMPT, BACKGROUND_COMMENT,
     ATTEMPT_EDIT, BackgroundFields, MAX_SLIDES, VOLUME_KEY, volume_choice, restrict_placements,
     PICTURE_MAX_WORDS, PICTURE_MAX_WORDS_READING, for_reading, USAGE_KEY, usage_choice,
+    STYLE_PASSPORT, STYLE_PASSPORT_ALT, STYLE_SAMPLE, STYLE_SAMPLE_ALT,
 )
+from bot.llm import Image
 from bot.runtime import load_image, save_image, session_ratio
+from bot.editable.reference import prepare, refit_background
 
 
 async def analyze_survey(db, bank, pipeline, sid):
@@ -229,13 +232,61 @@ async def place_source_pictures(db, pipeline, sid, progress):
                            json.dumps([p.model_dump() for p in placements], ensure_ascii=False), 'auto')
 
 
-async def draw_background(db, pipeline, files_dir, sid, *, change=False):
+def libreoffice():
+    from bot.config import _find_libreoffice
+    import os
+    return os.getenv('LIBREOFFICE_PATH') or _find_libreoffice()
+
+
+async def draw_background(db, pipeline, files_dir, sid, *, change=False, progress=None):
+    """The background (or the second one), then its style passport and sample slide. Returns what
+    the user sees: the sample slide (the background with a heading, cards and a chart in the
+    passport's colours and fonts) and its path; the bare background if there is no passport."""
     a = await db.get_artifacts(sid)
     target = BACKGROUND_ALT if change else BACKGROUND
-    if a.get(target) and Path(a[target]).is_file():
-        return load_image(a[target]), Path(a[target])
+    reference = await prepare(a[STYLE_REF], libreoffice()) if a.get(STYLE_REF) else None
+    if not (a.get(target) and Path(a[target]).is_file()):
+        await _draw(db, pipeline, files_dir, sid, a, change, reference)
+        a = await db.get_artifacts(sid)
+    background = load_image(a[target])
+    sample = await style_passport(db, pipeline, files_dir, sid, a, change, reference, background, progress)
+    return sample or (background, Path(a[target]))
+
+
+async def style_passport(db, pipeline, files_dir, sid, a, change, reference, background, progress=None):
+    """Prompt 05h for this background → the passport and the sample slide (artifacts). None
+    without the editable service (the raster-only setup)."""
+    service = getattr(pipeline, 'editable_service', None)
+    if service is None or not hasattr(service, 'passport'):
+        return None
+    key, sample_key = (STYLE_PASSPORT_ALT, STYLE_SAMPLE_ALT) if change else (STYLE_PASSPORT, STYLE_SAMPLE)
+    if a.get(key) and a.get(sample_key) and Path(a[sample_key]).is_file():
+        return load_image(a[sample_key]), Path(a[sample_key])
+    comment = a.get(BACKGROUND_COMMENT, '') if change else ''
+    if progress:
+        await progress('Подбираю цвета, шрифты и элементы слайдов под этот фон…')
+    result = await service.passport(reference.parts if reference else [], background,
+                                    reference.fonts if reference else [], comment)
+    result.slide_number = reference.slide_number if reference else None
+    await db.save_artifact(sid, key, result.to_json(), 'passport')
+    sample = Image(await service.sample(result, background), 'image/png')
+    path = save_image(files_dir, sid, 'Образец_2' if change else 'Образец', sample)
+    await db.save_artifact(sid, sample_key, str(path), 'code')
+    return sample, path
+
+
+async def _draw(db, pipeline, files_dir, sid, a, change, ref):
+    target = BACKGROUND_ALT if change else BACKGROUND
     ratio = await session_ratio(db, sid)
-    reference = load_image(a[STYLE_REF]) if a.get(STYLE_REF) else None
+    if ref is not None and ref.kind == 'pptx':
+        # The user's own layout is the background: logos and footers stay as they are.
+        a_, b_ = map(float, ratio.split(':'))
+        width = 1600 if a_ >= b_ else 900
+        image = Image(refit_background(ref.layout, width, round(width * b_ / a_)), 'image/png')
+        path = save_image(files_dir, sid, 'Фон_2' if change else 'Фон', image)
+        await db.save_artifact(sid, target, str(path), 'layout')
+        return
+    reference = ref.parts[0] if ref else None
     if BACKGROUND_FIELDS in a:
         fields = BackgroundFields.model_validate_json(a[BACKGROUND_FIELDS])
     else:

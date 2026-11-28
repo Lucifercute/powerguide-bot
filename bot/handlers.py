@@ -52,6 +52,9 @@ from bot.pipeline import (
     STYLE,
     STYLE_PRESET,
     STYLE_REF,
+    STYLE_PASSPORT,
+    STYLE_SAMPLE,
+    STYLE_SAMPLE_ALT,
     SURVEY_CONFIRMED,
     TZ,
     USAGE_CHOICES,
@@ -267,6 +270,40 @@ BACKGROUND_CAPTION = (
     "Фон для слайдов. Если нравится — «Принять». Чтобы поправить детали — «Доработать», "
     "чтобы получить совсем другой вариант — «Нарисовать заново». Изменить фон можно один раз."
 )
+BACKGROUND_CAPTION_SAMPLE = (
+    "Так будут выглядеть ваши слайды: фон, цвета и шрифты. Если нравится — «Принять». "
+    "Чтобы поправить — «Доработать» и опишите своими словами. Изменить можно один раз."
+)
+background_keyboard_layout = InlineKeyboardMarkup(
+    inline_keyboard=[[InlineKeyboardButton(text="Принять", callback_data=BACKGROUND_ACCEPT)],
+                     [InlineKeyboardButton(text="Доработать", callback_data=BACKGROUND_EDIT)]]
+)
+
+
+def own_layout(artifacts) -> bool:
+    """The background is the layout of the user's PPTX: it is kept, only the style is redone."""
+    from bot.editable.reference import kind_of
+    return bool(artifacts.get(STYLE_REF)) and kind_of(artifacts[STYLE_REF]) == 'pptx'
+
+
+def background_offer(artifacts) -> tuple:
+    """What the chat shows for the first background: (image path, caption, keyboard)."""
+    from bot.editable.passport import style_note
+    if artifacts.get(STYLE_SAMPLE):
+        note = style_note(artifacts.get(STYLE_PASSPORT))
+        caption = BACKGROUND_CAPTION_SAMPLE + (f"\n\n{note}" if note else "")
+        return (artifacts[STYLE_SAMPLE], caption,
+                background_keyboard_layout if own_layout(artifacts) else background_keyboard)
+    return artifacts[BACKGROUND], BACKGROUND_CAPTION, background_keyboard
+
+
+def background_pair(artifacts) -> tuple:
+    """The two variants as the user sees them: sample slides if there are, else the backgrounds."""
+    first = artifacts.get(STYLE_SAMPLE) or artifacts[BACKGROUND]
+    second = artifacts.get(STYLE_SAMPLE_ALT) or artifacts[BACKGROUND_ALT]
+    return load_image(first), load_image(second)
+
+
 BACKGROUND_COMMENT_REQUEST = "В свободной форме укажите, что в фоне понравилось и что не понравилось."
 
 # Where the background of a session stands (see background_stage).
@@ -306,12 +343,14 @@ slide_cancel_keyboard = InlineKeyboardMarkup(
 STYLE_REF_REQUEST = (
     "Теперь дизайн слайдов.\n\n"
     "Если у вас есть картинка, стиль которой нравится (фото, скриншот, слайд из другой презентации), "
-    "пришлите её одним изображением — фон сделаю в похожем стиле. Если нет — нажмите «Пропустить»."
+    "пришлите её одним изображением или файлом PDF / PowerPoint — оформлю слайды в похожем стиле. "
+    "Если нет — нажмите «Пропустить»."
 )
 STYLE_CHOICE_INTRO = "Теперь дизайн слайдов. Ниже — готовые стили: выберите один кнопкой под картинкой."
 STYLE_CHOICE_REST = (
     "Не подошло? Пришлите свою картинку, стиль которой нравится (фото, скриншот, слайд из другой "
-    "презентации), — фон сделаю в похожем стиле. Если ничего не нужно — нажмите «Пропустить»."
+    "презентации), или файл PDF / PowerPoint — оформлю слайды в похожем стиле. "
+    "Если ничего не нужно — нажмите «Пропустить»."
 )
 
 # Sessions whose pipeline is running right now: protects from double-clicks and
@@ -1018,14 +1057,36 @@ async def receive_style_ref(
     await run_design(message, db, pipeline, files_dir, session_id)
 
 
+async def receive_style_document(
+    message: Message, db: Database, pipeline: Pipeline, files_dir: Path, session_id: int, document
+) -> None:
+    """A PDF or PPTX reference: checked (a PPTX converted at once), then the background."""
+    from bot.web.uploads import reference_document
+    if (document.file_size or 0) > 20_000_000:
+        await message.answer("Файл больше 20 МБ. Пришлите поменьше или картинку.")
+        return
+    await message.answer("Читаю файл…")
+    data = (await message.bot.download(document)).read()
+    try:
+        path = await reference_document(files_dir / str(session_id), document.file_name, data)
+    except ValueError as e:
+        await message.answer(str(e))
+        return
+    await db.save_artifact(session_id, STYLE_REF, str(path), model="user")
+    await db.save_artifact(session_id, "style_ref_name", document.file_name[:100], model="user")
+    await db.set_waiting_for(session_id, None)
+    await message.answer("Референс получен.")
+    await run_design(message, db, pipeline, files_dir, session_id)
+
+
 @_running.handle_cancellation
 async def run_design(message: Message, db: Database, pipeline: Pipeline, files_dir: Path, session_id: int) -> None:
     """Generate the first background (prompt 04) and show it with «Принять» / «Доработать» /
     «Нарисовать заново». The prompt fields are filled from the ТЗ once and reused on retry."""
-    await message.answer("Рисую фон для слайдов…")
-    image, path = await presentation.draw_background(db, pipeline, files_dir, session_id)
-    await message.answer_photo(BufferedInputFile(image.data, filename=path.name),
-                               caption=BACKGROUND_CAPTION, reply_markup=background_keyboard)
+    await message.answer("Рисую фон и подбираю стиль слайдов…")
+    await presentation.draw_background(db, pipeline, files_dir, session_id)
+    path, caption, keyboard = background_offer(await db.get_artifacts(session_id))
+    await message.answer_photo(FSInputFile(path), caption=caption, reply_markup=keyboard)
 
 
 def background_stage(artifacts: dict[str, str], waiting_for: str | None) -> str | None:
@@ -1055,8 +1116,8 @@ async def run_background_change(
     """
     artifacts = await db.get_artifacts(session_id)
     await message.answer("Готовлю новый вариант фона…")
-    image, _ = await presentation.draw_background(db, pipeline, files_dir, session_id, change=True)
-    await show_background_choice(message, load_image(artifacts[BACKGROUND]), image, artifacts[BACKGROUND_ATTEMPT])
+    await presentation.draw_background(db, pipeline, files_dir, session_id, change=True)
+    await show_background_choice(message, *background_pair(await db.get_artifacts(session_id)), artifacts[BACKGROUND_ATTEMPT])
 
 
 async def show_background_choice(message: Message, first: Image, second: Image, attempt: str) -> None:
@@ -1617,6 +1678,9 @@ async def on_background_redraw(
     session_id = await session_at_background(callback, db, {BG_OFFERED})
     if session_id is None:
         return
+    if own_layout(await db.get_artifacts(session_id)):
+        await callback.message.answer("Фон взят из вашей презентации. Нажмите «Доработать» и опишите, что изменить в стиле.")
+        return
     await callback.message.edit_reply_markup(reply_markup=None)
     await db.save_artifact(session_id, BACKGROUND_ATTEMPT, ATTEMPT_REDRAW, model="user")
     await run_background_change(callback.message, db, pipeline, files_dir, session_id)
@@ -1695,8 +1759,12 @@ async def on_document(
     if waiting_for == WAIT_STYLE_REF:
         # An image sent "as a file" keeps full quality; accept it like a photo.
         mime_type = message.document.mime_type or ""
+        name = message.document.file_name or ""
+        if Path(name).suffix.lower() in (".pdf", ".pptx"):
+            await receive_style_document(message, db, pipeline, files_dir, session_id, message.document)
+            return
         if mime_type not in IMAGE_EXTENSIONS:
-            await message.answer("Пришлите картинку в формате JPG, PNG или WebP.")
+            await message.answer("Пришлите картинку (JPG, PNG, WebP) или файл PDF / PowerPoint (.pptx).")
             return
         await receive_style_ref(message, db, pipeline, files_dir, session_id, message.document, mime_type)
         return

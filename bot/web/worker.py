@@ -58,9 +58,10 @@ class Worker:
                 from bot.pipeline import BACKGROUND, BACKGROUND_ALT, BACKGROUND_ATTEMPT
                 from bot.runtime import load_image
                 if BACKGROUND_ALT in a:
-                    await h.show_background_choice(message, load_image(a[BACKGROUND]), load_image(a[BACKGROUND_ALT]), a[BACKGROUND_ATTEMPT])
+                    await h.show_background_choice(message, *h.background_pair(a), a[BACKGROUND_ATTEMPT])
                 else:
-                    await message.answer_photo(FSInputFile(a[BACKGROUND]), caption=h.BACKGROUND_CAPTION, reply_markup=h.background_keyboard)
+                    path, caption, keyboard = h.background_offer(a)
+                    await message.answer_photo(FSInputFile(path), caption=caption, reply_markup=keyboard)
 
     async def run_job(self, job):
         db = Database(self.settings.db_path)

@@ -67,3 +67,31 @@ async def source_file(folder: Path, name: str, data: bytes, soffice=None):
         if isinstance(error, UnreadableFile):
             raise ValueError('Не удалось прочитать документ. Проверьте файл и его формат.') from error
         raise
+
+
+async def reference_document(folder: Path, name: str, data: bytes) -> Path:
+    """A PDF or PPTX style reference: checked, saved; a PPTX is converted at once (slides, layout,
+    fonts — cached next to it), so an unreadable deck is reported now, not at the background step."""
+    from bot.editable.reference import prepare
+    from bot.presentation import libreoffice
+    suffix = Path(name).suffix.lower()
+    if suffix == '.pdf' and not data.lstrip().startswith(b'%PDF-'):
+        raise ValueError('Файл не является PDF')
+    if suffix == '.pptx':
+        try:
+            with zipfile.ZipFile(io.BytesIO(data)) as archive:
+                if sum(x.file_size for x in archive.infolist()) > 100_000_000 or 'ppt/presentation.xml' not in archive.namelist():
+                    raise ValueError('Не удалось прочитать презентацию PowerPoint')
+        except zipfile.BadZipFile as e:
+            raise ValueError('Не удалось прочитать презентацию PowerPoint') from e
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / ('reference-' + uuid.uuid4().hex + suffix)
+    path.write_bytes(data)
+    if suffix == '.pptx':
+        try:
+            await prepare(path, libreoffice())
+        except Exception:
+            for leftover in folder.glob(path.stem + '*'):
+                leftover.unlink(missing_ok=True)
+            raise ValueError('Не удалось прочитать презентацию PowerPoint. Пришлите картинку или PDF.')
+    return path

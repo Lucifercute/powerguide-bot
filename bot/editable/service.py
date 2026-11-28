@@ -16,7 +16,10 @@ from pathlib import Path
 from google.genai import types
 from PIL import Image as PILImage
 
-from bot.pipeline import PLAN, TZ, DATA, STYLE, STYLE_PRESET, MAX_SLIDES, UNIVERSAL_DIR, for_reading
+from bot.pipeline import (PLAN, TZ, DATA, STYLE, STYLE_PRESET, MAX_SLIDES, UNIVERSAL_DIR, for_reading,
+                          STYLE_PASSPORT, STYLE_PASSPORT_ALT, BACKGROUND_CHOICE)
+from .passport import Passport
+from .reference import add_slide_numbers
 from bot.plan import photo_numbers, plan_slides, slide_fields
 from bot.presets import PresetStore
 from bot.runtime import chosen_background, load_user_images, session_ratio
@@ -296,8 +299,28 @@ class EditableService:
             if for_reading(await db.get_answers(session_id)) and details.is_file() and context.get('style_description'):
                 # A presentation also read on a computer: the passport's addition for the details floor.
                 context['style_description'] += '\n\n' + details.read_text(encoding='utf-8').strip()
+        elif (chosen := artifacts.get(STYLE_PASSPORT_ALT if artifacts.get(BACKGROUND_CHOICE) == '2' else STYLE_PASSPORT)):
+            # The personal style made from the user's reference (or from the background alone).
+            own = Passport.from_json(chosen)
+            context['style_description'] = own.passport
+            context['font_policy'] = own.fonts
+            if for_reading(await db.get_answers(session_id)):
+                context['style_description'] += '\n\n' + own.details
+            if own.slide_number:
+                context['slide_number'] = own.slide_number
         write(request, {'source_fingerprint': fingerprint, 'context': context, 'background_sha256': sha(background[0])})
         return context, pictures, user_assets
+
+    async def passport(self, references, background, reference_fonts=(), comment='') -> Passport:
+        """The personal style passport (prompt 05h on the planner model) and the code's checks."""
+        from . import passport
+        return await passport.build(self.planner, self.prompts_dir, self.presets.path, references, background,
+                                    reference_fonts, comment)
+
+    async def sample(self, style: Passport, background) -> bytes:
+        """The sample slide of the passport over the background, PNG, drawn without the model."""
+        from . import passport
+        return await passport.sample_png(style, background)
 
     async def generate(self, db, session_id, files_dir, status):
         chrome_path()  # check the local dependency before spending API quota
@@ -419,6 +442,8 @@ class EditableService:
             markups.update(redone)
         if any(s['issues'] for s in result['textBounds']):
             raise ValueError('Текст выходит за границы слайдов: ' + json.dumps(result['textBounds'], ensure_ascii=False)[:3000])
+        if context.get('slide_number'):  # the user's deck numbers its slides: same place and look
+            add_slide_numbers(final_pptx, context['slide_number'], (context.get('font_policy') or {}).get('body'))
         write(completed, {'html_sha256': sha(final_html.read_bytes()), 'pptx_sha256': sha(final_pptx.read_bytes()),
                           'slides': len(numbers), 'width': width, 'height': height, 'export_version': EXPORT_VERSION,
                           'unresolved_issues': result['issues'], 'simplified_slides': sorted(self.simplified)})
