@@ -10,8 +10,7 @@ from collections import Counter
 
 from PIL import Image
 
-GRID_W, GRID_H = 64, 36  # 25 px cells on a 1600×900 slide: zones
-CHECK_W, CHECK_H = 160, 90  # 10 px cells: the render check (a card edge on a logo is a few px)
+GRID_W, GRID_H = 160, 90  # 10 px cells on a 1600×900 slide (a card edge on a logo is a few px)
 CELL = 5  # pixels per cell when measuring
 # Over this share of busy cells the background is a pattern everywhere: zones and the overlap
 # check say nothing useful, the passport puts text on dense panels instead.
@@ -52,7 +51,7 @@ def busy_share(rows) -> float:
 def check_mask(data: bytes) -> list[str]:
     """The mask the layout is checked against: empty for a calm or an all-over patterned background."""
     try:
-        rows = busy_mask(data, CHECK_W, CHECK_H)
+        rows = busy_mask(data)
     except Exception:  # an unreadable background: the check is advisory, the deck is built without it
         return []
     share = busy_share(rows)
@@ -104,7 +103,8 @@ def busy_boxes(rows, min_cells=2) -> list[tuple[int, int, int, int]]:
 
 def _grow(rows):
     busy = lambda x, y: 0 <= x < GRID_W and 0 <= y < GRID_H and rows[y][x] == '1'
-    return [''.join('1' if any(busy(x + dx, y + dy) for dx in (-1, 0, 1) for dy in (-1, 0, 1)) else '0'
+    near = range(-2, 3)
+    return [''.join('1' if any(busy(x + dx, y + dy) for dx in near for dy in near) else '0'
                     for x in range(GRID_W)) for y in range(GRID_H)]
 
 
@@ -118,7 +118,7 @@ def free_zones(rows, margin=5, title_to=20, bottom=92) -> dict:
     below the strip within the margins, without side and bottom bands of decor."""
     if not rows or busy_share(rows) > PATTERN_SHARE:
         return {'title': None, 'content': None}
-    rows = _grow(rows)  # a cell of air between text and decor
+    rows = _grow(rows)  # 20 px of air between text and decor
     cx =lambda p: round(p * GRID_W / 100)
     cy = lambda p: round(p * GRID_H / 100)
     cols, top, strip = (cx(margin), cx(100 - margin)), cy(margin), cy(title_to)
