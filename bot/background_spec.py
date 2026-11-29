@@ -135,6 +135,7 @@ class Layout(BaseModel):
     field: str = Field(description='#RRGGBB of the field')
     areas: list[Area] = Field(default_factory=list)
     section_colors: list[str] = Field(default_factory=list, description='colours that change by section on purpose, #RRGGBB')
+    clean_page: int = Field(default=0, description='1-based number of the inner page with the least content and content decoration; 0 if one picture')
     notes: str = ''
 
 

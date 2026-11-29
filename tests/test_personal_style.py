@@ -273,6 +273,7 @@ class PersonalStyleFlowTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_a_picture_reference_page_is_edited_into_the_background(self):
         self.pipeline.background_from_page = AsyncMock(return_value=(self.image, 'fake-image'))
+        self.pipeline.background_cleanup = AsyncMock(return_value=None)  # nothing left to clean
         p = await self.to_plan()
         p = await self.command(p, 'accept_plan')
         raw = io.BytesIO()
@@ -287,6 +288,7 @@ class PersonalStyleFlowTests(unittest.IsolatedAsyncioTestCase):
         page, ratio = self.pipeline.background_from_page.await_args.args
         self.assertEqual(page.mime_type, 'image/png')
         self.pipeline.background.assert_not_awaited()
+        self.pipeline.background_cleanup.assert_awaited_once()
 
     async def test_redraw_is_refused_for_the_users_own_layout(self):
         p = await self.to_plan()

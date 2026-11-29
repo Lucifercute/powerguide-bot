@@ -332,15 +332,17 @@ def typical_page(count: int) -> int:
     return inner[len(inner) // 2]
 
 
-def pdf_page_png(path: Path, soffice: str | None) -> bytes:
-    """The typical inner page of a PDF as PNG (cached next to it): pikepdf cuts the page, LibreOffice
+def pdf_page_png(path: Path, soffice: str | None, page: int = 0) -> bytes:
+    """An inner page of a PDF as PNG (cached next to it): pikepdf cuts the page, LibreOffice
     draws it (the first page of a one-page PDF); on Windows without LibreOffice — Windows.Data.Pdf."""
     import pikepdf
-    cached = path.with_suffix('.page.png')
+    cached = path.with_suffix(f'.page{page}.png')
     if cached.is_file():
         return cached.read_bytes()
     with pikepdf.open(path) as pdf:
-        n = typical_page(len(pdf.pages))
+        pages = picked(len(pdf.pages))
+        # page: the number among the pages the models saw (the layout's clean_page); else the typical one
+        n = pages[page - 1] if 1 <= page <= len(pages) else typical_page(len(pdf.pages))
         one = pikepdf.new()
         one.pages.append(pdf.pages[n - 1])
         with tempfile.TemporaryDirectory(prefix='pg-page-') as folder:

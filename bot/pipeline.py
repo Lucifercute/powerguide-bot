@@ -763,6 +763,30 @@ class Pipeline:
         return await self.images.generate(
             [prompt, types.Part.from_bytes(data=page.data, mime_type=page.mime_type)], aspect_ratio=ratio)
 
+    async def background_cleanup(self, background: Image, ratio: str, keep: str = "") -> tuple[Image, str] | None:
+        """Prompt 04r finds what is left of the page's content on the background (frames, buttons,
+        text); if anything, prompt 04c2 removes exactly that. One round. None: nothing to clean.
+        keep: what must stay, e.g. where the layout found the title field."""
+        class Review(BaseModel):
+            leftovers: list[str]
+        if not (self.prompts_dir / "04r_background_review.md").is_file():
+            return None
+        text, _ = await self.llm.generate(
+            [types.Part.from_bytes(data=background.data, mime_type=background.mime_type),
+             load_prompt(self.prompts_dir, "04r_background_review").replace("{keep}", f"- {keep}" if keep else "")],
+            config=types.GenerateContentConfig(response_mime_type="application/json", response_schema=Review))
+        try:
+            leftovers = Review.model_validate_json(text).leftovers
+        except ValidationError:
+            return None
+        if not leftovers:
+            return None
+        log.info("Background leftovers: %s", leftovers)
+        prompt = load_prompt(self.prompts_dir, "04c2_background_cleanup").replace(
+            "{items}", "\n".join(f"- {x}" for x in leftovers[:8]))
+        return await self.images.generate(
+            [prompt, types.Part.from_bytes(data=background.data, mime_type=background.mime_type)], aspect_ratio=ratio)
+
     async def background_graphics(self, layout, reference: Image, ratio: str) -> tuple[Image, str]:
         """Prompt 04g: a background whose graphics fill the layout's graphic areas; the code then
         keeps only those areas (bot.background_spec.compose)."""

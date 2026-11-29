@@ -301,10 +301,18 @@ async def _draw(db, pipeline, files_dir, sid, a, change, ref):
         if hasattr(pipeline, 'background_from_page'):
             # A real inner page edited into an empty background: closest to the reference.
             if ref.kind == 'pdf':
-                page = Image(await asyncio.to_thread(pdf_page_png, Path(a[STYLE_REF]), libreoffice()), 'image/png')
+                page = Image(await asyncio.to_thread(pdf_page_png, Path(a[STYLE_REF]), libreoffice(),
+                                                       layout.clean_page if layout else 0), 'image/png')
             else:
                 page = reference
             image, model = await pipeline.background_from_page(page, ratio)
+            if hasattr(pipeline, 'background_cleanup'):  # what is left of the page's content, removed once
+                title = background_spec.title_area(layout)
+                keep = (f'поле заголовка: x {title.x:.0f}–{title.x + title.w:.0f} %, y {title.y:.0f}–{title.y + title.h:.0f} %'
+                        if title else '')
+                cleaned = await pipeline.background_cleanup(image, ratio, keep)
+                if cleaned is not None:
+                    image, model = cleaned
             path = save_image(files_dir, sid, 'Фон', image)
             await db.save_artifact(sid, target, str(path), model)
             return
