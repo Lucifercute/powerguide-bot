@@ -147,10 +147,13 @@ def _inner_edges(a: Area):
 def _area_mask(a: Area, width, height):
     """White inside the area (with its shape), black outside; the seam's fade on the inner edges."""
     from PIL import ImageFilter
-    mask = Image.new('L', (width, height), 0)
+    k = 4  # drawn 4 times larger and scaled down: smooth slanted and rounded edges
+    mask = Image.new('L', (width * k, height * k), 0)
     d = ImageDraw.Draw(mask)
-    x0, y0 = clamp(a.x, 100) * width / 100, clamp(a.y, 100) * height / 100
-    x1, y1 = x0 + clamp(a.w, 100) * width / 100, y0 + clamp(a.h, 100) * height / 100
+    X0, Y0 = clamp(a.x, 100) * width / 100, clamp(a.y, 100) * height / 100
+    X1, Y1 = X0 + clamp(a.w, 100) * width / 100, Y0 + clamp(a.h, 100) * height / 100
+    x0, y0, x1, y1 = X0 * k, Y0 * k, X1 * k, Y1 * k
+    width, height = width * k, height * k
     if a.shape == 'rounded':
         d.rounded_rectangle([x0, y0, x1, y1], radius=min(x1 - x0, y1 - y0, width * .04) / 2, fill=255)
     elif a.shape == 'diagonal':
@@ -171,9 +174,11 @@ def _area_mask(a: Area, width, height):
         inner = _inner_edges(a)
         d.rectangle([x0 - (r if 'left' not in inner else 0), y0 - (r if 'top' not in inner else 0),
                      x1 + (r if 'right' not in inner else 0), y1 + (r if 'bottom' not in inner else 0)], fill=255)
+    mask = mask.resize((width // k, height // k), Image.LANCZOS)
+    width, height = width // k, height // k
     if a.seam.kind == 'soft' and a.seam.width > 0:
         mask = mask.filter(ImageFilter.GaussianBlur(clamp(a.seam.width, 20) * width / 100 / 2))
-    return mask, (x0, y0, x1, y1)
+    return mask, (X0, Y0, X1, Y1)
 
 
 def compose(layout: Layout, generated: bytes | None = None, width=1600, height=900) -> bytes:
