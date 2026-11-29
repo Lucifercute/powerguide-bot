@@ -271,6 +271,23 @@ class PersonalStyleFlowTests(unittest.IsolatedAsyncioTestCase):
         title_field = self.pipeline.editable_service.passport.await_args.args[4]
         self.assertEqual(title_field, ((0, 0, 100, 10), '#FFFFFF'))
 
+    async def test_a_picture_reference_page_is_edited_into_the_background(self):
+        self.pipeline.background_from_page = AsyncMock(return_value=(self.image, 'fake-image'))
+        p = await self.to_plan()
+        p = await self.command(p, 'accept_plan')
+        raw = io.BytesIO()
+        PILImage.new('RGB', (400, 300), (10, 90, 160)).save(raw, 'PNG')
+        r = await self.client.post(f'/api/v1/projects/{p["id"]}/uploads', params={'kind': 'reference', 'revision': p['revision']},
+                                   files={'file': ('slide.png', raw.getvalue(), 'image/png')})
+        self.assertLess(r.status_code, 300, r.text)
+        p = await self.command(await self.get(p), 'select_style')
+        await self.work()
+        p = await self.get(p)
+        self.assertEqual(p['stage'], 'background')
+        page, ratio = self.pipeline.background_from_page.await_args.args
+        self.assertEqual(page.mime_type, 'image/png')
+        self.pipeline.background.assert_not_awaited()
+
     async def test_redraw_is_refused_for_the_users_own_layout(self):
         p = await self.to_plan()
         p = await self.command(p, 'accept_plan')

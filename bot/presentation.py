@@ -26,7 +26,7 @@ from bot.pipeline import (
 from bot import background_spec
 from bot.llm import Image
 from bot.runtime import load_image, save_image, session_ratio
-from bot.editable.reference import prepare, refit_background
+from bot.editable.reference import prepare, refit_background, pdf_page_png
 
 
 async def analyze_survey(db, bank, pipeline, sid):
@@ -298,6 +298,16 @@ async def _draw(db, pipeline, files_dir, sid, a, change, ref):
         layout = await pipeline.background_layout(reference) if hasattr(pipeline, 'background_layout') else None
         if layout is not None:
             await db.save_artifact(sid, BACKGROUND_LAYOUT, layout.model_dump_json(), 'layout')
+        if hasattr(pipeline, 'background_from_page'):
+            # A real inner page edited into an empty background: closest to the reference.
+            if ref.kind == 'pdf':
+                page = Image(await asyncio.to_thread(pdf_page_png, Path(a[STYLE_REF]), libreoffice()), 'image/png')
+            else:
+                page = reference
+            image, model = await pipeline.background_from_page(page, ratio)
+            path = save_image(files_dir, sid, 'Фон', image)
+            await db.save_artifact(sid, target, str(path), model)
+            return
         if layout is not None and layout.plain_field:
             a_, b_ = map(float, ratio.split(':'))
             width = 1600 if a_ >= b_ else 900

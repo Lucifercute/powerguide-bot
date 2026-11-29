@@ -321,3 +321,61 @@ def add_slide_numbers(pptx_path: Path, spec: dict, font: str | None = None) -> N
             etree.SubElement(rpr, f'{{{a}}}cs', typeface=font)
         etree.SubElement(fld, f'{{{a}}}t').text = str(number)
     prs.save(pptx_path)
+
+
+# A typical inner page of a PDF reference as a picture: the image model edits it into a background.
+
+def typical_page(count: int) -> int:
+    """1-based: the middle one of the inner pages the models see."""
+    pages = picked(count)
+    inner = pages[1:] or pages
+    return inner[len(inner) // 2]
+
+
+def pdf_page_png(path: Path, soffice: str | None) -> bytes:
+    """The typical inner page of a PDF as PNG (cached next to it): pikepdf cuts the page, LibreOffice
+    draws it (the first page of a one-page PDF); on Windows without LibreOffice — Windows.Data.Pdf."""
+    import pikepdf
+    cached = path.with_suffix('.page.png')
+    if cached.is_file():
+        return cached.read_bytes()
+    with pikepdf.open(path) as pdf:
+        n = typical_page(len(pdf.pages))
+        one = pikepdf.new()
+        one.pages.append(pdf.pages[n - 1])
+        with tempfile.TemporaryDirectory(prefix='pg-page-') as folder:
+            folder = Path(folder)
+            single = folder / 'page.pdf'
+            one.save(single)
+            png = folder / 'page.png'
+            if soffice:
+                _soffice(soffice, single, 'png', folder)
+            elif os.name == 'nt' and shutil.which('powershell'):
+                _windows_pdf(single, png)
+            if not png.is_file():
+                raise UnreadableReference('Не удалось прочитать страницы PDF. Пришлите картинку страницы.')
+            shutil.move(png, cached)
+    return cached.read_bytes()
+
+
+def _windows_pdf(pdf: Path, png: Path) -> None:
+    script = r'''param($pdf, $png)
+Add-Type -AssemblyName System.Runtime.WindowsRuntime
+$g = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object { $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1' })[0]
+$a = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object { $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncAction' })[0]
+function W($op, [Type]$t) { $x = $g.MakeGenericMethod($t).Invoke($null, @($op)); $x.Wait(-1) | Out-Null; $x.Result }
+[Windows.Storage.StorageFile, Windows.Storage, ContentType = WindowsRuntime] | Out-Null
+[Windows.Data.Pdf.PdfDocument, Windows.Data.Pdf, ContentType = WindowsRuntime] | Out-Null
+[Windows.Storage.Streams.InMemoryRandomAccessStream, Windows.Storage.Streams, ContentType = WindowsRuntime] | Out-Null
+$f = W ([Windows.Storage.StorageFile]::GetFileFromPathAsync($pdf)) ([Windows.Storage.StorageFile])
+$d = W ([Windows.Data.Pdf.PdfDocument]::LoadFromFileAsync($f)) ([Windows.Data.Pdf.PdfDocument])
+$p = $d.GetPage(0); $s = New-Object Windows.Storage.Streams.InMemoryRandomAccessStream
+$o = New-Object Windows.Data.Pdf.PdfPageRenderOptions; $o.DestinationWidth = 1600
+$t = $a.Invoke($null, @($p.RenderToStreamAsync($s, $o))); $t.Wait(-1) | Out-Null
+$n = [System.IO.WindowsRuntimeStreamExtensions]::AsStreamForRead($s); $n.Position = 0
+$fs = [System.IO.File]::Create($png); $n.CopyTo($fs); $fs.Close()'''
+    with tempfile.TemporaryDirectory(prefix='pg-winpdf-') as folder:
+        ps1 = Path(folder) / 'page.ps1'
+        ps1.write_text(script, encoding='utf-8-sig')
+        subprocess.run(['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', str(ps1), str(pdf), str(png)],
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=120)

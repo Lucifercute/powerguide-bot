@@ -217,6 +217,7 @@ _DESCRIPTION_HEADER = re.compile(r"^[\s#*_«\"]*Изображение\s+(\d+)\b
 BACKGROUND_PROMPT = "04_background"
 BACKGROUND_FIELDS_PROMPT = "04a_background_fields"
 BACKGROUND_EDIT_PROMPT = "04b_background_edit"
+BACKGROUND_EDIT_PAGE_PROMPT = "04e_background_edit"  # a reference page edited into an empty background
 BACKGROUND_LAYOUT_PROMPT = "04l_background_layout"  # a reference's background: plain field + decoration areas
 BACKGROUND_GRAPHICS_PROMPT = "04g_background_graphics"  # graphics only in the layout's areas
 BACKGROUND_LAYOUT = "background_layout"  # artifact: JSON of bot.background_spec.Layout
@@ -751,6 +752,16 @@ class Pipeline:
         except ValidationError:
             log.warning("malformed background layout: %s", text[:300])
             return None
+
+    async def background_from_page(self, page: Image, ratio: str) -> tuple[Image, str]:
+        """Prompt 04e: the image model removes the content of a real inner page of the reference and
+        keeps its background and decoration (a picture of the page, not a PDF: with a whole PDF it
+        draws its own). Raises LLMError."""
+        prompt = load_prompt(self.prompts_dir, BACKGROUND_EDIT_PAGE_PROMPT).replace(
+            "{page}", "приложенная картинка — внутренняя страница референса")
+        log.info("Background from page prompt:\n%s", prompt)
+        return await self.images.generate(
+            [prompt, types.Part.from_bytes(data=page.data, mime_type=page.mime_type)], aspect_ratio=ratio)
 
     async def background_graphics(self, layout, reference: Image, ratio: str) -> tuple[Image, str]:
         """Prompt 04g: a background whose graphics fill the layout's graphic areas; the code then
