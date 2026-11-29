@@ -25,7 +25,7 @@ from bot.llm import Image
 
 IMAGE_TYPES = {'.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.webp': 'image/webp'}
 DOCUMENT_TYPES = {'.pdf': 'application/pdf', '.pptx': None}
-MAX_SLIDES = 4
+MAX_SLIDES = 8  # PDF pages or PPTX slides the models see: the cover and 7 spread over the document
 
 
 class UnreadableReference(ValueError):
@@ -64,7 +64,6 @@ async def prepare(path: str | Path, soffice: str | None) -> Reference:
                      info['fonts'], info['slide_number'])
 
 
-PDF_PAGES = 8  # a long PDF: the cover and 7 pages spread over the document are enough for a style
 
 
 def pdf_pages(path: Path) -> bytes:
@@ -79,12 +78,11 @@ def pdf_pages(path: Path) -> bytes:
         return path.read_bytes()
     with pdf:
         count = len(pdf.pages)
-        if count <= PDF_PAGES:
+        if count <= MAX_SLIDES:
             return path.read_bytes()
-        keep = sorted({0, *(round(1 + i * (count - 2) / (PDF_PAGES - 2)) for i in range(PDF_PAGES - 1))})
         out = pikepdf.new()
-        for n in keep:
-            out.pages.append(pdf.pages[n])
+        for n in picked(count):
+            out.pages.append(pdf.pages[n - 1])
         out.save(small)
     return small.read_bytes()
 
@@ -92,7 +90,10 @@ def pdf_pages(path: Path) -> bytes:
 # PPTX surgery with python-pptx: a deck of the picked slides and a deck of one empty layout slide.
 
 def picked(count: int) -> list[int]:
-    return sorted({1, min(2, count), max(1, count // 2), count})[:MAX_SLIDES]
+    """1-based page numbers: all of a short document; else the cover and pages spread evenly."""
+    if count <= MAX_SLIDES:
+        return list(range(1, count + 1))
+    return sorted({1, *(round(2 + i * (count - 2) / (MAX_SLIDES - 2)) for i in range(MAX_SLIDES - 1))})
 
 
 def _keep(prs, numbers):

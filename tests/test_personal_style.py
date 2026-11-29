@@ -54,11 +54,13 @@ class ReferenceDeckTests(unittest.TestCase):
 
     def test_picked_slides_and_layout_slide(self):
         self.assertEqual(picked(1), [1])
-        self.assertEqual(picked(6), [1, 2, 3, 6])
+        self.assertEqual(picked(6), [1, 2, 3, 4, 5, 6])
+        self.assertEqual(picked(40), [1, 2, 8, 15, 21, 27, 34, 40])
         src = self.root / 'ref.pptx'
         deck(src)
+        deck(src, slides=12)
         slides_deck(src, self.root / 's.pptx')
-        self.assertEqual(len(Presentation(self.root / 's.pptx').slides), 4)
+        self.assertEqual(len(Presentation(self.root / 's.pptx').slides), 8)
         layout_deck(src, self.root / 'l.pptx')
         empty = Presentation(self.root / 'l.pptx').slides
         self.assertEqual(len(empty), 1)
