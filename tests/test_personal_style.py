@@ -11,7 +11,7 @@ from pptx import Presentation
 from pptx.util import Inches, Pt
 
 from bot.editable.passport import Passport, PassportAnswer, Fonts, finish, style_note, fix_contrast, solid, contrast, measured_zones
-from bot.editable.reference import picked, slides_deck, layout_deck, pptx_fonts, slide_number, add_slide_numbers, kind_of
+from bot.editable.reference import picked, slides_deck, layout_deck, pptx_fonts, slide_number, add_slide_numbers, kind_of, pdf_pages
 from bot.pipeline import STYLE_PASSPORT, STYLE_PASSPORT_ALT, STYLE_SAMPLE, STYLE_REF, BACKGROUND_CHOICE, BACKGROUND
 from bot.background_spec import BackgroundSpec, Band, Fill, render, drawable, Layout, Area, Seam, compose, title_area, title_color
 from bot.editable.passport import title_zones
@@ -82,6 +82,22 @@ class ReferenceDeckTests(unittest.TestCase):
             xml = [z.read(f'ppt/slides/slide{n}.xml').decode() for n in (1, 2, 3)]
         self.assertNotIn('type="slidenum"', xml[0])
         self.assertTrue(all('type="slidenum"' in x and '336699' in x and 'typeface="Inter"' in x for x in xml[1:]))
+
+    def test_a_long_pdf_gives_the_cover_and_pages_spread_over_it(self):
+        import pikepdf
+        pdf = pikepdf.new()
+        for n in range(40):
+            pdf.add_blank_page(page_size=(200 + n, 100))  # the width tells the page apart
+        src = self.root / 'long.pdf'
+        pdf.save(src)
+        with pikepdf.open(io.BytesIO(pdf_pages(src))) as small:
+            widths = [int(p.mediabox[2]) for p in small.pages]
+        self.assertEqual(len(widths), 8)
+        self.assertEqual(widths[0], 200)            # the cover
+        self.assertGreater(widths[-1], 230)          # pages from the whole document
+        short = self.root / 'short.pdf'
+        pikepdf.new().save(short)
+        self.assertEqual(pdf_pages(short), short.read_bytes())
 
     def test_kind(self):
         self.assertEqual([kind_of(x) for x in ('a.PNG', 'b.pdf', 'c.pptx')], ['image', 'pdf', 'pptx'])

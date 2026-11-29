@@ -52,7 +52,7 @@ async def prepare(path: str | Path, soffice: str | None) -> Reference:
     if kind == 'image':
         return Reference([Image(path.read_bytes(), IMAGE_TYPES.get(path.suffix.lower(), 'image/png'))], kind)
     if kind == 'pdf':
-        return Reference([Image(path.read_bytes(), 'application/pdf')], kind)
+        return Reference([Image(await asyncio.to_thread(pdf_pages, path), 'application/pdf')], kind)
     cache = path.with_suffix('.reference.json')
     pdf, layout = path.with_suffix('.slides.pdf'), path.with_suffix('.layout.png')
     if not (cache.is_file() and pdf.is_file() and layout.is_file()):
@@ -62,6 +62,27 @@ async def prepare(path: str | Path, soffice: str | None) -> Reference:
     info = json.loads(cache.read_text(encoding='utf-8'))
     return Reference([Image(pdf.read_bytes(), 'application/pdf')], kind, layout.read_bytes(),
                      info['fonts'], info['slide_number'])
+
+
+PDF_PAGES = 8  # a long PDF: the cover and 7 pages spread over the document are enough for a style
+
+
+def pdf_pages(path: Path) -> bytes:
+    """The PDF the models see: as it is when short; else the cover and pages spread evenly (cached)."""
+    import pikepdf
+    small = path.with_suffix('.pages.pdf')
+    if small.is_file():
+        return small.read_bytes()
+    with pikepdf.open(path) as pdf:
+        count = len(pdf.pages)
+        if count <= PDF_PAGES:
+            return path.read_bytes()
+        keep = sorted({0, *(round(1 + i * (count - 2) / (PDF_PAGES - 2)) for i in range(PDF_PAGES - 1))})
+        out = pikepdf.new()
+        for n in keep:
+            out.pages.append(pdf.pages[n])
+        out.save(small)
+    return small.read_bytes()
 
 
 # PPTX surgery with python-pptx: a deck of the picked slides and a deck of one empty layout slide.
