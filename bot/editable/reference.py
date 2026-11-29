@@ -73,7 +73,11 @@ def pdf_pages(path: Path) -> bytes:
     small = path.with_suffix('.pages.pdf')
     if small.is_file():
         return small.read_bytes()
-    with pikepdf.open(path) as pdf:
+    try:
+        pdf = pikepdf.open(path)
+    except Exception:  # a PDF pikepdf cannot read: the models get it as it is
+        return path.read_bytes()
+    with pdf:
         count = len(pdf.pages)
         if count <= PDF_PAGES:
             return path.read_bytes()
