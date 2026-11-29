@@ -102,3 +102,127 @@ def drawable(spec: BackgroundSpec | None) -> bool:
     """The code draws it: the model said simple (field, bands and plates make the background; small
     things in other are left out) and gave a real colour for the field."""
     return bool(spec and spec.simple and re.match(HEX, spec.field.color.strip()))
+
+
+# The layout of a reference's background: a plain field and areas of decoration, each with the
+# way it meets the field. Areas of a colour or a gradient are drawn by code; areas with graphics
+# are cut from a background the image model draws, through a mask with the seam's edge.
+
+class Seam(BaseModel):
+    kind: Literal['hard', 'soft', 'line'] = Field(description='hard: a straight cut; soft: fades into the field; line: a divider line on the border')
+    width: float = Field(default=0, description='soft: width of the fade, % of the slide width; line: thickness in px on a 1600 px slide')
+    color: str | None = Field(default=None, description='line: #RRGGBB of the divider')
+
+
+class Area(BaseModel):
+    kind: Literal['band', 'column', 'corner', 'frame', 'plate']
+    x: float
+    y: float
+    w: float
+    h: float
+    content: Literal['solid', 'gradient', 'graphic']
+    color: str = Field(description='#RRGGBB: the colour, the gradient start or the main colour of the graphics')
+    color2: str | None = Field(default=None, description='gradient end, #RRGGBB')
+    direction: Literal['horizontal', 'vertical'] = 'horizontal'
+    graphic: str = Field(default='', description='graphic: what is drawn in the area (pattern, grid, photo, shapes), in English')
+    shape: Literal['straight', 'rounded', 'diagonal'] = 'straight'
+    seam: Seam
+
+
+class Layout(BaseModel):
+    plain_field: bool = Field(description='the inner pages have a plain field of one colour under the content')
+    field: str = Field(description='#RRGGBB of the field')
+    areas: list[Area] = Field(default_factory=list)
+    section_colors: list[str] = Field(default_factory=list, description='colours that change by section on purpose, #RRGGBB')
+    notes: str = ''
+
+
+def _inner_edges(a: Area):
+    """Edges of an area that face the field (not lying on the slide's border)."""
+    eps = .5
+    return [e for e, on_border in (('left', a.x <= eps), ('top', a.y <= eps),
+                                   ('right', a.x + a.w >= 100 - eps), ('bottom', a.y + a.h >= 100 - eps)) if not on_border]
+
+
+def _area_mask(a: Area, width, height):
+    """White inside the area (with its shape), black outside; the seam's fade on the inner edges."""
+    from PIL import ImageFilter
+    mask = Image.new('L', (width, height), 0)
+    d = ImageDraw.Draw(mask)
+    x0, y0 = clamp(a.x, 100) * width / 100, clamp(a.y, 100) * height / 100
+    x1, y1 = x0 + clamp(a.w, 100) * width / 100, y0 + clamp(a.h, 100) * height / 100
+    if a.shape == 'rounded':
+        d.rounded_rectangle([x0, y0, x1, y1], radius=min(x1 - x0, y1 - y0, width * .04) / 2, fill=255)
+    elif a.shape == 'diagonal':
+        inner = _inner_edges(a)
+        pts = [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
+        if 'bottom' in inner:
+            pts[2] = (x1, y0 + (y1 - y0) * .45)
+        elif 'top' in inner:
+            pts[1] = (x1, y0 + (y1 - y0) * .55)
+        elif 'right' in inner:
+            pts[2] = (x0 + (x1 - x0) * .45, y1)
+        elif 'left' in inner:
+            pts[3] = (x0 + (x1 - x0) * .55, y1)
+        d.polygon(pts, fill=255)
+    else:
+        # Edges on the slide's border reach past it, so a soft seam fades only towards the field.
+        r = width * .2
+        inner = _inner_edges(a)
+        d.rectangle([x0 - (r if 'left' not in inner else 0), y0 - (r if 'top' not in inner else 0),
+                     x1 + (r if 'right' not in inner else 0), y1 + (r if 'bottom' not in inner else 0)], fill=255)
+    if a.seam.kind == 'soft' and a.seam.width > 0:
+        mask = mask.filter(ImageFilter.GaussianBlur(clamp(a.seam.width, 20) * width / 100 / 2))
+    return mask, (x0, y0, x1, y1)
+
+
+def compose(layout: Layout, generated: bytes | None = None, width=1600, height=900) -> bytes:
+    """The background from the layout: the field, the areas through their masks, divider lines."""
+    field = rgb(layout.field)
+    out = Image.new('RGB', (width, height), field)
+    art = None
+    if generated:
+        art = Image.open(io.BytesIO(generated)).convert('RGB')
+        k = max(width / art.width, height / art.height)  # cover, like the slide shows a background
+        art = art.resize((round(art.width * k), round(art.height * k)), Image.LANCZOS)
+        art = art.crop(((art.width - width) // 2, (art.height - height) // 2,
+                        (art.width - width) // 2 + width, (art.height - height) // 2 + height))
+    for a in layout.areas[:6]:
+        mask, (x0, y0, x1, y1) = _area_mask(a, width, height)
+        if a.content == 'graphic' and art is not None:
+            layer = art
+        else:
+            layer = Image.new('RGB', (width, height), field)
+            fill = Fill(color=a.color, color2=a.color2 if a.content == 'gradient' else None)
+            m = clamp(a.seam.width, 20) * width / 100 if a.seam.kind == 'soft' else 0  # paint past the edge under the fade
+            _paint(ImageDraw.Draw(layer), (x0 - m, y0 - m, x1 + m, y1 + m), fill, 'x' if a.direction == 'horizontal' else 'y')
+        out = Image.composite(layer, out, mask)
+        if a.seam.kind == 'line':
+            d = ImageDraw.Draw(out)
+            t = max(1, round(clamp(a.seam.width or 2, 20) * width / 1600))
+            c = rgb(a.seam.color, (255, 255, 255))
+            for e in _inner_edges(a):
+                line = {'top': [(x0, y0), (x1, y0)], 'bottom': [(x0, y1), (x1, y1)],
+                        'left': [(x0, y0), (x0, y1)], 'right': [(x1, y0), (x1, y1)]}[e]
+                d.line(line, fill=c, width=t)
+    buf = io.BytesIO()
+    out.save(buf, 'PNG')
+    return buf.getvalue()
+
+
+def needs_graphics(layout: Layout) -> bool:
+    return any(a.content == 'graphic' for a in layout.areas[:6])
+
+
+def overlay(background: bytes, layout: Layout) -> bytes:
+    """The areas outlined over the background, for checking a layout by eye."""
+    im = Image.open(io.BytesIO(background)).convert('RGB')
+    d = ImageDraw.Draw(im)
+    W, H = im.size
+    for i, a in enumerate(layout.areas[:6], 1):
+        box = [a.x * W / 100, a.y * H / 100, (a.x + a.w) * W / 100, (a.y + a.h) * H / 100]
+        d.rectangle(box, outline=(255, 0, 255), width=3)
+        d.text((box[0] + 6, box[1] + 6), f'{i} {a.kind} {a.content} {a.seam.kind}', fill=(255, 0, 255))
+    buf = io.BytesIO()
+    im.save(buf, 'PNG')
+    return buf.getvalue()

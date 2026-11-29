@@ -13,7 +13,7 @@ from pptx.util import Inches, Pt
 from bot.editable.passport import Passport, PassportAnswer, Fonts, finish, style_note, fix_contrast, solid, contrast, measured_zones
 from bot.editable.reference import picked, slides_deck, layout_deck, pptx_fonts, slide_number, add_slide_numbers, kind_of
 from bot.pipeline import STYLE_PASSPORT, STYLE_PASSPORT_ALT, STYLE_SAMPLE, STYLE_REF, BACKGROUND_CHOICE, BACKGROUND
-from bot.background_spec import BackgroundSpec, Band, Fill, render, drawable
+from bot.background_spec import BackgroundSpec, Band, Fill, render, drawable, Layout, Area, Seam, compose
 from unittest.mock import AsyncMock
 from PIL import Image as PILImage
 
@@ -142,6 +142,22 @@ class SimpleBackgroundTests(unittest.TestCase):
         self.assertTrue(drawable(SIMPLE.model_copy(update={'other': 'тонкая сетка в полосе'})))  # small things are left out
         self.assertFalse(drawable(SIMPLE.model_copy(update={'simple': False})))
         self.assertFalse(drawable(None))
+
+
+class LayoutComposeTests(unittest.TestCase):
+    def test_field_area_seams_and_graphics_through_the_mask(self):
+        art = io.BytesIO()
+        PILImage.new('RGB', (1600, 900), (10, 200, 10)).save(art, 'PNG')  # the image model drew green everywhere
+        layout = Layout(plain_field=True, field='#FFFFFF', areas=[
+            Area(kind='band', x=0, y=0, w=100, h=5, content='graphic', color='#00AA00', seam=Seam(kind='line', width=4, color='#FF0000')),
+            Area(kind='corner', x=80, y=70, w=20, h=30, content='solid', color='#0000FF', seam=Seam(kind='soft', width=5))])
+        im = PILImage.open(io.BytesIO(compose(layout, art.getvalue()))).convert('RGB')
+        self.assertEqual(im.getpixel((800, 450)), (255, 255, 255))      # the field stays clean
+        self.assertEqual(im.getpixel((800, 20)), (10, 200, 10))         # graphics only in their area
+        self.assertEqual(im.getpixel((800, 45)), (255, 0, 0))           # the divider on the band's border
+        self.assertEqual(im.getpixel((1590, 890)), (0, 0, 255))         # the corner, full at the slide's edge
+        mid = im.getpixel((1280, 800))                                  # its soft border: between the two
+        self.assertTrue(0 < mid[0] < 255 and mid[2] == 255)
 
 
 class PersonalStyleFlowTests(unittest.IsolatedAsyncioTestCase):
