@@ -197,8 +197,7 @@ class ModeTests(unittest.IsolatedAsyncioTestCase):
         plan, _ = fixtures()
         plan.slides[0].illustration = 'Портфолио'
         slide1 = SlideMarkup(css='h1{font-size:48px}', html='<section class="slide" data-slide="1" data-visual-type="cover">'
-                             '<h1>Проверка</h1><img data-asset-id="slide-1-image" style="width:160px;height:160px"></section>',
-                             image_prompt='Conceptual illustration', image_alt='Иллюстрация')
+                             '<h1>Проверка</h1></section>')
         slide2 = SlideMarkup(css='.node{border:2px solid blue}', html='<section class="slide" data-slide="2" data-visual-type="process">'
                              '<h1>Процесс</h1><div data-infographic="process"><div data-node="a" class="node">Вход</div>'
                              '<div data-node="b" class="node">Выход</div><div data-connector="a-b"></div></div>'
@@ -290,9 +289,9 @@ class ModeTests(unittest.IsolatedAsyncioTestCase):
         await self.db.save_artifact(self.sid, user_image_kind(2), UserImage(str(bg),160,90).to_json())
         plan, _ = fixtures()
         plan.slides[0].illustration = 'Портфолио'
+        # The plan asks for an illustration, but slide 2 has the user's picture: the code drops it.
         slides = [SlideMarkup(css='h1{font-size:48px}', html='<section class="slide" data-slide="1" data-visual-type="cover">'
-                              '<h1>Проверка</h1><img data-asset-id="slide-1-image" style="width:160px;height:160px"></section>',
-                              image_prompt='Conceptual illustration', image_alt='Иллюстрация'),
+                              '<h1>Проверка</h1></section>'),
                   SlideMarkup(css='.node{border:2px solid blue}', html='<section class="slide" data-slide="2" data-visual-type="process">'
                               '<h1>Процесс</h1><div data-infographic="process"><div data-node="a" class="node">Вход</div>'
                               '<div data-node="b" class="node">Выход</div><div data-connector="a-b"></div></div>'
@@ -312,7 +311,7 @@ class ModeTests(unittest.IsolatedAsyncioTestCase):
             await service.generate(self.db,self.sid,self.root,AsyncMock())
             renderer.assert_awaited_once()
         self.assertEqual(llm.generate.await_count,3)
-        images.generate.assert_awaited_once()
+        images.generate.assert_not_awaited()  # the user's picture is there: no generated illustration
 
 
 class MarkupTests(unittest.TestCase):

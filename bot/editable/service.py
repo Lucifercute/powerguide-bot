@@ -362,12 +362,17 @@ class EditableService:
         photos = {n for n in photo_numbers(artifacts[PLAN.kind]) if n in pictures}
         photo_note = (f'\nФОТО-СЛАЙДЫ {sorted(photos)}: фото на весь слайд с подписью, их сверстает код. '
                       'Для них visual_type "text", без узлов, связей, метрик и иллюстрации.' if photos else '')
+        if pictures:  # the user's own or their materials' pictures: no generated ones beside them
+            photo_note += ('\nВ ПРЕЗЕНТАЦИИ ЕСТЬ ИЗОБРАЖЕНИЯ ПОЛЬЗОВАТЕЛЯ: иллюстраций нет ни на одном слайде '
+                           '(illustration = "" везде); обложка и завершающий — без иллюстрации, если на них нет фото пользователя.')
         plan = await self._json_stage(folder, 'visual-plan', instructions.PLAN + photo_note + '\nINPUT\n' + json.dumps(context, ensure_ascii=False),
                                       VisualPlan, lambda p: validate_plan(p, len(numbers)), background,
                                       planning=True,
                                       extra=[(f'Фото пользователя для слайда {n}.', *photo_preview(v.path))
                                              for n, v in sorted(pictures.items()) if n not in photos])
         plan.slides = [photo_spec(s) if s.number in photos else s for s in plan.slides]
+        if pictures:
+            plan.slides = [s.model_copy(update={'illustration': ''}) for s in plan.slides]
         captions = {n: slide_fields(text).content for n, text in plan_slides(artifacts[PLAN.kind]).items() if n in photos}
 
         await status('Верстаю слайды…')
