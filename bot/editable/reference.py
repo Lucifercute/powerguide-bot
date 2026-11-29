@@ -25,7 +25,7 @@ from bot.llm import Image
 
 IMAGE_TYPES = {'.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.webp': 'image/webp'}
 DOCUMENT_TYPES = {'.pdf': 'application/pdf', '.pptx': None}
-MAX_SLIDES = 8  # PDF pages or PPTX slides the models see: the cover and 7 spread over the document
+MAX_SLIDES = 5  # PDF pages or PPTX slides the models see: the cover and 4 typical inner pages
 
 
 class UnreadableReference(ValueError):
@@ -90,10 +90,13 @@ def pdf_pages(path: Path) -> bytes:
 # PPTX surgery with python-pptx: a deck of the picked slides and a deck of one empty layout slide.
 
 def picked(count: int) -> list[int]:
-    """1-based page numbers: all of a short document; else the cover and pages spread evenly."""
+    """1-based page numbers: all of a short document; else the cover and 4 pages spread over its
+    middle (the first two after the cover and the last two are often contents and contacts)."""
     if count <= MAX_SLIDES:
         return list(range(1, count + 1))
-    return sorted({1, *(round(2 + i * (count - 2) / (MAX_SLIDES - 2)) for i in range(MAX_SLIDES - 1))})
+    lo, hi = (4, count - 2) if count >= 12 else (2, count)
+    inner = MAX_SLIDES - 1
+    return sorted({1, *(round(lo + i * (hi - lo) / (inner - 1)) for i in range(inner))})
 
 
 def _keep(prs, numbers):

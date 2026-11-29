@@ -54,13 +54,14 @@ class ReferenceDeckTests(unittest.TestCase):
 
     def test_picked_slides_and_layout_slide(self):
         self.assertEqual(picked(1), [1])
-        self.assertEqual(picked(6), [1, 2, 3, 4, 5, 6])
-        self.assertEqual(picked(40), [1, 2, 8, 15, 21, 27, 34, 40])
+        self.assertEqual(picked(5), [1, 2, 3, 4, 5])
+        self.assertEqual(picked(8), [1, 2, 4, 6, 8])
+        self.assertEqual(picked(40), [1, 4, 15, 27, 38])
         src = self.root / 'ref.pptx'
         deck(src)
         deck(src, slides=12)
         slides_deck(src, self.root / 's.pptx')
-        self.assertEqual(len(Presentation(self.root / 's.pptx').slides), 8)
+        self.assertEqual(len(Presentation(self.root / 's.pptx').slides), 5)
         layout_deck(src, self.root / 'l.pptx')
         empty = Presentation(self.root / 'l.pptx').slides
         self.assertEqual(len(empty), 1)
@@ -94,7 +95,7 @@ class ReferenceDeckTests(unittest.TestCase):
         pdf.save(src)
         with pikepdf.open(io.BytesIO(pdf_pages(src))) as small:
             widths = [int(p.mediabox[2]) for p in small.pages]
-        self.assertEqual(len(widths), 8)
+        self.assertEqual(len(widths), 5)
         self.assertEqual(widths[0], 200)            # the cover
         self.assertGreater(widths[-1], 230)          # pages from the whole document
         short = self.root / 'short.pdf'
