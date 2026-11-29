@@ -12,7 +12,10 @@ from pptx.util import Inches, Pt
 
 from bot.editable.passport import Passport, PassportAnswer, Fonts, finish, style_note, fix_contrast, solid, contrast, measured_zones
 from bot.editable.reference import picked, slides_deck, layout_deck, pptx_fonts, slide_number, add_slide_numbers, kind_of
-from bot.pipeline import STYLE_PASSPORT, STYLE_PASSPORT_ALT, STYLE_SAMPLE, STYLE_REF, BACKGROUND_CHOICE
+from bot.pipeline import STYLE_PASSPORT, STYLE_PASSPORT_ALT, STYLE_SAMPLE, STYLE_REF, BACKGROUND_CHOICE, BACKGROUND
+from bot.background_spec import BackgroundSpec, Band, Fill, render, drawable
+from unittest.mock import AsyncMock
+from PIL import Image as PILImage
 
 from tests import test_miniapp
 from tests.test_miniapp import FAKE_PASSPORT
@@ -121,6 +124,26 @@ class MeasuredZonesTests(unittest.TestCase):
         self.assertEqual(measured_zones(model, 'Фон пёстрый: занято 50% площади.'), model)
 
 
+SIMPLE = BackgroundSpec(simple=True, other='', field=Fill(color='#FFFFFF'),
+                        bands=[Band(edge='top', offset=0, size=4, fill=Fill(color='#1D4E89', color2='#2FB3C2'))])
+
+
+class SimpleBackgroundTests(unittest.TestCase):
+    def test_field_and_a_gradient_band_are_drawn_exactly(self):
+        im = PILImage.open(io.BytesIO(render(SIMPLE))).convert('RGB')
+        self.assertEqual(im.size, (1600, 900))
+        self.assertEqual(im.getpixel((800, 450)), (255, 255, 255))
+        self.assertEqual(im.getpixel((0, 10)), (0x1D, 0x4E, 0x89))
+        self.assertEqual(im.getpixel((1599, 10)), (0x2F, 0xB3, 0xC2))
+        self.assertEqual(im.getpixel((800, 40)), (255, 255, 255))  # 4 % of 900 = 36 px
+
+    def test_only_a_simple_background_with_nothing_else_is_drawn_by_code(self):
+        self.assertTrue(drawable(SIMPLE))
+        self.assertFalse(drawable(SIMPLE.model_copy(update={'other': 'волны по краям'})))
+        self.assertFalse(drawable(SIMPLE.model_copy(update={'simple': False})))
+        self.assertFalse(drawable(None))
+
+
 class PersonalStyleFlowTests(unittest.IsolatedAsyncioTestCase):
     # The Mini App fixtures of tests.test_miniapp (its own tests run there).
     asyncSetUp, asyncTearDown = test_miniapp.MiniAppTests.asyncSetUp, test_miniapp.MiniAppTests.asyncTearDown
@@ -147,6 +170,30 @@ class PersonalStyleFlowTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(refs[0].mime_type, 'application/pdf')  # the model reads the PDF itself
         a = await self.db.get_artifacts(p['id'])
         self.assertEqual(Passport.from_json(a[STYLE_PASSPORT]), FAKE_PASSPORT)
+
+    async def to_background_with_pdf(self):
+        p = await self.to_plan()
+        p = await self.command(p, 'accept_plan')
+        r = await self.client.post(f'/api/v1/projects/{p["id"]}/uploads', params={'kind': 'reference', 'revision': p['revision']},
+                                   files={'file': ('brand.pdf', b'%PDF-1.4 fake', 'application/pdf')})
+        self.assertLess(r.status_code, 300, r.text)
+        p = await self.command(await self.get(p), 'select_style')
+        await self.work()
+        return await self.get(p)
+
+    async def test_a_simple_inner_background_is_drawn_by_code_without_the_image_model(self):
+        self.pipeline.background_spec = AsyncMock(return_value=SIMPLE)
+        p = await self.to_background_with_pdf()
+        self.assertEqual(p['stage'], 'background')
+        self.pipeline.background.assert_not_awaited()
+        background = (await self.db.get_artifacts(p['id']))[BACKGROUND]
+        self.assertEqual(PILImage.open(background).convert('RGB').getpixel((800, 450)), (255, 255, 255))
+
+    async def test_with_a_reference_the_image_model_gets_the_references_mood(self):
+        self.pipeline.background_spec = AsyncMock(return_value=SIMPLE.model_copy(update={'simple': False, 'other': 'волны'}))
+        await self.to_background_with_pdf()
+        fields = self.pipeline.background.await_args.args[0]
+        self.assertEqual(fields.mood, 'как на приложенном референсе')
 
     async def test_redraw_is_refused_for_the_users_own_layout(self):
         p = await self.to_plan()

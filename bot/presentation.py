@@ -21,8 +21,9 @@ from bot.pipeline import (
     BACKGROUND_ALT, BACKGROUND_ALT_FIELDS, BACKGROUND_ATTEMPT, BACKGROUND_COMMENT,
     ATTEMPT_EDIT, BackgroundFields, MAX_SLIDES, VOLUME_KEY, volume_choice, restrict_placements,
     PICTURE_MAX_WORDS, PICTURE_MAX_WORDS_READING, for_reading, USAGE_KEY, usage_choice,
-    STYLE_PASSPORT, STYLE_PASSPORT_ALT, STYLE_SAMPLE, STYLE_SAMPLE_ALT,
+    STYLE_PASSPORT, STYLE_PASSPORT_ALT, STYLE_SAMPLE, STYLE_SAMPLE_ALT, BACKGROUND_SPEC,
 )
+from bot import background_spec
 from bot.llm import Image
 from bot.runtime import load_image, save_image, session_ratio
 from bot.editable.reference import prepare, refit_background
@@ -287,11 +288,26 @@ async def _draw(db, pipeline, files_dir, sid, a, change, ref):
         await db.save_artifact(sid, target, str(path), 'layout')
         return
     reference = ref.parts[0] if ref else None
+    if reference is not None and not change:
+        # A simple inner-page background of the reference (a field, stripes, plates) is drawn by
+        # code exactly; the image model would add decor of its own (a cover's waves, a mood's dark).
+        spec = await pipeline.background_spec(reference) if hasattr(pipeline, 'background_spec') else None
+        if spec is not None:
+            await db.save_artifact(sid, BACKGROUND_SPEC, spec.model_dump_json(), 'spec')
+        if background_spec.drawable(spec):
+            a_, b_ = map(float, ratio.split(':'))
+            width = 1600 if a_ >= b_ else 900
+            image = Image(background_spec.render(spec, width, round(width * b_ / a_)), 'image/png')
+            path = save_image(files_dir, sid, 'Фон', image)
+            await db.save_artifact(sid, target, str(path), 'code')
+            return
     if BACKGROUND_FIELDS in a:
         fields = BackgroundFields.model_validate_json(a[BACKGROUND_FIELDS])
     else:
         fields = await pipeline.background_fields(a[TZ.kind], has_reference=reference is not None)
         await db.save_artifact(sid, BACKGROUND_FIELDS, fields.model_dump_json())
+    if reference is not None:
+        fields = fields.model_copy(update={'mood': 'как на приложенном референсе'})
     if change:
         first = load_image(a[BACKGROUND])
         if a[BACKGROUND_ATTEMPT] == ATTEMPT_EDIT:

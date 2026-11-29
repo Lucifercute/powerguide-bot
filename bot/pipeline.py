@@ -217,6 +217,8 @@ _DESCRIPTION_HEADER = re.compile(r"^[\s#*_«\"]*Изображение\s+(\d+)\b
 BACKGROUND_PROMPT = "04_background"
 BACKGROUND_FIELDS_PROMPT = "04a_background_fields"
 BACKGROUND_EDIT_PROMPT = "04b_background_edit"
+BACKGROUND_SPEC_PROMPT = "04s_background_spec"  # a reference's inner-page background as numbers (bot.background_spec)
+BACKGROUND_SPEC = "background_spec"  # artifact: JSON of BackgroundSpec
 BACKGROUND_REFERENCE_PROMPT = "04h_background_reference"  # added to 04 with a reference: a calm middle for the text
 BACKGROUND_REDRAW_PROMPT = "04c_background_redraw"  # added to 04 when the previous background is attached
 BACKGROUND_FIELDS_REDRAW_PROMPT = "04d_background_fields_redraw"  # added to 04a for a different direction
@@ -729,6 +731,23 @@ class Pipeline:
             if image is not None:
                 contents.append(types.Part.from_bytes(data=image.data, mime_type=image.mime_type))
         return await self.images.generate(contents, aspect_ratio=ratio)
+
+    async def background_spec(self, reference: Image):
+        """Prompt 04s: the reference's inner-page background as BackgroundSpec, or None without the
+        prompt or on a malformed answer (the image model then draws the background as before)."""
+        from bot.background_spec import BackgroundSpec
+        if not (self.prompts_dir / f"{BACKGROUND_SPEC_PROMPT}.md").is_file():
+            return None
+        text, _ = await self.llm.generate(
+            [types.Part.from_bytes(data=reference.data, mime_type=reference.mime_type),
+             load_prompt(self.prompts_dir, BACKGROUND_SPEC_PROMPT)],
+            config=types.GenerateContentConfig(response_mime_type="application/json", response_schema=BackgroundSpec),
+        )
+        try:
+            return BackgroundSpec.model_validate_json(text)
+        except ValidationError:
+            log.warning("malformed background spec: %s", text[:300])
+            return None
 
     async def edit_background(self, background: Image, comment: str, ratio: str) -> tuple[Image, str]:
         """Prompt 04b: fix the background by the user's comment, keeping what they liked. Raises LLMError."""
