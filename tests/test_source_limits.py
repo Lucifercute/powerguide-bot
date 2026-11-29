@@ -26,7 +26,7 @@ class SourceLimitTests(unittest.TestCase):
 
     def test_words_of_text_pdf_pages_and_tables(self):
         self.assertEqual(measure(self.root / 'a.txt', 'one two three'), (3, 0))
-        self.assertEqual(measure(self.pdf('a.pdf', 10), None), (3000, 0))
+        self.assertEqual(measure(self.pdf('a.pdf', 10), None), (0, 10))  # blank pages: no text layer = scans
         self.assertEqual(measure(self.root / 'big.xlsx', 'x ' * 50000), (0, 0))
         self.assertEqual(measure(self.root / 'photo.jpg', None), (0, 1))
 

@@ -1,9 +1,9 @@
 """How much source material the regular version takes (29.11, by the statistics of 671 projects
 2016–2026: 30 000 words and 100 scanned pages let through about 90 % of them).
 
-Words are estimated from what is at hand without reading the documents again: the text the bot
-extracted, the word count Office keeps in docProps/app.xml, or PDF text pages × 300. A PDF page
-heavier than SCAN_BYTES_PER_PAGE, and a picture file, is a scanned page. Spreadsheets do not count
+Words come from what is at hand: the text the bot extracted, the word count Office keeps in
+docProps/app.xml, or the characters of a PDF's text layer / 6. A PDF page without a text layer, and
+a picture file, is a scanned page (400 words). Spreadsheets do not count
 in words: a table of thousands of rows is mostly numbers the slides summarise.
 """
 import re
@@ -12,8 +12,9 @@ from pathlib import Path
 
 MAX_WORDS = 30_000
 MAX_SCAN_PAGES = 100
-WORDS_PER_PAGE = 300  # a text PDF page; a scanned page counts the same towards the words
-SCAN_BYTES_PER_PAGE = 150_000
+SCAN_WORDS = 400  # a scanned page counts towards the words like a page of plain text
+CHARS_PER_WORD = 6  # with the space
+TEXT_PAGE_CHARS = 50  # fewer characters in the text layer: a scanned page
 TABLES = {'.xlsx', '.xls', '.csv'}
 PICTURES = {'.jpg', '.jpeg', '.png', '.webp', '.mpo'}
 
@@ -28,15 +29,7 @@ def measure(path: Path, text: str | None) -> tuple[int, int]:
     if suffix in PICTURES:
         return 0, 1
     if suffix == '.pdf':
-        try:
-            import pikepdf
-            with pikepdf.open(path) as pdf:
-                pages = len(pdf.pages)
-        except Exception:
-            return 0, 0
-        if pages and path.stat().st_size / pages > SCAN_BYTES_PER_PAGE:
-            return 0, pages
-        return pages * WORDS_PER_PAGE, 0
+        return pdf_words(path)
     if suffix in ('.docx', '.pptx'):
         try:
             with zipfile.ZipFile(path) as z:
@@ -47,6 +40,37 @@ def measure(path: Path, text: str | None) -> tuple[int, int]:
     return 0, 0
 
 
+def pdf_words(path: Path) -> tuple[int, int]:
+    """(words, scanned pages) of a PDF from its text layer: characters shown by the text operators
+    of each page / CHARS_PER_WORD; a page with almost no text layer is a scan."""
+    try:
+        import pikepdf
+        pdf = pikepdf.open(path)
+    except Exception:
+        return 0, 0
+    chars = scans = 0
+    with pdf:
+        for page in pdf.pages:
+            n, width = 0, 1
+            try:
+                fonts = page.resources.get('/Font', {})
+                for operands, op in pikepdf.parse_content_stream(page):
+                    if op == pikepdf.Operator('Tf'):  # a composite (Type0) font codes a glyph in two bytes
+                        font = fonts.get(str(operands[0]))
+                        width = 2 if font is not None and font.get('/Subtype') == pikepdf.Name.Type0 else 1
+                    elif op in (pikepdf.Operator('Tj'), pikepdf.Operator("'"), pikepdf.Operator('"')):
+                        n += len(bytes(operands[-1])) / width
+                    elif op == pikepdf.Operator('TJ'):
+                        n += sum(len(bytes(x)) for x in operands[0] if isinstance(x, pikepdf.String)) / width
+            except Exception:
+                pass
+            if n >= TEXT_PAGE_CHARS:
+                chars += n
+            else:
+                scans += 1
+    return round(chars / CHARS_PER_WORD), scans
+
+
 def over_limit(files) -> str | None:
     """Why the material is too much for the regular version, or None. files: (path, text) pairs."""
     words = scans = 0
@@ -55,7 +79,7 @@ def over_limit(files) -> str | None:
         words, scans = words + w, scans + s
     if scans > MAX_SCAN_PAGES:
         return f'сканов и картинок ≈ {scans} страниц (в обычной версии — до {MAX_SCAN_PAGES})'
-    total = words + scans * WORDS_PER_PAGE
+    total = words + scans * SCAN_WORDS
     if total > MAX_WORDS:
         return f'материалов ≈ {total:,} слов (в обычной версии — до {MAX_WORDS:,})'.replace(',', ' ')
     return None
