@@ -139,7 +139,7 @@ class SimpleBackgroundTests(unittest.TestCase):
 
     def test_only_a_simple_background_with_nothing_else_is_drawn_by_code(self):
         self.assertTrue(drawable(SIMPLE))
-        self.assertFalse(drawable(SIMPLE.model_copy(update={'other': 'волны по краям'})))
+        self.assertTrue(drawable(SIMPLE.model_copy(update={'other': 'тонкая сетка в полосе'})))  # small things are left out
         self.assertFalse(drawable(SIMPLE.model_copy(update={'simple': False})))
         self.assertFalse(drawable(None))
 
@@ -190,7 +190,7 @@ class PersonalStyleFlowTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(PILImage.open(background).convert('RGB').getpixel((800, 450)), (255, 255, 255))
 
     async def test_with_a_reference_the_image_model_gets_the_references_mood(self):
-        self.pipeline.background_spec = AsyncMock(return_value=SIMPLE.model_copy(update={'simple': False, 'other': 'волны'}))
+        self.pipeline.background_spec = AsyncMock(return_value=SIMPLE.model_copy(update={'simple': False, 'other': 'волны по полю'}))
         await self.to_background_with_pdf()
         fields = self.pipeline.background.await_args.args[0]
         self.assertEqual(fields.mood, 'как на приложенном референсе')

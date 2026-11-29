@@ -99,6 +99,6 @@ def render(spec: BackgroundSpec, width=1600, height=900) -> bytes:
 
 
 def drawable(spec: BackgroundSpec | None) -> bool:
-    """The code draws it: the model said simple, named nothing beyond field, bands and plates,
-    and gave a real colour for the field."""
-    return bool(spec and spec.simple and not spec.other.strip() and re.match(HEX, spec.field.color.strip()))
+    """The code draws it: the model said simple (field, bands and plates make the background; small
+    things in other are left out) and gave a real colour for the field."""
+    return bool(spec and spec.simple and re.match(HEX, spec.field.color.strip()))
