@@ -116,6 +116,7 @@ class Seam(BaseModel):
 
 class Area(BaseModel):
     kind: Literal['band', 'column', 'corner', 'frame', 'plate']
+    role: Literal['decor', 'title'] = Field(default='decor', description='title: the field the slide titles stand in')
     x: float
     y: float
     w: float
@@ -213,6 +214,22 @@ def compose(layout: Layout, generated: bytes | None = None, width=1600, height=9
     buf = io.BytesIO()
     out.save(buf, 'PNG')
     return buf.getvalue()
+
+
+def title_area(layout: Layout | None) -> Area | None:
+    return next((a for a in (layout.areas if layout else [])[:6] if a.role == 'title'), None)
+
+
+def title_color(background: bytes, area: Area) -> str:
+    """White on a dark title field, near-black on a light one, by the field's real pixels."""
+    im = Image.open(io.BytesIO(background)).convert('RGB')
+    W, H = im.size
+    box = (round(area.x * W / 100), round(area.y * H / 100), round((area.x + area.w) * W / 100), round((area.y + area.h) * H / 100))
+    crop = im.crop(box).resize((64, 16))
+    px = list(crop.getdata())
+    lum = lambda c: (.2126 * c[0] + .7152 * c[1] + .0722 * c[2]) / 255
+    mean = sum(lum(c) for c in px) / len(px)
+    return '#FFFFFF' if mean < .55 else '#1A1A1A'
 
 
 def needs_graphics(layout: Layout) -> bool:

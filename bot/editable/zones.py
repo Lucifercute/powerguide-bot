@@ -58,9 +58,15 @@ def check_mask(data: bytes) -> list[str]:
     return rows if 0 < share <= PATTERN_SHARE else []
 
 
-def check_zones(data: bytes) -> dict:
-    """Export config for the render check: the fine mask and its busy places in %."""
+def check_zones(data: bytes, free=None) -> dict:
+    """Export config for the render check: the fine mask and its busy places in %. free: a box
+    (x, y, w, h in %) where text belongs although the background is busy (the title field)."""
     rows = check_mask(data)
+    if rows and free:
+        gw, gh = len(rows[0]), len(rows)
+        x0, y0 = int(free[0] * gw / 100), int(free[1] * gh / 100)
+        x1, y1 = -(-int((free[0] + free[2]) * gw) // 100), -(-int((free[1] + free[3]) * gh) // 100)
+        rows = [r[:x0] + '0' * max(0, min(gw, x1) - x0) + r[min(gw, x1):] if y0 <= i < y1 else r for i, r in enumerate(rows)]
     boxes = busy_boxes(rows)
     return {'busy': rows, 'busyBoxes': [list(b) for b in boxes],
             'busyMarks': [list(b) for b in boxes if is_mark(b)]}

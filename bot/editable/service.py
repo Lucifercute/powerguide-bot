@@ -308,14 +308,17 @@ class EditableService:
                 context['style_description'] += '\n\n' + own.details
             if own.slide_number:
                 context['slide_number'] = own.slide_number
+            if own.title_field:
+                context['title_field'] = own.title_field
         write(request, {'source_fingerprint': fingerprint, 'context': context, 'background_sha256': sha(background[0])})
         return context, pictures, user_assets
 
-    async def passport(self, references, background, reference_fonts=(), comment='') -> Passport:
-        """The personal style passport (prompt 05h on the planner model) and the code's checks."""
+    async def passport(self, references, background, reference_fonts=(), comment='', title_field=None) -> Passport:
+        """The personal style passport (prompt 05h on the planner model) and the code's checks.
+        title_field: ((x, y, w, h) in %, title colour) of the background's field for slide titles."""
         from . import passport
         return await passport.build(self.planner, self.prompts_dir, self.presets.path, references, background,
-                                    reference_fonts, comment)
+                                    reference_fonts, comment, title_field)
 
     async def sample(self, style: Passport, background) -> bytes:
         """The sample slide of the passport over the background, PNG, drawn without the model."""
@@ -408,7 +411,8 @@ class EditableService:
             assets = await self._illustrations(folder, deck, instructions, context, background, status)
             write(final_html, anchor_svg_layers(await asyncio.to_thread(package, deck, plan, assets, user_assets, background,
                                                      width, height, session_id, context.get('font_policy'),
-                                                     {n for n, v in pictures.items() if v.fit == 'whole' and n not in photos})))
+                                                     {n for n, v in pictures.items() if v.fit == 'whole' and n not in photos},
+                                                     (context.get('title_field') or [None])[0])))
             await status('Собираю PowerPoint и проверяю вёрстку…')
             result = await render(final_html, final_pptx, len(numbers), width, height, previews=True)
             # A photo slide is the code's: nothing there for the model to repair.

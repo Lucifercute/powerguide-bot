@@ -338,7 +338,7 @@ def template(count, width, height, faces=()):
 
 
 def package(deck, plan, assets, user_images, background, width, height, session_id, font_policy=None,
-            whole_pictures=()):
+            whole_pictures=(), title_field=None):
     """whole_pictures: slide numbers whose user picture is a scheme or screenshot: never cropped."""
     doc = validate_deck(deck, plan, user_images)
     fonts = font_bundle(font_policy)
@@ -383,7 +383,7 @@ def package(deck, plan, assets, user_images, background, width, height, session_
     config = {'sessionId': session_id, 'slideCount': len(plan.slides), 'width': width, 'height': height,
               'fileName': f'presentation-{session_id}-editable.pptx',
               'fontPolicy': fonts['policy'], 'fontCoverage': fonts['coverage'],
-              **check_zones(background[0])}
+              **check_zones(background[0], title_field)}
     script = html.Element('script')
     script.text = ('globalThis.POWERGUIDE_EXPORT_CONFIG=' + json.dumps(config) + ';\n'
                    'globalThis.POWERGUIDE_PPTX_TEMPLATE=' + json.dumps(template(len(plan.slides), width, height, fonts['faces'])) + ';\n')

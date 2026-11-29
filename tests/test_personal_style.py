@@ -13,7 +13,9 @@ from pptx.util import Inches, Pt
 from bot.editable.passport import Passport, PassportAnswer, Fonts, finish, style_note, fix_contrast, solid, contrast, measured_zones
 from bot.editable.reference import picked, slides_deck, layout_deck, pptx_fonts, slide_number, add_slide_numbers, kind_of
 from bot.pipeline import STYLE_PASSPORT, STYLE_PASSPORT_ALT, STYLE_SAMPLE, STYLE_REF, BACKGROUND_CHOICE, BACKGROUND
-from bot.background_spec import BackgroundSpec, Band, Fill, render, drawable, Layout, Area, Seam, compose
+from bot.background_spec import BackgroundSpec, Band, Fill, render, drawable, Layout, Area, Seam, compose, title_area, title_color
+from bot.editable.passport import title_zones
+from bot.editable.zones import check_zones
 from unittest.mock import AsyncMock
 from PIL import Image as PILImage
 
@@ -160,6 +162,36 @@ class LayoutComposeTests(unittest.TestCase):
         self.assertTrue(0 < mid[0] < 255 and mid[2] == 255)
 
 
+class TitleFieldTests(unittest.TestCase):
+    BAND = Area(kind='band', role='title', x=0, y=0, w=100, h=10, content='solid', color='#F37021', seam=Seam(kind='hard'))
+
+    def test_zones_put_the_title_inside_the_field_and_the_content_below(self):
+        zones = ('Зона заголовка: x 5–95 %, y 5–20 % (≈).\nЗона контента: x 5–95 %, y 20–92 % (≈).\n'
+                 'Зоны без текста: x 0–100 %, y 0–11 %; x 88–96 %, y 90–99 %.')
+        out = title_zones(zones, (0, 0, 100, 10), '#FFFFFF')
+        self.assertIn('Поле заголовка: x 0–100 %, y 0–10 %', out)
+        self.assertIn('цвет заголовка #FFFFFF', out)
+        self.assertIn('Зона заголовка: x 5–95 %, y 0–10 %', out)
+        self.assertIn('Зона контента: x 5–95 %, y 13–', out)
+        self.assertNotIn('x 0–100 %, y 0–11 %', out)   # the field itself is not a place without text
+        self.assertIn('x 88–96 %, y 90–99 %', out)
+
+    def test_title_colour_follows_the_fields_pixels(self):
+        bg = compose(Layout(plain_field=True, field='#FFFFFF', areas=[self.BAND]))
+        self.assertEqual(title_area(Layout(plain_field=True, field='#FFFFFF', areas=[self.BAND])), self.BAND)
+        self.assertEqual(title_color(bg, self.BAND), '#FFFFFF')
+        light = self.BAND.model_copy(update={'color': '#F4F4F4'})
+        self.assertEqual(title_color(compose(Layout(plain_field=True, field='#FFFFFF', areas=[light])), light), '#1A1A1A')
+        self.assertIsNone(title_area(Layout(plain_field=True, field='#FFFFFF', areas=[self.BAND.model_copy(update={'role': 'decor'})])))
+
+    def test_the_render_check_leaves_the_title_field_free(self):
+        bg = compose(Layout(plain_field=True, field='#FFFFFF', areas=[self.BAND]))
+        busy = check_zones(bg)['busy']
+        free = check_zones(bg, (0, 0, 100, 10))['busy']
+        self.assertIn('1', ''.join(busy[:5]))
+        self.assertNotIn('1', ''.join(free[:9]))
+
+
 class PersonalStyleFlowTests(unittest.IsolatedAsyncioTestCase):
     # The Mini App fixtures of tests.test_miniapp (its own tests run there).
     asyncSetUp, asyncTearDown = test_miniapp.MiniAppTests.asyncSetUp, test_miniapp.MiniAppTests.asyncTearDown
@@ -210,6 +242,15 @@ class PersonalStyleFlowTests(unittest.IsolatedAsyncioTestCase):
         await self.to_background_with_pdf()
         fields = self.pipeline.background.await_args.args[0]
         self.assertEqual(fields.mood, 'как на приложенном референсе')
+
+    async def test_a_title_field_of_the_layout_reaches_the_passport(self):
+        layout = Layout(plain_field=True, field='#FFFFFF', areas=[TitleFieldTests.BAND])
+        self.pipeline.background_layout = AsyncMock(return_value=layout)
+        p = await self.to_background_with_pdf()
+        self.assertEqual(p['stage'], 'background')
+        self.pipeline.background.assert_not_awaited()
+        title_field = self.pipeline.editable_service.passport.await_args.args[4]
+        self.assertEqual(title_field, ((0, 0, 100, 10), '#FFFFFF'))
 
     async def test_redraw_is_refused_for_the_users_own_layout(self):
         p = await self.to_plan()

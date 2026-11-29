@@ -74,6 +74,7 @@ class Passport:
     substitutions: list = field(default_factory=list)  # «Arial Narrow → Roboto Condensed»
     fixes: list = field(default_factory=list)  # contrast shifts made by code
     slide_number: dict | None = None  # PPTX reference: where the layout puts the slide number
+    title_field: list | None = None  # [[x, y, w, h] in %, title colour]: the background's field for slide titles
 
     def to_json(self) -> str:
         return json.dumps(asdict(self), ensure_ascii=False)
@@ -100,12 +101,15 @@ def reference_fonts_line(fonts: list[str], available) -> str:
 
 
 async def build(llm, prompts_dir: Path, presets_dir: Path, references: list[Image], background: Image,
-                reference_fonts: list[str] = (), comment: str = '') -> Passport:
-    """Prompt 05h → the passport, then the code's checks. Raises LLMError."""
+                reference_fonts: list[str] = (), comment: str = '', title_field=None) -> Passport:
+    """Prompt 05h → the passport, then the code's checks. Raises LLMError.
+    title_field: ((x, y, w, h) in %, colour) of the background's field for slide titles."""
     available = manifest()
     example = (presets_dir / str(EXAMPLE_PRESET) / 'style_html.md').read_text(encoding='utf-8')
     fonts_list = '\n'.join(f'- {f} — {CLASSES.get(f, "без засечек, нейтральный")}' for f in available)
     zones = describe(busy_mask(background.data))
+    if title_field:
+        zones = title_zones(zones, *title_field)
     request = (load_prompt(prompts_dir, PASSPORT_PROMPT)
                + f'\n\nREFERENCE_FONTS: {reference_fonts_line(list(reference_fonts), available)}'
                + f'\n\nFONTS\n{fonts_list}'
@@ -123,8 +127,11 @@ async def build(llm, prompts_dir: Path, presets_dir: Path, references: list[Imag
         answer = PassportAnswer.model_validate_json(text)
     except ValidationError as e:
         raise LLMError(f'malformed passport: {text[:200]}', quota_exceeded=False) from e
-    return finish(answer, example, available, list(reference_fonts),
-                  (presets_dir / str(EXAMPLE_PRESET) / 'style_html_details.md').read_text(encoding='utf-8'), zones)
+    result = finish(answer, example, available, list(reference_fonts),
+                    (presets_dir / str(EXAMPLE_PRESET) / 'style_html_details.md').read_text(encoding='utf-8'), zones)
+    if title_field:
+        result.title_field = [list(title_field[0]), title_field[1]]
+    return result
 
 
 def finish(answer: PassportAnswer, example: str, available: dict, reference_fonts: list[str], details_common: str,
@@ -154,7 +161,33 @@ def finish(answer: PassportAnswer, example: str, available: dict, reference_font
     return Passport(passport, fonts, details, substitutions, fixes)
 
 
-ZONE_LINES = ('Зона заголовка', 'Зона контента', 'Зоны без текста')
+ZONE_LINES = ('Поле заголовка', 'Зона заголовка', 'Зона контента', 'Зоны без текста')
+
+
+def title_zones(zones: str, box, color: str) -> str:
+    """The zones with the background's title field: the title zone inside it, the content below it,
+    the field itself not among the places without text."""
+    x, y, w, h = box
+    px = lambda a, b, c, d: f'≈ {round(a * 16)}–{round(b * 16)} × {round(c * 9)}–{round(d * 9)} px'
+    content = re.search(r'Зона контента: x (\d+)–(\d+) %, y (\d+)–(\d+) %', zones)
+    cx0, cx1, _, cy1 = map(int, content.groups()) if content else (5, 95, 0, 92)
+    top = min(90, round(y + h + 3))
+    tx0, tx1 = max(x + 2, cx0 if x < 5 else x + 2), min(x + w - 2, 95)
+    lines = [
+        f'Поле заголовка: x {x:.0f}–{x + w:.0f} %, y {y:.0f}–{y + h:.0f} % — часть фона. Заголовок каждого слайда, кроме титульного, '
+        f'стоит внутри этого поля, по вертикали по центру поля, цвет заголовка {color}, не больше двух строк; '
+        'не помещается — уменьши кегль заголовка в пределах паспорта и сократи формулировку. Другой текст в поле не ставь.',
+        f'Зона заголовка: x {tx0:.0f}–{tx1:.0f} %, y {y:.0f}–{y + h:.0f} % ({px(tx0, tx1, y, y + h)}).',
+        f'Зона контента: x {cx0}–{cx1} %, y {top}–{max(cy1, top + 20)} % ({px(cx0, cx1, top, max(cy1, top + 20))}).',
+    ]
+    rest = re.search(r'Зоны без текста: (.*)\.', zones)
+    boxes = []
+    for part in (rest.group(1).split('; ') if rest and rest.group(1) != 'нет' else []):
+        m = re.match(r'x (\d+)–(\d+) %, y (\d+)–(\d+) %', part)
+        if m and not (int(m.group(3)) >= y - 1 and int(m.group(4)) <= y + h + 1):  # the title field itself
+            boxes.append(part)
+    lines.append('Зоны без текста: ' + ('; '.join(boxes) if boxes else 'нет') + '.')
+    return '\n'.join(lines)
 
 
 def measured_zones(passport: str, zones: str) -> str:

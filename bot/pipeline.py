@@ -217,6 +217,9 @@ _DESCRIPTION_HEADER = re.compile(r"^[\s#*_«\"]*Изображение\s+(\d+)\b
 BACKGROUND_PROMPT = "04_background"
 BACKGROUND_FIELDS_PROMPT = "04a_background_fields"
 BACKGROUND_EDIT_PROMPT = "04b_background_edit"
+BACKGROUND_LAYOUT_PROMPT = "04l_background_layout"  # a reference's background: plain field + decoration areas
+BACKGROUND_GRAPHICS_PROMPT = "04g_background_graphics"  # graphics only in the layout's areas
+BACKGROUND_LAYOUT = "background_layout"  # artifact: JSON of bot.background_spec.Layout
 BACKGROUND_SPEC_PROMPT = "04s_background_spec"  # a reference's inner-page background as numbers (bot.background_spec)
 BACKGROUND_SPEC = "background_spec"  # artifact: JSON of BackgroundSpec
 BACKGROUND_REFERENCE_PROMPT = "04h_background_reference"  # added to 04 with a reference: a calm middle for the text
@@ -731,6 +734,33 @@ class Pipeline:
             if image is not None:
                 contents.append(types.Part.from_bytes(data=image.data, mime_type=image.mime_type))
         return await self.images.generate(contents, aspect_ratio=ratio)
+
+    async def background_layout(self, reference: Image):
+        """Prompt 04l: the reference's inner-page background as Layout, or None without the prompt
+        or on a malformed answer (then the older ways)."""
+        from bot.background_spec import Layout
+        if not (self.prompts_dir / f"{BACKGROUND_LAYOUT_PROMPT}.md").is_file():
+            return None
+        text, _ = await self.llm.generate(
+            [types.Part.from_bytes(data=reference.data, mime_type=reference.mime_type),
+             load_prompt(self.prompts_dir, BACKGROUND_LAYOUT_PROMPT)],
+            config=types.GenerateContentConfig(response_mime_type="application/json", response_schema=Layout),
+        )
+        try:
+            return Layout.model_validate_json(text)
+        except ValidationError:
+            log.warning("malformed background layout: %s", text[:300])
+            return None
+
+    async def background_graphics(self, layout, reference: Image, ratio: str) -> tuple[Image, str]:
+        """Prompt 04g: a background whose graphics fill the layout's graphic areas; the code then
+        keeps only those areas (bot.background_spec.compose)."""
+        areas = "\n".join(f"- {a.kind}: x {a.x:.0f}–{a.x + a.w:.0f} %, y {a.y:.0f}–{a.y + a.h:.0f} %: {a.graphic}"
+                          for a in layout.areas if a.content == "graphic")
+        prompt = load_prompt(self.prompts_dir, BACKGROUND_GRAPHICS_PROMPT).replace("{field}", layout.field).replace("{areas}", areas)
+        log.info("Background graphics prompt:\n%s", prompt)
+        return await self.images.generate(
+            [prompt, types.Part.from_bytes(data=reference.data, mime_type=reference.mime_type)], aspect_ratio=ratio)
 
     async def background_spec(self, reference: Image):
         """Prompt 04s: the reference's inner-page background as BackgroundSpec, or None without the

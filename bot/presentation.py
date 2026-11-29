@@ -21,7 +21,7 @@ from bot.pipeline import (
     BACKGROUND_ALT, BACKGROUND_ALT_FIELDS, BACKGROUND_ATTEMPT, BACKGROUND_COMMENT,
     ATTEMPT_EDIT, BackgroundFields, MAX_SLIDES, VOLUME_KEY, volume_choice, restrict_placements,
     PICTURE_MAX_WORDS, PICTURE_MAX_WORDS_READING, for_reading, USAGE_KEY, usage_choice,
-    STYLE_PASSPORT, STYLE_PASSPORT_ALT, STYLE_SAMPLE, STYLE_SAMPLE_ALT, BACKGROUND_SPEC,
+    STYLE_PASSPORT, STYLE_PASSPORT_ALT, STYLE_SAMPLE, STYLE_SAMPLE_ALT, BACKGROUND_SPEC, BACKGROUND_LAYOUT,
 )
 from bot import background_spec
 from bot.llm import Image
@@ -266,8 +266,11 @@ async def style_passport(db, pipeline, files_dir, sid, a, change, reference, bac
     comment = a.get(BACKGROUND_COMMENT, '') if change else ''
     if progress:
         await progress('Подбираю цвета, шрифты и элементы слайдов под этот фон…')
+    layout = background_spec.Layout.model_validate_json(a[BACKGROUND_LAYOUT]) if a.get(BACKGROUND_LAYOUT) else None
+    title = background_spec.title_area(layout)
+    title_field = ((title.x, title.y, title.w, title.h), background_spec.title_color(background.data, title)) if title else None
     result = await service.passport(reference.parts if reference else [], background,
-                                    reference.fonts if reference else [], comment)
+                                    reference.fonts if reference else [], comment, title_field)
     result.slide_number = reference.slide_number if reference else None
     await db.save_artifact(sid, key, result.to_json(), 'passport')
     sample = Image(await service.sample(result, background), 'image/png')
@@ -289,9 +292,24 @@ async def _draw(db, pipeline, files_dir, sid, a, change, ref):
         return
     reference = ref.parts[0] if ref else None
     if reference is not None and not change:
-        # A simple inner-page background of the reference (a field, stripes, plates) is drawn by
-        # code exactly; the image model would add decor of its own (a cover's waves, a mood's dark).
-        spec = await pipeline.background_spec(reference) if hasattr(pipeline, 'background_spec') else None
+        # The reference's inner pages as a plain field and decoration areas (one of them may be the
+        # field for slide titles): the code draws the field and simple areas, the image model only
+        # the graphics, cut to their areas. Without a plain field the image model draws as before.
+        layout = await pipeline.background_layout(reference) if hasattr(pipeline, 'background_layout') else None
+        if layout is not None:
+            await db.save_artifact(sid, BACKGROUND_LAYOUT, layout.model_dump_json(), 'layout')
+        if layout is not None and layout.plain_field:
+            a_, b_ = map(float, ratio.split(':'))
+            width = 1600 if a_ >= b_ else 900
+            generated = None
+            if background_spec.needs_graphics(layout):
+                art, _ = await pipeline.background_graphics(layout, reference, ratio)
+                generated = art.data
+            image = Image(background_spec.compose(layout, generated, width, round(width * b_ / a_)), 'image/png')
+            path = save_image(files_dir, sid, 'Фон', image)
+            await db.save_artifact(sid, target, str(path), 'code')
+            return
+        spec = await pipeline.background_spec(reference) if (layout is None and hasattr(pipeline, 'background_spec')) else None
         if spec is not None:
             await db.save_artifact(sid, BACKGROUND_SPEC, spec.model_dump_json(), 'spec')
         if background_spec.drawable(spec):
