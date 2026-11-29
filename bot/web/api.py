@@ -563,6 +563,11 @@ def create_app(settings: WebSettings | None = None):
             import os
             source = await source_file(folder/'sources', file.filename or 'file', data, os.getenv('LIBREOFFICE_PATH') or _find_libreoffice())
             path = source.path
+            from bot.source_limits import over_limit
+            existing = [(f.path, f.text) for f in await db.get_source_files(sid)]
+            if (reason := over_limit(existing + [(source.path, source.text)])):
+                source.path.unlink(missing_ok=True)
+                raise ValueError(f'Файл не принят: {reason}. Больший объём — в Pro-версии. {PRO_STUB}.')
         elif document:
             path = await reference_document(folder, file.filename or 'reference', data)
         else:

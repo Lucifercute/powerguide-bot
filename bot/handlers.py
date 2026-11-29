@@ -611,6 +611,13 @@ async def receive_source_file(
                 path.unlink()
                 await message.answer(f"Не удалось прочитать текст из файла «{escape(name)}». Проверьте файл.")
                 return
+        from bot.source_limits import over_limit
+        existing = [(f.path, f.text) for f in await db.get_source_files(session_id)]
+        if (reason := over_limit(existing + [(path, text)])):
+            path.unlink(missing_ok=True)
+            await message.answer(f"Файл «{escape(name)}» не принят: {reason}. Больший объём — в Pro-версии. "
+                                 f"{presentation.PRO_STUB}.", reply_markup=sources_done_keyboard)
+            return
         await db.add_source_file(session_id, SourceFile(name, path, mime_type, text))
     await message.answer(
         f"Получен файл «{escape(name)}» ({count + 1} из {MAX_SOURCE_FILES}). "
