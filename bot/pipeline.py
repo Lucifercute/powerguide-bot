@@ -763,6 +763,30 @@ class Pipeline:
         return await self.images.generate(
             [prompt, types.Part.from_bytes(data=page.data, mime_type=page.mime_type)], aspect_ratio=ratio)
 
+    async def background_title(self, page: Image, background: Image):
+        """Prompt 04t: roughly where the title holder of the reference page is on the finished
+        background: (x, y, w, h) in %, or None when the page's title stands on the field."""
+        class Title(BaseModel):
+            has_field: bool
+            x: float = 0
+            y: float = 0
+            w: float = 0
+            h: float = 0
+            notes: str = ""
+        if not (self.prompts_dir / "04t_background_title.md").is_file():
+            return None
+        text, _ = await self.llm.generate(
+            [types.Part.from_bytes(data=page.data, mime_type=page.mime_type),
+             types.Part.from_bytes(data=background.data, mime_type=background.mime_type),
+             load_prompt(self.prompts_dir, "04t_background_title")],
+            config=types.GenerateContentConfig(response_mime_type="application/json", response_schema=Title))
+        try:
+            t = Title.model_validate_json(text)
+        except ValidationError:
+            return None
+        log.info("Background title field: %s", t.model_dump())
+        return (t.x, t.y, t.w, t.h) if t.has_field and t.w > 0 and t.h > 0 else None
+
     async def background_cleanup(self, background: Image, ratio: str, keep: str = "") -> tuple[Image, str] | None:
         """Prompt 04r finds what is left of the page's content on the background (frames, buttons,
         text); if anything, prompt 04c2 removes exactly that. One round. None: nothing to clean.

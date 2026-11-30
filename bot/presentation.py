@@ -28,6 +28,8 @@ from bot.llm import Image
 from bot.runtime import load_image, save_image, session_ratio
 from bot.editable.reference import prepare, refit_background, pdf_page_png
 
+TITLE_FIELD = 'title_field'  # artifact: JSON [x, y, w, h] in % of the title holder on the main background, '' = none
+
 
 async def analyze_survey(db, bank, pipeline, sid):
     artifacts = await db.get_artifacts(sid)
@@ -266,8 +268,13 @@ async def style_passport(db, pipeline, files_dir, sid, a, change, reference, bac
     comment = a.get(BACKGROUND_COMMENT, '') if change else ''
     if progress:
         await progress('Подбираю цвета, шрифты и элементы слайдов под этот фон…')
-    layout = background_spec.Layout.model_validate_json(a[BACKGROUND_LAYOUT]) if a.get(BACKGROUND_LAYOUT) else None
-    title = background_spec.title_area(layout)
+    if TITLE_FIELD in a and not change:  # measured on this background (the page-edit way)
+        box = json.loads(a[TITLE_FIELD]) if a[TITLE_FIELD] else None
+        title = background_spec.Area(kind='band', role='title', x=box[0], y=box[1], w=box[2], h=box[3], content='solid',
+                                     color='#000000', seam=background_spec.Seam(kind='hard')) if box else None
+    else:
+        layout = background_spec.Layout.model_validate_json(a[BACKGROUND_LAYOUT]) if a.get(BACKGROUND_LAYOUT) else None
+        title = background_spec.title_area(layout)
     title_field = ((title.x, title.y, title.w, title.h), background_spec.title_color(background.data, title)) if title else None
     result = await service.passport(reference.parts if reference else [], background,
                                     reference.fonts if reference else [], comment, title_field)
@@ -281,6 +288,8 @@ async def style_passport(db, pipeline, files_dir, sid, a, change, reference, bac
 
 async def _draw(db, pipeline, files_dir, sid, a, change, ref):
     target = BACKGROUND_ALT if change else BACKGROUND
+    if not change and TITLE_FIELD in a:  # measured on the previous background
+        await db.delete_artifact(sid, TITLE_FIELD)
     ratio = await session_ratio(db, sid)
     if ref is not None and ref.kind == 'pptx':
         # The user's own layout is the background: logos and footers stay as they are.
@@ -313,6 +322,10 @@ async def _draw(db, pipeline, files_dir, sid, a, change, ref):
                 cleaned = await pipeline.background_cleanup(image, ratio, keep)
                 if cleaned is not None:
                     image, model = cleaned
+            # The title holder: a model points roughly, the code finds its exact borders by the pixels.
+            rough = await pipeline.background_title(page, image) if hasattr(pipeline, 'background_title') else None
+            box = background_spec.holder_box(image.data, rough) if rough else None
+            await db.save_artifact(sid, TITLE_FIELD, json.dumps(box) if box else '', 'code')
             path = save_image(files_dir, sid, 'Фон', image)
             await db.save_artifact(sid, target, str(path), model)
             return

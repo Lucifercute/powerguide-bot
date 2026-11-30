@@ -211,6 +211,21 @@ class TitleFieldTests(unittest.TestCase):
         self.assertNotIn('1', ''.join(free[:9]))
 
 
+class HolderBoxTests(unittest.TestCase):
+    def test_exact_borders_of_the_holder_and_too_small_ones_dropped(self):
+        from bot.background_spec import holder_box
+        im = PILImage.new('RGB', (1600, 900), 'white')
+        d = __import__('PIL.ImageDraw', fromlist=['ImageDraw']).Draw(im)
+        d.rectangle([0, 18, 1600, 117], fill=(0, 160, 160))     # a header band: y 2-13 %
+        d.rectangle([20, 130, 120, 150], fill=(0, 160, 160))    # a small label
+        raw = io.BytesIO(); im.save(raw, 'PNG')
+        box = holder_box(raw.getvalue(), (5, 0, 80, 10))       # the model's rough guess
+        self.assertAlmostEqual(box[1], 2, delta=1)
+        self.assertAlmostEqual(box[1] + box[3], 13, delta=1)
+        self.assertGreater(box[2], 95)
+        self.assertIsNone(holder_box(raw.getvalue(), (0, 14, 8, 3)))   # too small for a title
+
+
 class PersonalStyleFlowTests(unittest.IsolatedAsyncioTestCase):
     # The Mini App fixtures of tests.test_miniapp (its own tests run there).
     asyncSetUp, asyncTearDown = test_miniapp.MiniAppTests.asyncSetUp, test_miniapp.MiniAppTests.asyncTearDown
@@ -274,6 +289,7 @@ class PersonalStyleFlowTests(unittest.IsolatedAsyncioTestCase):
     async def test_a_picture_reference_page_is_edited_into_the_background(self):
         self.pipeline.background_from_page = AsyncMock(return_value=(self.image, 'fake-image'))
         self.pipeline.background_cleanup = AsyncMock(return_value=None)  # nothing left to clean
+        self.pipeline.background_title = AsyncMock(return_value=None)  # the title stands on the field
         p = await self.to_plan()
         p = await self.command(p, 'accept_plan')
         raw = io.BytesIO()
