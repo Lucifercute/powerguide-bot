@@ -22,6 +22,7 @@ from bot.pipeline import (
     ATTEMPT_EDIT, BackgroundFields, MAX_SLIDES, VOLUME_KEY, volume_choice, restrict_placements,
     PICTURE_MAX_WORDS, PICTURE_MAX_WORDS_READING, for_reading, USAGE_KEY, usage_choice,
     STYLE_PASSPORT, STYLE_PASSPORT_ALT, STYLE_SAMPLE, STYLE_SAMPLE_ALT,
+    STYLE, BACKGROUND_CHOICE, STANDARD_ONLY,
 )
 from bot import background_spec
 from bot.llm import Image
@@ -247,7 +248,8 @@ async def draw_background(db, pipeline, files_dir, sid, *, change=False, progres
     passport's colours and fonts) and its path; the bare background if there is no passport."""
     a = await db.get_artifacts(sid)
     target = BACKGROUND_ALT if change else BACKGROUND
-    reference = await prepare(a[STYLE_REF], libreoffice()) if a.get(STYLE_REF) else None
+    ask = getattr(pipeline, 'brandbook_terms', None)  # prompt 04k: is a long PDF a brand book
+    reference = await prepare(a[STYLE_REF], libreoffice(), ask) if a.get(STYLE_REF) else None
     if not (a.get(target) and Path(a[target]).is_file()):
         await _draw(db, pipeline, files_dir, sid, a, change, reference)
         a = await db.get_artifacts(sid)
@@ -296,16 +298,42 @@ async def _draw(db, pipeline, files_dir, sid, a, change, ref):
     reference = ref.parts[0] if ref else None
     if reference is not None and not change and hasattr(pipeline, 'background_from_page'):
         # A real inner page of the reference edited into an empty background: closest to the reference.
-        choice = await pipeline.background_layout(reference)  # the cleanest inner page
+        choice = await pipeline.background_layout(reference, ref.brandbook)  # the cleanest inner page
+        page_png = lambda n: asyncio.to_thread(pdf_page_png, Path(a[STYLE_REF]), libreoffice(), n)
+        if isinstance(choice, background_spec.BrandbookChoice) and choice.slide and choice.clean_page not in ref.slide_pages:
+            # The page's text (and its neighbours') never speaks of slides: not a slide sample, the brand's style instead.
+            logging.getLogger(__name__).info('page %s is not a slide sample: the palette and an example', choice.clean_page)
+            choice.slide = False
+        if isinstance(choice, background_spec.BrandbookChoice):
+            if not choice.slide and not choice.example_page:  # no branded item named: the page with the most graphics
+                taken = {choice.palette_page, choice.logo_page, choice.clean_page}
+                choice.example_page = next((n for n in ref.graphic_pages if n not in taken), 0)
+            if choice.logo_size <= 0:
+                choice.logo_size = 6.0
         if ref.kind == 'pdf':
-            page = Image(await asyncio.to_thread(pdf_page_png, Path(a[STYLE_REF]), libreoffice(),
-                                                   choice.clean_page if choice else 0), 'image/png')
+            page = Image(await page_png(choice.clean_page if choice else 0), 'image/png')
         else:
             page = reference
-        image, model = await pipeline.background_from_page(page, ratio)
+        drawn, logo = None, None
+        if isinstance(choice, background_spec.BrandbookChoice) and choice.style_pages() \
+                and hasattr(pipeline, 'background_from_sample'):
+            # A brand book: the model draws the slide's backing by its pages, the code puts the real logo.
+            pages = [Image(await page_png(n), 'image/png') for n in choice.style_pages()]
+            corner = choice.logo_corner if choice.logo_corner in background_spec.CORNERS else 'top-right'
+            try:
+                drawn = await pipeline.background_from_sample(pages, ratio, choice.slide, background_spec.CORNERS[corner])
+                page = pages[0]
+            except LLMError as e:  # e.g. the image model declines to reproduce a known brand: the page edited
+                logging.getLogger(__name__).warning('brand book backing failed, the page is edited instead: %s', e)
+            if drawn and choice.logo_page:
+                logo = background_spec.logo_cutout(await page_png(choice.logo_page),
+                                                   (choice.logo_x, choice.logo_y, choice.logo_w, choice.logo_h))
+        image, model = drawn or await pipeline.background_from_page(page, ratio)
         cleaned = await pipeline.background_cleanup(image, ratio)  # what is left of the page's content, removed once
         if cleaned is not None:
             image, model = cleaned
+        if logo:
+            image = Image(background_spec.place_logo(image.data, logo, corner, choice.logo_size), 'image/png')
         # The title holder: a model points roughly, the code finds its exact borders by the pixels.
         rough = await pipeline.background_title(page, image)
         box = background_spec.holder_box(image.data, rough) if rough else None
@@ -363,6 +391,21 @@ async def move_slide(db, sid, number: int, to: int) -> None:
     order.remove(number)
     order.insert(to - 1, number)
     await change_slides(db, sid, order)
+
+
+# What was drawn for the background and its style: dropped by «Выбрать стандартный».
+DRAWN_STYLE = (STYLE_REF, 'style_ref_name', BACKGROUND, BACKGROUND_FIELDS, STYLE, BACKGROUND_ATTEMPT,
+               BACKGROUND_COMMENT, BACKGROUND_ALT, BACKGROUND_ALT_FIELDS, BACKGROUND_CHOICE,
+               STYLE_PASSPORT, STYLE_PASSPORT_ALT, STYLE_SAMPLE, STYLE_SAMPLE_ALT, TITLE_FIELD)
+
+
+async def to_standard_styles(db, sid) -> None:
+    """«Выбрать стандартный»: the drawn background, its passport and the reference are dropped, and
+    only the prepared styles stay on offer — a new reference or «Пропустить» would draw again, and
+    again, at our expense."""
+    for kind in DRAWN_STYLE:
+        await db.delete_artifact(sid, kind)
+    await db.save_artifact(sid, STANDARD_ONLY, '', 'user')
 
 
 # Until the Pro version is ready, every offer of it shows this (Mini App, chat): one place to change.

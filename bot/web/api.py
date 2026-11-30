@@ -25,13 +25,14 @@ from bot.pipeline import (
     user_image_kind, slide_kind, VOLUME_CHOICES, VOLUME_KEY, VOLUME_PRO, volume_choice,
     USAGE_CHOICES, USAGE_KEY, usage_choice,
     SOURCE_PICTURES, SOURCE_PICTURES_HIDDEN, SOURCE_PICTURES_OFF, OWN_PICTURES, MAX_OWN_PICTURES,
-    STYLE_PASSPORT, STYLE_SAMPLE, STYLE_SAMPLE_ALT,
+    STYLE_PASSPORT, STYLE_SAMPLE, STYLE_SAMPLE_ALT, STANDARD_ONLY,
 )
 from bot.source_images import for_slide
 from bot.editable.passport import style_note
 from bot.editable.reference import kind_of as reference_kind
 from bot.presentation import (refresh_source_pictures, load_pictures, turned_off, hidden_pictures, pool, picture_set, use_picture, all_pictures,
-                              move_slide, add_photo_slide, remove_photo_slide, delete_slide, PRO_STUB)
+                              move_slide, add_photo_slide, remove_photo_slide, delete_slide, PRO_STUB,
+                              to_standard_styles)
 import dataclasses
 from bot.source_images import short_source
 from bot.source_images import SourcePicture
@@ -66,7 +67,7 @@ log = logging.getLogger(__name__)
 class Command(BaseModel):
     revision: int
     action: Literal['save_sources', 'analyze', 'confirm_survey', 'edit_slide', 'accept_plan',
-                    'select_style', 'change_background', 'accept_background', 'generate',
+                    'select_style', 'change_background', 'accept_background', 'standard_background', 'generate',
                     'retry', 'cancel', 'deliver', 'delete_image', 'delete_source',
                     'toggle_picture', 'delete_picture', 'set_fit', 'use_picture',
                     'move_slide', 'add_photo_slide', 'remove_photo_slide', 'delete_slide']
@@ -84,7 +85,7 @@ class Command(BaseModel):
     slide_type: str | None = Field(default=None, max_length=50)
     content: str | None = Field(default=None, max_length=20000)
     preset: int | None = None
-    change: Literal['edit', 'redraw'] = 'redraw'
+    change: Literal['edit', 'redraw'] = 'edit'  # 'redraw' — the Pro version, refused
     choice: Literal['1', '2'] = '1'
     mode: Literal['standard', 'editable'] = 'standard'
     fit: Literal['cover', 'whole'] = 'cover'
@@ -253,12 +254,12 @@ def create_app(settings: WebSettings | None = None):
         if p['status'] == 'in_progress' and p['origin'] == 'miniapp' and not busy:
             actions = {'sources': ['save_sources','analyze','delete_source','toggle_picture','delete_picture'], 'survey': ['confirm_survey'],
                        'plan': ['edit_slide','delete_image','set_fit','use_picture','move_slide','add_photo_slide','remove_photo_slide','delete_slide','accept_plan'], 'style': ['select_style'],
-                       'background': ['change_background','accept_background'], 'mode': ['generate']}.get(stage, [])
+                       'background': ['change_background','accept_background','standard_background'], 'mode': ['generate']}.get(stage, [])
         if job and job['status'] in ('failed', 'interrupted'):
             if (p['origin'] == 'miniapp' and p['status'] == 'in_progress') or (p['status'] == 'completed' and job['action']=='deliver'):
                 actions = ['deliver'] if job['action'] == 'deliver' else ['retry']
                 if job['action'] == 'background_change':
-                    actions.append('accept_background')
+                    actions += ['accept_background', 'standard_background']
                 if job['action'] == 'generate' and a.get('generation_mode') == 'editable' and settings.standard_enabled:
                     actions.append('generate')
         previews = []
@@ -303,7 +304,7 @@ def create_app(settings: WebSettings | None = None):
             'backgrounds': [{'choice': choice, 'url': root+f'/assets/{sample if a.get(sample) else kind}'}
                             for choice, kind, sample in [('1',BACKGROUND,STYLE_SAMPLE),('2',BACKGROUND_ALT,STYLE_SAMPLE_ALT)] if a.get(kind)],
             'can_change_background': BACKGROUND_ATTEMPT not in a,
-            'can_redraw_background': reference_kind(a.get(STYLE_REF) or '') != 'pptx',
+            'standard_only': STANDARD_ONLY in a,  # after «Выбрать стандартный»: styles 1–6 only
             'reference': root+'/assets/'+STYLE_REF if a.get(STYLE_REF) else None,
             'reference_kind': reference_kind(a[STYLE_REF]) if a.get(STYLE_REF) else None,
             'reference_name': a.get('style_ref_name', ''),
@@ -366,7 +367,7 @@ def create_app(settings: WebSettings | None = None):
                 job = await latest_job(db, sid)
                 failed = job and job['status'] in ('failed', 'interrupted')
                 action, stage = body.action, p['stage']
-                if failed and action not in ('retry','generate','accept_background'):
+                if failed and action not in ('retry','generate','accept_background','standard_background'):
                     raise Conflict('Сначала продолжите прерванный шаг')
                 async def queue(name):
                     await enqueue(db, sid, name, settings.daily_limit)
@@ -482,14 +483,16 @@ def create_app(settings: WebSettings | None = None):
                         await db.save_artifact(sid, BACKGROUND_ACCEPTED, '', 'user')
                         await background_accepted()
                     else:
+                        if STANDARD_ONLY in a:
+                            raise ValueError('Выберите один из готовых стилей')
                         if STYLE_REF not in a:
                             await db.save_artifact(sid, STYLE_REF, '', 'user')
                         await queue('background')
                 elif action == 'change_background' and stage == 'background' and BACKGROUND_ATTEMPT not in a:
                     if body.change == 'edit' and not body.text.strip():
                         raise ValueError('Опишите, что изменить в фоне')
-                    if body.change == 'redraw' and reference_kind(a.get(STYLE_REF) or '') == 'pptx':
-                        raise ValueError('Фон взят из вашей презентации. Опишите, что изменить в стиле')
+                    if body.change == 'redraw':
+                        raise ValueError(f'Новый фон с нуля — в Pro-версии. {PRO_STUB}.')
                     await db.save_artifact(sid, BACKGROUND_ATTEMPT, body.change, 'user')
                     await db.save_artifact(sid, BACKGROUND_COMMENT, body.text.strip(), 'user')
                     await queue('background_change')
@@ -500,6 +503,12 @@ def create_app(settings: WebSettings | None = None):
                     await db.save_artifact(sid, BACKGROUND_ACCEPTED, '', 'user')
                     await db.conn.execute("UPDATE presentation_jobs SET status='superseded' WHERE session_id=? AND action='background_change' AND status IN ('failed','interrupted')", (sid,))
                     await background_accepted()
+                elif action == 'standard_background' and stage == 'background':
+                    # Back to the prepared styles only: a new reference or «Подобрать автоматически»
+                    # would draw again, without end.
+                    await to_standard_styles(db, sid)
+                    await db.conn.execute("UPDATE presentation_jobs SET status='superseded' WHERE session_id=? AND action IN ('background','background_change') AND status IN ('failed','interrupted')", (sid,))
+                    await update_project(db, sid, stage='style', waiting_for='style_preset')
                 elif action == 'generate' and (stage == 'mode' or (failed and job['action']=='generate' and a.get('generation_mode')=='editable' and body.mode=='standard')):
                     if (body.mode == 'editable' and not settings.editable_enabled) or (body.mode == 'standard' and not settings.standard_enabled):
                         raise ValueError('Этот режим отключён')
@@ -541,6 +550,8 @@ def create_app(settings: WebSettings | None = None):
         target_stage = {'source':'sources','reference':'style','slide':'plan','picture':'sources'}[kind]
         if p['stage'] != target_stage:
             raise Conflict('Загрузка на этом шаге уже завершена')
+        if kind == 'reference' and await db.get_artifact(sid, STANDARD_ONLY) is not None:
+            raise ValueError('Выберите один из готовых стилей')
         if kind == 'slide' and (number not in plan_slides((await db.get_artifacts(sid)).get(PLAN.kind,'')) or len(caption)>100):
             raise ValueError('Неверный слайд или подпись длиннее 100 символов')
         chunks, size = [], 0

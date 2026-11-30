@@ -61,6 +61,7 @@ class Fonts(BaseModel):
 class PassportAnswer(BaseModel):
     passport: str
     fonts: Fonts
+    brand_fonts: list[str] = []  # typefaces the reference names (a brand book): for the substitution note
 
 
 @dataclass
@@ -151,9 +152,10 @@ def finish(answer: PassportAnswer, example: str, available: dict, reference_font
     details = '\n'.join(lines).strip() + '\n' + details_line(passport)
     chosen = {fonts['heading'], fonts['body']}
     substitutions = []
-    for name in reference_fonts[:2]:
+    named = reference_fonts or [f.strip() for f in answer.brand_fonts if f.strip()]  # PPTX fonts or the brand book's
+    for name in named[:2]:
         if name not in available:
-            used = MATCHES.get(name) if MATCHES.get(name) in chosen else (fonts['body'] if name == reference_fonts[0] else fonts['heading'])
+            used = MATCHES.get(name) if MATCHES.get(name) in chosen else (fonts['body'] if name == named[0] else fonts['heading'])
             substitutions.append(f'{name} → {used}')
     return Passport(passport, fonts, details, substitutions, fixes)
 

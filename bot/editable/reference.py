@@ -1,12 +1,15 @@
 """The user's style reference prepared for the background and the passport.
 
-A picture or a PDF goes to the models as it is (they read PDF themselves). A PPTX gives:
+A picture or a PDF goes to the models as it is (they read PDF themselves); a long PDF — its
+cover and typical pages, a brand book — its pages about slides, colours, fonts and graphics. A PPTX gives:
 up to 4 characteristic slides as a PDF, its empty layout (background, logos, footers) as the
 background, the fonts its text really uses and where the layout puts the slide number.
 LibreOffice converts on the server; on a Windows machine without it PowerPoint does (local runs).
 """
 import asyncio
 import copy
+import glob
+import logging
 import io
 import json
 import os
@@ -21,7 +24,9 @@ from pathlib import Path
 from PIL import Image as PILImage
 from pptx import Presentation
 
-from bot.llm import Image
+from bot.llm import Image, LLMError
+
+log = logging.getLogger(__name__)
 
 IMAGE_TYPES = {'.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.webp': 'image/webp'}
 DOCUMENT_TYPES = {'.pdf': 'application/pdf', '.pptx': None}
@@ -39,6 +44,9 @@ class Reference:
     layout: bytes | None = None  # PPTX: the empty layout, PNG in its own proportions
     fonts: list[str] = field(default_factory=list)  # PPTX: fonts of the real text, most used first
     slide_number: dict | None = None  # PPTX: {'x','y','w','h' (% of the slide), 'size' (pt), 'color', 'align'}
+    brandbook: bool = False  # PDF: a brand book (bot.editable.brandbook)
+    slide_pages: list[int] = field(default_factory=list)  # a brand book: pages (among parts) that may show a slide sample
+    graphic_pages: list[int] = field(default_factory=list)  # a brand book: pages (among parts), the most drawing first
 
 
 def kind_of(path: str | Path) -> str:
@@ -46,13 +54,22 @@ def kind_of(path: str | Path) -> str:
     return 'pdf' if suffix == '.pdf' else 'pptx' if suffix == '.pptx' else 'image'
 
 
-async def prepare(path: str | Path, soffice: str | None) -> Reference:
+async def prepare(path: str | Path, soffice: str | None, ask=None) -> Reference:
+    """ask: prompt 04k (Pipeline.brandbook_terms) — whether a long PDF is a brand book and the words to find
+    its pages by; without it a PDF is never taken for a brand book."""
     path = Path(path)
     kind = kind_of(path)
     if kind == 'image':
         return Reference([Image(path.read_bytes(), IMAGE_TYPES.get(path.suffix.lower(), 'image/png'))], kind)
     if kind == 'pdf':
-        return Reference([Image(await asyncio.to_thread(pdf_pages, path), 'application/pdf')], kind)
+        if ask is not None:
+            await classify(path, ask)
+        data = await asyncio.to_thread(pdf_pages, path)
+        _, book = pages_of(path)
+        cache = path.with_suffix('.pages.json')
+        info = json.loads(cache.read_text(encoding='utf-8')) if cache.is_file() else {}
+        return Reference([Image(data, 'application/pdf')], kind, brandbook=book, slide_pages=info.get('slides', []),
+                         graphic_pages=info.get('graphic', []))
     cache = path.with_suffix('.reference.json')
     pdf, layout = path.with_suffix('.slides.pdf'), path.with_suffix('.layout.png')
     if not (cache.is_file() and pdf.is_file() and layout.is_file()):
@@ -66,22 +83,68 @@ async def prepare(path: str | Path, soffice: str | None) -> Reference:
 
 
 
+PAGES_VERSION = 2  # .pages.json: 2 — a brand book found by the words of prompt 04k and the bookmarks
+
+
+async def classify(path: Path, ask) -> None:
+    """A long PDF with a text layer: prompt 04k reads an excerpt — a brand book or not, the words of its
+    language — and the code picks its pages (brandbook.pages). Cached next to it, with what was made
+    from the old choice (the cut PDF, page pictures) dropped. Without readable text (only OCR would
+    read it) or when it is not a brand book: the usual pages. A failed request is not cached."""
+    from . import brandbook
+    cache = path.with_suffix('.pages.json')
+    if cache.is_file() and json.loads(cache.read_text(encoding='utf-8')).get('v') == PAGES_VERSION:
+        return
+    book = await asyncio.to_thread(brandbook.read, path)
+    info = {'v': PAGES_VERSION, 'pages': picked(len(book.texts)) if book else [], 'brandbook': False,
+            'slides': [], 'graphic': []}
+    if book is not None and len(book.texts) > MAX_SLIDES and brandbook.readable(book):
+        try:
+            terms = await ask(brandbook.excerpt(book))
+        except LLMError as e:
+            log.warning('brand book check failed, the usual pages: %s', e)
+            return
+        if isinstance(terms, brandbook.Terms):
+            info['terms'] = terms.model_dump()
+            found = brandbook.pages(book, terms)
+            if found:
+                info.update(pages=found[0], brandbook=True, slides=found[1], graphic=found[2])
+    for old in [path.with_suffix('.pages.pdf'), *path.parent.glob(glob.escape(path.stem) + '.page*.png')]:
+        old.unlink(missing_ok=True)
+    cache.write_text(json.dumps(info, ensure_ascii=False), encoding='utf-8')
+
+
+def pages_of(path: Path) -> tuple[list[int], bool]:
+    """1-based pages of a PDF the models see and whether it is a brand book (classify's cache; without
+    it the cover and pages spread evenly)."""
+    import pikepdf
+    cache = path.with_suffix('.pages.json')
+    if cache.is_file():
+        info = json.loads(cache.read_text(encoding='utf-8'))
+        return info['pages'], info['brandbook']
+    try:
+        with pikepdf.open(path) as pdf:
+            return picked(len(pdf.pages)), False
+    except Exception:  # a PDF pikepdf cannot read: the models get it as it is
+        return [], False
+
+
 def pdf_pages(path: Path) -> bytes:
-    """The PDF the models see: as it is when short; else the cover and pages spread evenly (cached)."""
+    """The PDF the models see: as it is when short; else its pages_of (cached)."""
     import pikepdf
     small = path.with_suffix('.pages.pdf')
     if small.is_file():
         return small.read_bytes()
+    pages, _ = pages_of(path)
     try:
         pdf = pikepdf.open(path)
     except Exception:  # a PDF pikepdf cannot read: the models get it as it is
         return path.read_bytes()
     with pdf:
-        count = len(pdf.pages)
-        if count <= MAX_SLIDES:
+        if len(pdf.pages) <= MAX_SLIDES:
             return path.read_bytes()
         out = pikepdf.new()
-        for n in picked(count):
+        for n in pages:
             out.pages.append(pdf.pages[n - 1])
         out.save(small)
     return small.read_bytes()
@@ -339,8 +402,9 @@ def pdf_page_png(path: Path, soffice: str | None, page: int = 0) -> bytes:
     cached = path.with_suffix(f'.page{page}.png')
     if cached.is_file():
         return cached.read_bytes()
+    pages, _ = pages_of(path)
     with pikepdf.open(path) as pdf:
-        pages = picked(len(pdf.pages))
+        pages = pages or picked(len(pdf.pages))
         # page: the number among the pages the models saw (the layout's clean_page); else the typical one
         n = pages[page - 1] if 1 <= page <= len(pages) else typical_page(len(pdf.pages))
         one = pikepdf.new()

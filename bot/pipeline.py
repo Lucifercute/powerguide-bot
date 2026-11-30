@@ -84,6 +84,8 @@ STYLE_PASSPORT = "style_passport"
 STYLE_PASSPORT_ALT = "style_passport_alt"
 STYLE_SAMPLE = "style_sample"
 STYLE_SAMPLE_ALT = "style_sample_alt"
+# «Выбрать стандартный» under a drawn background: from then on only the prepared styles are offered.
+STANDARD_ONLY = "style_standard_only"
 ATTEMPT_EDIT = "edit"
 ATTEMPT_REDRAW = "redraw"
 
@@ -219,6 +221,9 @@ BACKGROUND_FIELDS_PROMPT = "04a_background_fields"
 BACKGROUND_EDIT_PROMPT = "04b_background_edit"
 BACKGROUND_EDIT_PAGE_PROMPT = "04e_background_edit"  # a reference page edited into an empty background
 BACKGROUND_LAYOUT_PROMPT = "04l_background_layout"  # the reference's cleanest inner page for the background
+BACKGROUND_LAYOUT_BRANDBOOK_PROMPT = "04lb_background_layout_brandbook"  # a brand book: instead of 04l
+BACKGROUND_FROM_SAMPLE_PROMPT = "04eb_background_brandbook"  # a brand book's slide sample and rules drawn as the backing
+BRANDBOOK_TERMS_PROMPT = "04k_brandbook_terms"  # a long PDF: a brand book or not, the words of its language to find pages by
 BACKGROUND_REFERENCE_PROMPT = "04h_background_reference"  # added to 04 with a reference: a calm middle for the text
 BACKGROUND_REDRAW_PROMPT = "04c_background_redraw"  # added to 04 when the previous background is attached
 BACKGROUND_FIELDS_REDRAW_PROMPT = "04d_background_fields_redraw"  # added to 04a for a different direction
@@ -732,21 +737,44 @@ class Pipeline:
                 contents.append(types.Part.from_bytes(data=image.data, mime_type=image.mime_type))
         return await self.images.generate(contents, aspect_ratio=ratio)
 
-    async def background_layout(self, reference: Image):
+    async def background_layout(self, reference: Image, brandbook: bool = False):
         """Prompt 04l: the reference's cleanest inner page (PageChoice), or None without the prompt or
-        on a malformed answer (then the first page)."""
-        from bot.background_spec import PageChoice
-        if not (self.prompts_dir / f"{BACKGROUND_LAYOUT_PROMPT}.md").is_file():
+        on a malformed answer (then the first page). A brand book: prompt 04lb instead — the page with a
+        slide sample and the page with its rules (BrandbookChoice)."""
+        from bot.background_spec import PageChoice, BrandbookChoice
+        name, schema = BACKGROUND_LAYOUT_PROMPT, PageChoice
+        if brandbook and (self.prompts_dir / f"{BACKGROUND_LAYOUT_BRANDBOOK_PROMPT}.md").is_file():
+            name, schema = BACKGROUND_LAYOUT_BRANDBOOK_PROMPT, BrandbookChoice
+        if not (self.prompts_dir / f"{name}.md").is_file():
             return None
         text, _ = await self.llm.generate(
             [types.Part.from_bytes(data=reference.data, mime_type=reference.mime_type),
-             load_prompt(self.prompts_dir, BACKGROUND_LAYOUT_PROMPT)],
-            config=types.GenerateContentConfig(response_mime_type="application/json", response_schema=PageChoice),
+             load_prompt(self.prompts_dir, name)],
+            config=types.GenerateContentConfig(response_mime_type="application/json", response_schema=schema),
         )
+        log.info("Background page choice: %s", text[:300])
         try:
-            return PageChoice.model_validate_json(text)
+            return schema.model_validate_json(text)
         except ValidationError:
             log.warning("malformed page choice: %s", text[:300])
+            return None
+
+    async def brandbook_terms(self, excerpt: str):
+        """Prompt 04k on the text of a long PDF (bookmarks, the start of the pages): whether it is a brand
+        book, its language and the words of that language naming its sections (brandbook.Terms).
+        None without the prompt or on a malformed answer; raises LLMError."""
+        from bot.editable.brandbook import Terms
+        if not (self.prompts_dir / f"{BRANDBOOK_TERMS_PROMPT}.md").is_file():
+            return None
+        text, _ = await self.llm.generate(
+            [load_prompt(self.prompts_dir, BRANDBOOK_TERMS_PROMPT), excerpt],
+            config=types.GenerateContentConfig(response_mime_type="application/json", response_schema=Terms),
+        )
+        log.info("Brand book terms: %s", text[:500])
+        try:
+            return Terms.model_validate_json(text)
+        except ValidationError:
+            log.warning("malformed brand book terms: %s", text[:300])
             return None
 
     async def background_from_page(self, page: Image, ratio: str) -> tuple[Image, str]:
@@ -758,6 +786,18 @@ class Pipeline:
         log.info("Background from page prompt:\n%s", prompt)
         return await self.images.generate(
             [prompt, types.Part.from_bytes(data=page.data, mime_type=page.mime_type)], aspect_ratio=ratio)
+
+    async def background_from_sample(self, pages: list[Image], ratio: str, slide: bool, corner: str) -> tuple[Image, str]:
+        """Prompt 04eb: the image model reads a brand book's pages as a designer — a slide sample and
+        the slides' rules, or the palette and a branded item — and draws the empty backing of an inner
+        slide without the logo, its corner left free (corner: 'левый верхний' …). Raises LLMError."""
+        what = ('первая — с образцом внутреннего слайда, следующая, если есть, — с правилами оформления слайдов'
+                if slide else 'фирменная палитра и пример фирменного носителя; образца слайда в брендбуке нет')
+        prompt = (load_prompt(self.prompts_dir, BACKGROUND_FROM_SAMPLE_PROMPT)
+                  .replace("{pages}", what).replace("{corner}", corner))
+        log.info("Background from brand book prompt:\n%s", prompt)
+        return await self.images.generate(
+            [prompt] + [types.Part.from_bytes(data=p.data, mime_type=p.mime_type) for p in pages], aspect_ratio=ratio)
 
     async def background_title(self, page: Image, background: Image):
         """Prompt 04t: roughly where the title holder of the reference page is on the finished

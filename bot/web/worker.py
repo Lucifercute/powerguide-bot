@@ -100,6 +100,8 @@ class Worker:
                     from bot.generation_modes import failed_keyboard
                     await db.set_waiting_for(sid, 'editable_failed')
                     retry_keyboard = failed_keyboard(sid)
+                elif job['action'] == 'background_change':  # or keep the first one, or take a prepared style
+                    from bot.handlers import background_retry_keyboard as retry_keyboard
                 try:
                     await self.bot.send_message(p['user_id'], 'Не удалось завершить шаг. Прогресс сохранён — нажмите «Повторить».', reply_markup=retry_keyboard)
                 except Exception:

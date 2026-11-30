@@ -438,6 +438,38 @@ class MiniAppTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(p['stage'],'mode');self.assertEqual(p['actions'],['generate'])
         self.assertEqual(p['job']['status'],'superseded')
 
+    async def test_standard_background_offers_only_presets(self):
+        preset = self.settings.presets_dir/'1'
+        preset.mkdir(parents=True)
+        for name in ('preview.jpg', 'background.png'):
+            PILImage.new('RGB', (160, 90), 'white').save(preset/name)
+        (preset/'style.md').write_text('Стиль', encoding='utf-8')
+        p=await self.to_plan();p=await self.command(p,'accept_plan');p=await self.command(p,'select_style')
+        await self.work();p=await self.get(p)
+        self.assertIn('standard_background',p['actions'])
+        r=await self.client.post(f'/api/v1/projects/{p["id"]}/commands',json={'revision':p['revision'],'action':'change_background','change':'redraw'})
+        self.assertGreaterEqual(r.status_code,400);self.assertIn('Pro',r.text)
+        p=await self.command(p,'standard_background')
+        self.assertEqual(p['stage'],'style');self.assertTrue(p['standard_only']);self.assertEqual(p['backgrounds'],[])
+        # Drawing again — automatically or by a new reference — is closed.
+        r=await self.client.post(f'/api/v1/projects/{p["id"]}/commands',json={'revision':p['revision'],'action':'select_style'})
+        self.assertGreaterEqual(r.status_code,400)
+        r=await self.client.post(f'/api/v1/projects/{p["id"]}/uploads',params={'kind':'reference','revision':p['revision']},
+                                 files={'file':('brand.pdf',b'%PDF-1.4 fake','application/pdf')})
+        self.assertGreaterEqual(r.status_code,400)
+        p=await self.command(await self.get(p),'select_style',preset=1)
+        self.assertIn(p['stage'],('mode','generating'))
+
+    async def test_standard_background_after_failed_change(self):
+        p=await self.to_plan();p=await self.command(p,'accept_plan');p=await self.command(p,'select_style')
+        await self.work();p=await self.get(p)
+        self.pipeline.edit_background.side_effect=RuntimeError('provider failed')
+        p=await self.command(p,'change_background',change='edit',text='Исправить фон')
+        with self.assertLogs('bot.web.worker',level='ERROR'):await self.work()
+        p=await self.get(p);self.assertIn('standard_background',p['actions'])
+        p=await self.command(p,'standard_background')
+        self.assertEqual(p['stage'],'style');self.assertEqual(p['job']['status'],'superseded')
+
     async def test_ownership_csrf_and_no_static_filesystem_access(self):
         p=await self.create()
         token=issue_session(43,self.settings)

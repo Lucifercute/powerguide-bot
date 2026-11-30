@@ -212,7 +212,6 @@ class PersonalStyleFlowTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(p['stage'], 'background')
         self.assertTrue(p['backgrounds'][0]['url'].endswith('/assets/' + STYLE_SAMPLE))
         self.assertEqual((await self.client.get(p['backgrounds'][0]['url'])).status_code, 200)
-        self.assertTrue(p['can_redraw_background'])
         self.assertIn('Roboto Condensed', p['style_note'])
         refs, background = self.pipeline.editable_service.passport.await_args.args[:2]
         self.assertEqual(refs[0].mime_type, 'application/pdf')  # the model reads the PDF itself
@@ -255,7 +254,7 @@ class PersonalStyleFlowTests(unittest.IsolatedAsyncioTestCase):
         self.pipeline.background.assert_not_awaited()
         self.pipeline.background_cleanup.assert_awaited_once()
 
-    async def test_redraw_is_refused_for_the_users_own_layout(self):
+    async def test_the_users_own_layout_has_the_same_buttons(self):
         p = await self.to_plan()
         p = await self.command(p, 'accept_plan')
         p = await self.command(p, 'select_style')
@@ -263,11 +262,11 @@ class PersonalStyleFlowTests(unittest.IsolatedAsyncioTestCase):
         await self.db.save_artifact(p['id'], STYLE_REF, str(self.root / 'brand.pptx'), 'user')
         await self.db.commit()
         p = await self.get(p)
-        self.assertFalse(p['can_redraw_background'])
+        self.assertEqual(p['actions'], ['change_background', 'accept_background', 'standard_background'])
         r = await self.client.post(f'/api/v1/projects/{p["id"]}/commands',
                                    json={'revision': p['revision'], 'action': 'change_background', 'change': 'redraw'})
         self.assertGreaterEqual(r.status_code, 400)
-        self.assertIn('из вашей презентации', r.text)
+        self.assertIn('Pro', r.text)
 
 
 class PassportContextTests(unittest.IsolatedAsyncioTestCase):

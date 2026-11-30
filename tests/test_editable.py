@@ -147,6 +147,39 @@ class ModeTests(unittest.IsolatedAsyncioTestCase):
         await handlers.on_background_accept(self.callback(handlers.BACKGROUND_ACCEPT), self.db, self.pipeline, self.root)
         self.assertEqual(await self.db.get_waiting_for(self.sid), modes.WAIT_MODE)
 
+    async def test_standard_choice_drops_the_drawn_style_and_offers_only_presets(self):
+        from bot import handlers
+        from bot.pipeline import STYLE_REF, STYLE_PASSPORT, STYLE_SAMPLE, STANDARD_ONLY
+        from bot.presets import PresetStore
+        p = self.root/'presets/1'
+        p.mkdir(parents=True)
+        for name in ('preview.jpg', 'background.png'):
+            PILImage.new('RGB', (160, 90), 'white').save(p/name)
+        (p/'style.md').write_text('Стиль', encoding='utf-8')
+        presets = PresetStore(self.root/'presets')
+        await self.db.delete_artifact(self.sid, BACKGROUND_ACCEPTED)
+        for kind in (STYLE_REF, BACKGROUND, STYLE_PASSPORT, STYLE_SAMPLE):
+            await self.db.save_artifact(self.sid, kind, str(self.root/kind))
+        # «Нарисовать заново» is the Pro version: nothing is drawn.
+        redraw = self.callback(handlers.BACKGROUND_REDRAW)
+        await handlers.on_background_redraw(redraw, self.db, self.pipeline, self.root)
+        self.assertIn('pro-версии', redraw.message.answer.await_args.args[0])
+        self.assertIsNone(await self.db.get_artifact(self.sid, handlers.BACKGROUND_ATTEMPT))
+        standard = self.callback(handlers.BACKGROUND_STANDARD)
+        await handlers.on_background_standard(standard, self.db, presets)
+        a = await self.db.get_artifacts(self.sid)
+        self.assertFalse({STYLE_REF, BACKGROUND, STYLE_PASSPORT, STYLE_SAMPLE} & a.keys())
+        self.assertIn(STANDARD_ONLY, a)
+        self.assertEqual(await self.db.get_waiting_for(self.sid), handlers.WAIT_STYLE_PRESET)
+        standard.message.answer_photo.assert_awaited_once()  # the presets only, no «Пропустить»
+        # The old «Пропустить» would draw again: it is stale now.
+        with patch.object(handlers, 'run_design', AsyncMock()) as design:
+            await handlers.on_style_ref_skip(self.callback(handlers.STYLE_REF_SKIP), self.db, self.pipeline, self.root)
+            design.assert_not_awaited()
+        with patch.object(modes, 'run_slides', AsyncMock()):
+            await handlers.on_style_preset(self.callback('style_preset:1'), self.db, self.pipeline, self.root, presets)
+        self.assertEqual(await self.db.get_waiting_for(self.sid), modes.WAIT_MODE)
+
     async def test_only_actual_render_artifacts_count_as_old_progress(self):
         # Preserve old in-progress jobs, without treating the dialogue marker
         # slide_images_done as a rendered slide.

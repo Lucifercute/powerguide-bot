@@ -128,6 +128,8 @@ BACKGROUND_EDIT = "background_edit"
 # Same value as the old «Перегенерировать» button, so buttons sent before the update still work.
 BACKGROUND_REDRAW = "background_regenerate"
 BACKGROUND_PICK_PREFIX = "background_pick:"  # + "1" or "2": the background chosen after the change
+BACKGROUND_STANDARD = "background_standard"  # «Выбрать стандартный»: back to the prepared styles only
+WAIT_STYLE_PRESET = "style_preset"  # sessions.waiting_for after «Выбрать стандартный»: only «Стиль N» is accepted
 WAIT_BACKGROUND_COMMENT = "background_comment"  # sessions.waiting_for while the bot waits for the comment
 MAX_IMAGE_BYTES = 10_000_000
 MAX_PRESETS_SHOWN = 10  # one photo message each: more would flood the chat
@@ -240,44 +242,46 @@ STAGE_OUTDATED = "outdated"  # started before the survey was reworked: can't be 
 style_ref_keyboard = InlineKeyboardMarkup(
     inline_keyboard=[[InlineKeyboardButton(text="Пропустить", callback_data=STYLE_REF_SKIP)]]
 )
+# One set of buttons with a reference and without (also for the user's own PPTX layout).
+standard_button = InlineKeyboardButton(text="Выбрать стандартный", callback_data=BACKGROUND_STANDARD)
 background_keyboard = InlineKeyboardMarkup(
     inline_keyboard=[
         [InlineKeyboardButton(text="Принять", callback_data=BACKGROUND_ACCEPT)],
-        [
-            InlineKeyboardButton(text="Доработать", callback_data=BACKGROUND_EDIT),
-            InlineKeyboardButton(text="Нарисовать заново", callback_data=BACKGROUND_REDRAW),
-        ],
+        [InlineKeyboardButton(text="Доработать по комментарию", callback_data=BACKGROUND_EDIT)],
+        [standard_button],
     ]
 )
+# After the change: «Нарисовать заново» is the Pro version (nothing is drawn).
 background_choice_keyboard = InlineKeyboardMarkup(
     inline_keyboard=[
         [
             InlineKeyboardButton(text="Вариант 1", callback_data=f"{BACKGROUND_PICK_PREFIX}1"),
             InlineKeyboardButton(text="Вариант 2", callback_data=f"{BACKGROUND_PICK_PREFIX}2"),
-        ]
+        ],
+        [InlineKeyboardButton(text="Нарисовать заново", callback_data=BACKGROUND_REDRAW)],
+        [standard_button],
     ]
 )
-# The second background failed: try again, or keep the first one.
+# The second background failed: try again, keep the first one, or take a prepared style.
 background_retry_keyboard = InlineKeyboardMarkup(
     inline_keyboard=[
         [
             InlineKeyboardButton(text="Повторить", callback_data=RETRY_STEP),
             InlineKeyboardButton(text="Принять первый фон", callback_data=BACKGROUND_ACCEPT),
-        ]
+        ],
+        [standard_button],
     ]
 )
 BACKGROUND_CAPTION = (
-    "Фон для слайдов. Если нравится — «Принять». Чтобы поправить детали — «Доработать», "
-    "чтобы получить совсем другой вариант — «Нарисовать заново». Изменить фон можно один раз."
+    "Фон для слайдов. Если нравится — «Принять». Чтобы поправить — «Доработать по комментарию» "
+    "и опишите своими словами, изменить можно один раз. «Выбрать стандартный» — готовые стили."
 )
 BACKGROUND_CAPTION_SAMPLE = (
     "Так будут выглядеть ваши слайды: фон, цвета и шрифты. Если нравится — «Принять». "
-    "Чтобы поправить — «Доработать» и опишите своими словами. Изменить можно один раз."
+    "Чтобы поправить — «Доработать по комментарию» и опишите своими словами, изменить можно один раз. "
+    "«Выбрать стандартный» — готовые стили."
 )
-background_keyboard_layout = InlineKeyboardMarkup(
-    inline_keyboard=[[InlineKeyboardButton(text="Принять", callback_data=BACKGROUND_ACCEPT)],
-                     [InlineKeyboardButton(text="Доработать", callback_data=BACKGROUND_EDIT)]]
-)
+STANDARD_INTRO = "Выберите готовый стиль кнопкой под картинкой."
 
 
 def own_layout(artifacts) -> bool:
@@ -292,8 +296,7 @@ def background_offer(artifacts) -> tuple:
     if artifacts.get(STYLE_SAMPLE):
         note = style_note(artifacts.get(STYLE_PASSPORT))
         caption = BACKGROUND_CAPTION_SAMPLE + (f"\n\n{note}" if note else "")
-        return (artifacts[STYLE_SAMPLE], caption,
-                background_keyboard_layout if own_layout(artifacts) else background_keyboard)
+        return artifacts[STYLE_SAMPLE], caption, background_keyboard
     return artifacts[BACKGROUND], BACKGROUND_CAPTION, background_keyboard
 
 
@@ -307,7 +310,7 @@ def background_pair(artifacts) -> tuple:
 BACKGROUND_COMMENT_REQUEST = "В свободной форме укажите, что в фоне понравилось и что не понравилось."
 
 # Where the background of a session stands (see background_stage).
-BG_OFFERED = "offered"  # the first background waits for «Принять» / «Доработать» / «Нарисовать заново»
+BG_OFFERED = "offered"  # the first background waits for «Принять» / «Доработать» / «Выбрать стандартный»
 BG_COMMENT = "comment"  # «Доработать» pressed, waiting for the comment
 BG_PENDING = "pending"  # the second background is being drawn, or drawing it failed
 BG_CHOICE = "choice"  # both backgrounds shown, waiting for «Вариант 1» / «Вариант 2»
@@ -906,6 +909,14 @@ async def show_style_choice(message: Message, presets: list[Preset]) -> None:
     await message.answer(STYLE_CHOICE_REST, reply_markup=style_ref_keyboard)
 
 
+async def show_standard_styles(message: Message, presets: list[Preset]) -> None:
+    """After «Выбрать стандартный»: the prepared designs only, without the reference and «Пропустить»."""
+    await message.answer(STANDARD_INTRO)
+    for preset in presets[:MAX_PRESETS_SHOWN]:
+        await message.bot.send_chat_action(message.chat.id, ChatAction.UPLOAD_PHOTO)
+        await message.answer_photo(FSInputFile(preset.preview), reply_markup=style_preset_keyboard(preset))
+
+
 def waiting_number(waiting_for: str | None, prefix: str) -> int | None:
     """N from a waiting_for value like "slide_photo:N", or None if it has another prefix."""
     if waiting_for and waiting_for.startswith(prefix):
@@ -1088,8 +1099,8 @@ async def receive_style_document(
 
 @_running.handle_cancellation
 async def run_design(message: Message, db: Database, pipeline: Pipeline, files_dir: Path, session_id: int) -> None:
-    """Generate the first background (prompt 04) and show it with «Принять» / «Доработать» /
-    «Нарисовать заново». The prompt fields are filled from the ТЗ once and reused on retry."""
+    """Generate the first background (prompt 04) and show it with «Принять» / «Доработать по
+    комментарию» / «Выбрать стандартный». The prompt fields are filled from the ТЗ once and reused on retry."""
     await message.answer("Рисую фон и подбираю стиль слайдов…")
     await presentation.draw_background(db, pipeline, files_dir, session_id)
     path, caption, keyboard = background_offer(await db.get_artifacts(session_id))
@@ -1115,11 +1126,9 @@ def background_stage(artifacts: dict[str, str], waiting_for: str | None) -> str 
 async def run_background_change(
     message: Message, db: Database, pipeline: Pipeline, files_dir: Path, session_id: int
 ) -> None:
-    """The one change of the background: fix the first one by the user's comment («Доработать»)
-    or draw a different one («Нарисовать заново»); then show both to choose from.
-
-    «Нарисовать заново» without a reference picks new colors and style too; with a reference
-    the style stays the reference's, and only the composition and elements change.
+    """The one change of the background: fix the first one by the user's comment («Доработать по
+    комментарию»); then show both to choose from. (ATTEMPT_REDRAW — a different background — is left
+    from the earlier «Нарисовать заново»: sessions that pressed it before the update still finish.)
     """
     artifacts = await db.get_artifacts(session_id)
     await message.answer("Готовлю новый вариант фона…")
@@ -1627,7 +1636,7 @@ async def on_style_preset(
     the background counts as accepted, then the generation mode is chosen."""
     await ack(callback)
     session_id = await db.get_active_session(callback.from_user.id)
-    if session_id is None or await db.get_waiting_for(session_id) != WAIT_STYLE_REF:
+    if session_id is None or await db.get_waiting_for(session_id) not in (WAIT_STYLE_REF, WAIT_STYLE_PRESET):
         await callback.message.answer("Это сообщение уже неактуально.", reply_markup=start_keyboard)
         return
     preset = presets.get(int(callback.data.removeprefix(STYLE_PRESET_PREFIX)))
@@ -1681,16 +1690,44 @@ async def on_background_edit(callback: CallbackQuery, db: Database) -> None:
 async def on_background_redraw(
     callback: CallbackQuery, db: Database, pipeline: Pipeline, files_dir: Path
 ) -> None:
+    """«Нарисовать заново» (after the change; also under first backgrounds sent before the update):
+    the Pro version, nothing is drawn."""
     await ack(callback)
-    session_id = await session_at_background(callback, db, {BG_OFFERED})
+    session_id = await session_at_background(callback, db, {BG_OFFERED, BG_CHOICE})
     if session_id is None:
         return
-    if own_layout(await db.get_artifacts(session_id)):
-        await callback.message.answer("Фон взят из вашей презентации. Нажмите «Доработать» и опишите, что изменить в стиле.")
+    await callback.message.answer(f"Новый фон с нуля — в Pro-версии. {presentation.PRO_STUB}.")
+
+
+async def drawing(db: Database, session_id: int) -> bool:
+    """A background is being drawn: here, or by the queue worker on the server."""
+    if session_id in _running:
+        return True
+    if getattr(db, 'queue_settings', None):
+        from bot.web.storage import latest_job
+        job = await latest_job(db, session_id)
+        return bool(job and job['status'] in ('queued', 'running'))
+    return False
+
+
+@router.callback_query(F.data == BACKGROUND_STANDARD)
+async def on_background_standard(callback: CallbackQuery, db: Database, presets: PresetStore) -> None:
+    """«Выбрать стандартный»: the drawn background and its style are dropped, only styles 1–6 are offered."""
+    await ack(callback)
+    session_id = await session_at_background(callback, db, {BG_OFFERED, BG_COMMENT, BG_PENDING, BG_CHOICE})
+    if session_id is None:
+        return
+    if await drawing(db, session_id):  # the second background is being drawn right now
+        await callback.message.answer("Работа уже идёт, подождите немного.")
+        return
+    available = presets.load()
+    if not available:
+        await callback.message.answer("Готовых стилей сейчас нет. Выберите фон кнопками выше.")
         return
     await callback.message.edit_reply_markup(reply_markup=None)
-    await db.save_artifact(session_id, BACKGROUND_ATTEMPT, ATTEMPT_REDRAW, model="user")
-    await run_background_change(callback.message, db, pipeline, files_dir, session_id)
+    await presentation.to_standard_styles(db, session_id)
+    await db.set_waiting_for(session_id, WAIT_STYLE_PRESET)
+    await show_standard_styles(callback.message, available)
 
 
 @router.callback_query(F.data.startswith(BACKGROUND_PICK_PREFIX))
@@ -1714,6 +1751,8 @@ def unexpected_file_text(waiting_for: str | None) -> str:
         return "Сначала опишите презентацию текстом — файлы можно будет прислать на следующем шаге."
     if waiting_for == WAIT_BACKGROUND_COMMENT:
         return "Напишите, что понравилось и что нет, текстом."
+    if waiting_for == WAIT_STYLE_PRESET:
+        return STANDARD_INTRO
     if waiting_for in (WAIT_PICTURES, WAIT_PICTURE_NUMBERS):
         return ("Приём файлов завершён. Своё фото можно будет поставить на нужный слайд в плане. "
                 "Сейчас выберите, какие изображения из материалов использовать.")
@@ -1819,6 +1858,9 @@ async def on_answer(
         else:
             text = "Пришлите картинку-референс или нажмите «Пропустить»."
         await message.answer(text, reply_markup=style_ref_keyboard)
+        return
+    if waiting_for == WAIT_STYLE_PRESET:
+        await message.answer(STANDARD_INTRO)
         return
     caption_for = waiting_number(waiting_for, WAIT_CAPTION_PREFIX)
     if caption_for is not None:
