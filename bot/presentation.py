@@ -21,7 +21,7 @@ from bot.pipeline import (
     BACKGROUND_ALT, BACKGROUND_ALT_FIELDS, BACKGROUND_ATTEMPT, BACKGROUND_COMMENT,
     ATTEMPT_EDIT, BackgroundFields, MAX_SLIDES, VOLUME_KEY, volume_choice, restrict_placements,
     PICTURE_MAX_WORDS, PICTURE_MAX_WORDS_READING, for_reading, USAGE_KEY, usage_choice,
-    STYLE_PASSPORT, STYLE_PASSPORT_ALT, STYLE_SAMPLE, STYLE_SAMPLE_ALT, BACKGROUND_SPEC, BACKGROUND_LAYOUT,
+    STYLE_PASSPORT, STYLE_PASSPORT_ALT, STYLE_SAMPLE, STYLE_SAMPLE_ALT,
 )
 from bot import background_spec
 from bot.llm import Image
@@ -268,14 +268,8 @@ async def style_passport(db, pipeline, files_dir, sid, a, change, reference, bac
     comment = a.get(BACKGROUND_COMMENT, '') if change else ''
     if progress:
         await progress('Подбираю цвета, шрифты и элементы слайдов под этот фон…')
-    if TITLE_FIELD in a and not change:  # measured on this background (the page-edit way)
-        box = json.loads(a[TITLE_FIELD]) if a[TITLE_FIELD] else None
-        title = background_spec.Area(kind='band', role='title', x=box[0], y=box[1], w=box[2], h=box[3], content='solid',
-                                     color='#000000', seam=background_spec.Seam(kind='hard')) if box else None
-    else:
-        layout = background_spec.Layout.model_validate_json(a[BACKGROUND_LAYOUT]) if a.get(BACKGROUND_LAYOUT) else None
-        title = background_spec.title_area(layout)
-    title_field = ((title.x, title.y, title.w, title.h), background_spec.title_color(background.data, title)) if title else None
+    box = json.loads(a[TITLE_FIELD]) if a.get(TITLE_FIELD) and not change else None  # measured on this background
+    title_field = (tuple(box), background_spec.title_color(background.data, box)) if box else None
     result = await service.passport(reference.parts if reference else [], background,
                                     reference.fonts if reference else [], comment, title_field)
     result.slide_number = reference.slide_number if reference else None
@@ -300,56 +294,25 @@ async def _draw(db, pipeline, files_dir, sid, a, change, ref):
         await db.save_artifact(sid, target, str(path), 'layout')
         return
     reference = ref.parts[0] if ref else None
-    if reference is not None and not change:
-        # The reference's inner pages as a plain field and decoration areas (one of them may be the
-        # field for slide titles): the code draws the field and simple areas, the image model only
-        # the graphics, cut to their areas. Without a plain field the image model draws as before.
-        layout = await pipeline.background_layout(reference) if hasattr(pipeline, 'background_layout') else None
-        if layout is not None:
-            await db.save_artifact(sid, BACKGROUND_LAYOUT, layout.model_dump_json(), 'layout')
-        if hasattr(pipeline, 'background_from_page'):
-            # A real inner page edited into an empty background: closest to the reference.
-            if ref.kind == 'pdf':
-                page = Image(await asyncio.to_thread(pdf_page_png, Path(a[STYLE_REF]), libreoffice(),
-                                                       layout.clean_page if layout else 0), 'image/png')
-            else:
-                page = reference
-            image, model = await pipeline.background_from_page(page, ratio)
-            if hasattr(pipeline, 'background_cleanup'):  # what is left of the page's content, removed once
-                title = background_spec.title_area(layout)
-                keep = (f'поле заголовка: x {title.x:.0f}–{title.x + title.w:.0f} %, y {title.y:.0f}–{title.y + title.h:.0f} %'
-                        if title else '')
-                cleaned = await pipeline.background_cleanup(image, ratio, keep)
-                if cleaned is not None:
-                    image, model = cleaned
-            # The title holder: a model points roughly, the code finds its exact borders by the pixels.
-            rough = await pipeline.background_title(page, image) if hasattr(pipeline, 'background_title') else None
-            box = background_spec.holder_box(image.data, rough) if rough else None
-            await db.save_artifact(sid, TITLE_FIELD, json.dumps(box) if box else '', 'code')
-            path = save_image(files_dir, sid, 'Фон', image)
-            await db.save_artifact(sid, target, str(path), model)
-            return
-        if layout is not None and layout.plain_field:
-            a_, b_ = map(float, ratio.split(':'))
-            width = 1600 if a_ >= b_ else 900
-            generated = None
-            if background_spec.needs_graphics(layout):
-                art, _ = await pipeline.background_graphics(layout, reference, ratio)
-                generated = art.data
-            image = Image(background_spec.compose(layout, generated, width, round(width * b_ / a_)), 'image/png')
-            path = save_image(files_dir, sid, 'Фон', image)
-            await db.save_artifact(sid, target, str(path), 'code')
-            return
-        spec = await pipeline.background_spec(reference) if (layout is None and hasattr(pipeline, 'background_spec')) else None
-        if spec is not None:
-            await db.save_artifact(sid, BACKGROUND_SPEC, spec.model_dump_json(), 'spec')
-        if background_spec.drawable(spec):
-            a_, b_ = map(float, ratio.split(':'))
-            width = 1600 if a_ >= b_ else 900
-            image = Image(background_spec.render(spec, width, round(width * b_ / a_)), 'image/png')
-            path = save_image(files_dir, sid, 'Фон', image)
-            await db.save_artifact(sid, target, str(path), 'code')
-            return
+    if reference is not None and not change and hasattr(pipeline, 'background_from_page'):
+        # A real inner page of the reference edited into an empty background: closest to the reference.
+        choice = await pipeline.background_layout(reference)  # the cleanest inner page
+        if ref.kind == 'pdf':
+            page = Image(await asyncio.to_thread(pdf_page_png, Path(a[STYLE_REF]), libreoffice(),
+                                                   choice.clean_page if choice else 0), 'image/png')
+        else:
+            page = reference
+        image, model = await pipeline.background_from_page(page, ratio)
+        cleaned = await pipeline.background_cleanup(image, ratio)  # what is left of the page's content, removed once
+        if cleaned is not None:
+            image, model = cleaned
+        # The title holder: a model points roughly, the code finds its exact borders by the pixels.
+        rough = await pipeline.background_title(page, image)
+        box = background_spec.holder_box(image.data, rough) if rough else None
+        await db.save_artifact(sid, TITLE_FIELD, json.dumps(box) if box else '', 'code')
+        path = save_image(files_dir, sid, 'Фон', image)
+        await db.save_artifact(sid, target, str(path), model)
+        return
     if BACKGROUND_FIELDS in a:
         fields = BackgroundFields.model_validate_json(a[BACKGROUND_FIELDS])
     else:

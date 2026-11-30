@@ -218,11 +218,7 @@ BACKGROUND_PROMPT = "04_background"
 BACKGROUND_FIELDS_PROMPT = "04a_background_fields"
 BACKGROUND_EDIT_PROMPT = "04b_background_edit"
 BACKGROUND_EDIT_PAGE_PROMPT = "04e_background_edit"  # a reference page edited into an empty background
-BACKGROUND_LAYOUT_PROMPT = "04l_background_layout"  # a reference's background: plain field + decoration areas
-BACKGROUND_GRAPHICS_PROMPT = "04g_background_graphics"  # graphics only in the layout's areas
-BACKGROUND_LAYOUT = "background_layout"  # artifact: JSON of bot.background_spec.Layout
-BACKGROUND_SPEC_PROMPT = "04s_background_spec"  # a reference's inner-page background as numbers (bot.background_spec)
-BACKGROUND_SPEC = "background_spec"  # artifact: JSON of BackgroundSpec
+BACKGROUND_LAYOUT_PROMPT = "04l_background_layout"  # the reference's cleanest inner page for the background
 BACKGROUND_REFERENCE_PROMPT = "04h_background_reference"  # added to 04 with a reference: a calm middle for the text
 BACKGROUND_REDRAW_PROMPT = "04c_background_redraw"  # added to 04 when the previous background is attached
 BACKGROUND_FIELDS_REDRAW_PROMPT = "04d_background_fields_redraw"  # added to 04a for a different direction
@@ -737,20 +733,20 @@ class Pipeline:
         return await self.images.generate(contents, aspect_ratio=ratio)
 
     async def background_layout(self, reference: Image):
-        """Prompt 04l: the reference's inner-page background as Layout, or None without the prompt
-        or on a malformed answer (then the older ways)."""
-        from bot.background_spec import Layout
+        """Prompt 04l: the reference's cleanest inner page (PageChoice), or None without the prompt or
+        on a malformed answer (then the first page)."""
+        from bot.background_spec import PageChoice
         if not (self.prompts_dir / f"{BACKGROUND_LAYOUT_PROMPT}.md").is_file():
             return None
         text, _ = await self.llm.generate(
             [types.Part.from_bytes(data=reference.data, mime_type=reference.mime_type),
              load_prompt(self.prompts_dir, BACKGROUND_LAYOUT_PROMPT)],
-            config=types.GenerateContentConfig(response_mime_type="application/json", response_schema=Layout),
+            config=types.GenerateContentConfig(response_mime_type="application/json", response_schema=PageChoice),
         )
         try:
-            return Layout.model_validate_json(text)
+            return PageChoice.model_validate_json(text)
         except ValidationError:
-            log.warning("malformed background layout: %s", text[:300])
+            log.warning("malformed page choice: %s", text[:300])
             return None
 
     async def background_from_page(self, page: Image, ratio: str) -> tuple[Image, str]:
@@ -787,17 +783,16 @@ class Pipeline:
         log.info("Background title field: %s", t.model_dump())
         return (t.x, t.y, t.w, t.h) if t.has_field and t.w > 0 and t.h > 0 else None
 
-    async def background_cleanup(self, background: Image, ratio: str, keep: str = "") -> tuple[Image, str] | None:
+    async def background_cleanup(self, background: Image, ratio: str) -> tuple[Image, str] | None:
         """Prompt 04r finds what is left of the page's content on the background (frames, buttons,
-        text); if anything, prompt 04c2 removes exactly that. One round. None: nothing to clean.
-        keep: what must stay, e.g. where the layout found the title field."""
+        text); if anything, prompt 04c2 removes exactly that. One round. None: nothing to clean."""
         class Review(BaseModel):
             leftovers: list[str]
         if not (self.prompts_dir / "04r_background_review.md").is_file():
             return None
         text, _ = await self.llm.generate(
             [types.Part.from_bytes(data=background.data, mime_type=background.mime_type),
-             load_prompt(self.prompts_dir, "04r_background_review").replace("{keep}", f"- {keep}" if keep else "")],
+             load_prompt(self.prompts_dir, "04r_background_review")],
             config=types.GenerateContentConfig(response_mime_type="application/json", response_schema=Review))
         try:
             leftovers = Review.model_validate_json(text).leftovers
@@ -810,33 +805,6 @@ class Pipeline:
             "{items}", "\n".join(f"- {x}" for x in leftovers[:8]))
         return await self.images.generate(
             [prompt, types.Part.from_bytes(data=background.data, mime_type=background.mime_type)], aspect_ratio=ratio)
-
-    async def background_graphics(self, layout, reference: Image, ratio: str) -> tuple[Image, str]:
-        """Prompt 04g: a background whose graphics fill the layout's graphic areas; the code then
-        keeps only those areas (bot.background_spec.compose)."""
-        areas = "\n".join(f"- {a.kind}: x {a.x:.0f}–{a.x + a.w:.0f} %, y {a.y:.0f}–{a.y + a.h:.0f} %: {a.graphic}"
-                          for a in layout.areas if a.content == "graphic")
-        prompt = load_prompt(self.prompts_dir, BACKGROUND_GRAPHICS_PROMPT).replace("{field}", layout.field).replace("{areas}", areas)
-        log.info("Background graphics prompt:\n%s", prompt)
-        return await self.images.generate(
-            [prompt, types.Part.from_bytes(data=reference.data, mime_type=reference.mime_type)], aspect_ratio=ratio)
-
-    async def background_spec(self, reference: Image):
-        """Prompt 04s: the reference's inner-page background as BackgroundSpec, or None without the
-        prompt or on a malformed answer (the image model then draws the background as before)."""
-        from bot.background_spec import BackgroundSpec
-        if not (self.prompts_dir / f"{BACKGROUND_SPEC_PROMPT}.md").is_file():
-            return None
-        text, _ = await self.llm.generate(
-            [types.Part.from_bytes(data=reference.data, mime_type=reference.mime_type),
-             load_prompt(self.prompts_dir, BACKGROUND_SPEC_PROMPT)],
-            config=types.GenerateContentConfig(response_mime_type="application/json", response_schema=BackgroundSpec),
-        )
-        try:
-            return BackgroundSpec.model_validate_json(text)
-        except ValidationError:
-            log.warning("malformed background spec: %s", text[:300])
-            return None
 
     async def edit_background(self, background: Image, comment: str, ratio: str) -> tuple[Image, str]:
         """Prompt 04b: fix the background by the user's comment, keeping what they liked. Raises LLMError."""

@@ -13,7 +13,7 @@ from pptx.util import Inches, Pt
 from bot.editable.passport import Passport, PassportAnswer, Fonts, finish, style_note, fix_contrast, solid, contrast, measured_zones
 from bot.editable.reference import picked, slides_deck, layout_deck, pptx_fonts, slide_number, add_slide_numbers, kind_of, pdf_pages
 from bot.pipeline import STYLE_PASSPORT, STYLE_PASSPORT_ALT, STYLE_SAMPLE, STYLE_REF, BACKGROUND_CHOICE, BACKGROUND
-from bot.background_spec import BackgroundSpec, Band, Fill, render, drawable, Layout, Area, Seam, compose, title_area, title_color
+from bot.background_spec import title_color
 from bot.editable.passport import title_zones
 from bot.editable.zones import check_zones
 from unittest.mock import AsyncMock
@@ -144,45 +144,16 @@ class MeasuredZonesTests(unittest.TestCase):
         self.assertEqual(measured_zones(model, 'Фон пёстрый: занято 50% площади.'), model)
 
 
-SIMPLE = BackgroundSpec(simple=True, other='', field=Fill(color='#FFFFFF'),
-                        bands=[Band(edge='top', offset=0, size=4, fill=Fill(color='#1D4E89', color2='#2FB3C2'))])
-
-
-class SimpleBackgroundTests(unittest.TestCase):
-    def test_field_and_a_gradient_band_are_drawn_exactly(self):
-        im = PILImage.open(io.BytesIO(render(SIMPLE))).convert('RGB')
-        self.assertEqual(im.size, (1600, 900))
-        self.assertEqual(im.getpixel((800, 450)), (255, 255, 255))
-        self.assertEqual(im.getpixel((0, 10)), (0x1D, 0x4E, 0x89))
-        self.assertEqual(im.getpixel((1599, 10)), (0x2F, 0xB3, 0xC2))
-        self.assertEqual(im.getpixel((800, 40)), (255, 255, 255))  # 4 % of 900 = 36 px
-
-    def test_only_a_simple_background_with_nothing_else_is_drawn_by_code(self):
-        self.assertTrue(drawable(SIMPLE))
-        self.assertTrue(drawable(SIMPLE.model_copy(update={'other': 'тонкая сетка в полосе'})))  # small things are left out
-        self.assertFalse(drawable(SIMPLE.model_copy(update={'simple': False})))
-        self.assertFalse(drawable(None))
-
-
-class LayoutComposeTests(unittest.TestCase):
-    def test_field_area_seams_and_graphics_through_the_mask(self):
-        art = io.BytesIO()
-        PILImage.new('RGB', (1600, 900), (10, 200, 10)).save(art, 'PNG')  # the image model drew green everywhere
-        layout = Layout(plain_field=True, field='#FFFFFF', areas=[
-            Area(kind='band', x=0, y=0, w=100, h=5, content='graphic', color='#00AA00', seam=Seam(kind='line', width=4, color='#FF0000')),
-            Area(kind='corner', x=80, y=70, w=20, h=30, content='solid', color='#0000FF', seam=Seam(kind='soft', width=5))])
-        im = PILImage.open(io.BytesIO(compose(layout, art.getvalue()))).convert('RGB')
-        self.assertEqual(im.getpixel((800, 450)), (255, 255, 255))      # the field stays clean
-        self.assertEqual(im.getpixel((800, 20)), (10, 200, 10))         # graphics only in their area
-        self.assertEqual(im.getpixel((800, 45)), (255, 0, 0))           # the divider on the band's border
-        self.assertEqual(im.getpixel((1590, 890)), (0, 0, 255))         # the corner, full at the slide's edge
-        mid = im.getpixel((1280, 800))                                  # its soft border: between the two
-        self.assertTrue(0 < mid[0] < 255 and mid[2] == 255)
+def band_background(color='#F37021'):
+    """White with a title band along the top, y 0–10 %."""
+    im = PILImage.new('RGB', (1600, 900), 'white')
+    im.paste(PILImage.new('RGB', (1600, 90), color), (0, 0))
+    raw = io.BytesIO()
+    im.save(raw, 'PNG')
+    return raw.getvalue()
 
 
 class TitleFieldTests(unittest.TestCase):
-    BAND = Area(kind='band', role='title', x=0, y=0, w=100, h=10, content='solid', color='#F37021', seam=Seam(kind='hard'))
-
     def test_zones_put_the_title_inside_the_field_and_the_content_below(self):
         zones = ('Зона заголовка: x 5–95 %, y 5–20 % (≈).\nЗона контента: x 5–95 %, y 20–92 % (≈).\n'
                  'Зоны без текста: x 0–100 %, y 0–11 %; x 88–96 %, y 90–99 %.')
@@ -195,15 +166,11 @@ class TitleFieldTests(unittest.TestCase):
         self.assertIn('x 88–96 %, y 90–99 %', out)
 
     def test_title_colour_follows_the_fields_pixels(self):
-        bg = compose(Layout(plain_field=True, field='#FFFFFF', areas=[self.BAND]))
-        self.assertEqual(title_area(Layout(plain_field=True, field='#FFFFFF', areas=[self.BAND])), self.BAND)
-        self.assertEqual(title_color(bg, self.BAND), '#FFFFFF')
-        light = self.BAND.model_copy(update={'color': '#F4F4F4'})
-        self.assertEqual(title_color(compose(Layout(plain_field=True, field='#FFFFFF', areas=[light])), light), '#1A1A1A')
-        self.assertIsNone(title_area(Layout(plain_field=True, field='#FFFFFF', areas=[self.BAND.model_copy(update={'role': 'decor'})])))
+        self.assertEqual(title_color(band_background(), (0, 0, 100, 10)), '#FFFFFF')
+        self.assertEqual(title_color(band_background('#F4F4F4'), (0, 0, 100, 10)), '#1A1A1A')
 
     def test_the_render_check_leaves_the_title_field_free(self):
-        bg = compose(Layout(plain_field=True, field='#FFFFFF', areas=[self.BAND]))
+        bg = band_background()
         busy = check_zones(bg)['busy']
         free = check_zones(bg, (0, 0, 100, 10))['busy']
         self.assertIn('1', ''.join(busy[:5]))
@@ -262,30 +229,13 @@ class PersonalStyleFlowTests(unittest.IsolatedAsyncioTestCase):
         await self.work()
         return await self.get(p)
 
-    async def test_a_simple_inner_background_is_drawn_by_code_without_the_image_model(self):
-        self.pipeline.background_spec = AsyncMock(return_value=SIMPLE)
-        p = await self.to_background_with_pdf()
-        self.assertEqual(p['stage'], 'background')
-        self.pipeline.background.assert_not_awaited()
-        background = (await self.db.get_artifacts(p['id']))[BACKGROUND]
-        self.assertEqual(PILImage.open(background).convert('RGB').getpixel((800, 450)), (255, 255, 255))
-
     async def test_with_a_reference_the_image_model_gets_the_references_mood(self):
-        self.pipeline.background_spec = AsyncMock(return_value=SIMPLE.model_copy(update={'simple': False, 'other': 'волны по полю'}))
         await self.to_background_with_pdf()
         fields = self.pipeline.background.await_args.args[0]
         self.assertEqual(fields.mood, 'как на приложенном референсе')
 
-    async def test_a_title_field_of_the_layout_reaches_the_passport(self):
-        layout = Layout(plain_field=True, field='#FFFFFF', areas=[TitleFieldTests.BAND])
-        self.pipeline.background_layout = AsyncMock(return_value=layout)
-        p = await self.to_background_with_pdf()
-        self.assertEqual(p['stage'], 'background')
-        self.pipeline.background.assert_not_awaited()
-        title_field = self.pipeline.editable_service.passport.await_args.args[4]
-        self.assertEqual(title_field, ((0, 0, 100, 10), '#FFFFFF'))
-
     async def test_a_picture_reference_page_is_edited_into_the_background(self):
+        self.pipeline.background_layout = AsyncMock(return_value=None)  # one picture: no page to choose
         self.pipeline.background_from_page = AsyncMock(return_value=(self.image, 'fake-image'))
         self.pipeline.background_cleanup = AsyncMock(return_value=None)  # nothing left to clean
         self.pipeline.background_title = AsyncMock(return_value=None)  # the title stands on the field
