@@ -20,6 +20,8 @@ PATTERN_SHARE = .35
 # on it, text may not.
 MARK_AREA = 300
 MARK_SIDE = 4  # % of the slide: thinner pieces are bits of decor lines
+TITLE_LINES = 13  # % of the slide height a two-line slide title needs free
+TITLE_LOWEST = 30  # % of the height: decor reaching lower does not move the title strip
 
 
 def busy_mask(data: bytes, gw=GRID_W, gh=GRID_H) -> list[str]:
@@ -153,6 +155,16 @@ def free_zones(rows, margin=5, title_to=20, bottom=92) -> dict:
         x1 -= 1
     if x1 - x0 <= GRID_W * .3:
         return {'title': None, 'content': None}
+    # Decor along the top (a band, a label under it) on the title's way: the strip moves down to the
+    # first place free for two title lines in the left half (logos on the right cut it below), not
+    # lower than TITLE_LOWEST.
+    height, need = strip - top, cy(TITLE_LINES)
+    y = top
+    while y <= cy(TITLE_LOWEST) and not _free(rows, x0, GRID_W // 2, y, y + need):
+        y += 1
+    if top < y <= cy(TITLE_LOWEST):
+        top, strip = y, y + height
+        margin, title_to = pct(top, GRID_H), pct(strip, GRID_H)
     y1 = cy(bottom)
     while y1 > strip and sum(rows[y1 - 1][x] == '1' for x in range(x0, x1)) > (x1 - x0) * .5:
         y1 -= 1
