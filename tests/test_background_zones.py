@@ -29,6 +29,18 @@ def background(logo=True, decor=True, size=(1600, 900)):
 
 
 class ZoneTests(unittest.TestCase):
+    def test_title_strip_moves_below_a_top_band_and_a_label_under_it(self):
+        im = Image.new('RGB', (1600, 900), 'white')
+        d = ImageDraw.Draw(im)
+        d.rectangle([0, 27, 1600, 126], fill=(0, 170, 160))   # a band: y 3–14 %
+        d.rectangle([20, 117, 190, 175], fill=(0, 170, 160))  # a label under it: y 13–19 %
+        buf = io.BytesIO()
+        im.save(buf, 'PNG')
+        zones = free_zones(busy_mask(buf.getvalue()))
+        self.assertGreaterEqual(zones['title'][2], 19)
+        self.assertEqual(zones['content'][2], zones['title'][3])
+        self.assertEqual(free_zones(busy_mask(background(decor=False)))['title'][2], 5)  # a logo on the right: no move
+
     def test_title_strip_avoids_the_logo_and_content_spans_the_width(self):
         zones = free_zones(busy_mask(background(decor=False)))
         x0, x1, y0, y1 = zones['title']
