@@ -114,8 +114,7 @@ class PassportFinishTests(unittest.TestCase):
             '  --text:#FFFFFF; --text-muted:#5A5A5A; --series-1:#0088B2;\n}\n```\n')
 
     def test_common_section_fonts_contrast_and_substitution(self):
-        answer = PassportAnswer(passport=self.BODY, fonts=Fonts(heading='Montserrat', body='Comic Sans', numbers='Montserrat'),
-                                details_color='text-muted', notes='')
+        answer = PassportAnswer(passport=self.BODY, fonts=Fonts(heading='Montserrat', body='Comic Sans', numbers='Montserrat'))
         available = {'Montserrat': {'coverage': [[32, 1200]]}, 'Inter': {'coverage': [[32, 1200]]},
                      'Roboto Condensed': {'coverage': [[32, 1200]]}}
         p = finish(answer, self.EXAMPLE, available, ['Arial Narrow', 'Impact'], '## ДЕТАЛИ\n- правило\n- Цвет детали: text.')
