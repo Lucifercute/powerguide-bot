@@ -52,9 +52,6 @@ from bot.pipeline import (
     STYLE,
     STYLE_PRESET,
     STYLE_REF,
-    STYLE_PASSPORT,
-    STYLE_SAMPLE,
-    STYLE_SAMPLE_ALT,
     SURVEY_CONFIRMED,
     TZ,
     USAGE_CHOICES,
@@ -276,11 +273,6 @@ BACKGROUND_CAPTION = (
     "Фон для слайдов. Если нравится — «Принять». Чтобы поправить — «Доработать по комментарию» "
     "и опишите своими словами, изменить можно один раз. «Выбрать стандартный» — готовые стили."
 )
-BACKGROUND_CAPTION_SAMPLE = (
-    "Так будут выглядеть ваши слайды: фон, цвета и шрифты. Если нравится — «Принять». "
-    "Чтобы поправить — «Доработать по комментарию» и опишите своими словами, изменить можно один раз. "
-    "«Выбрать стандартный» — готовые стили."
-)
 STANDARD_INTRO = "Выберите готовый стиль кнопкой под картинкой."
 
 
@@ -292,18 +284,12 @@ def own_layout(artifacts) -> bool:
 
 def background_offer(artifacts) -> tuple:
     """What the chat shows for the first background: (image path, caption, keyboard)."""
-    from bot.editable.passport import style_note
-    if artifacts.get(STYLE_SAMPLE):
-        note = style_note(artifacts.get(STYLE_PASSPORT))
-        caption = BACKGROUND_CAPTION_SAMPLE + (f"\n\n{note}" if note else "")
-        return artifacts[STYLE_SAMPLE], caption, background_keyboard
     return artifacts[BACKGROUND], BACKGROUND_CAPTION, background_keyboard
 
 
 def background_pair(artifacts) -> tuple:
     """The two variants as the user sees them: sample slides if there are, else the backgrounds."""
-    first = artifacts.get(STYLE_SAMPLE) or artifacts[BACKGROUND]
-    second = artifacts.get(STYLE_SAMPLE_ALT) or artifacts[BACKGROUND_ALT]
+    first, second = artifacts[BACKGROUND], artifacts[BACKGROUND_ALT]
     return load_image(first), load_image(second)
 
 

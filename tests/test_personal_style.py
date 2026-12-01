@@ -210,9 +210,9 @@ class PersonalStyleFlowTests(unittest.IsolatedAsyncioTestCase):
         await self.work()
         p = await self.get(p)
         self.assertEqual(p['stage'], 'background')
-        self.assertTrue(p['backgrounds'][0]['url'].endswith('/assets/' + STYLE_SAMPLE))
+        self.assertTrue(p['backgrounds'][0]['url'].endswith('/assets/' + BACKGROUND))  # the background only
         self.assertEqual((await self.client.get(p['backgrounds'][0]['url'])).status_code, 200)
-        self.assertIn('Roboto Condensed', p['style_note'])
+        self.assertNotIn('style_note', p)  # no fonts on the background step
         refs, background = self.pipeline.editable_service.passport.await_args.args[:2]
         self.assertEqual(refs[0].mime_type, 'application/pdf')  # the model reads the PDF itself
         a = await self.db.get_artifacts(p['id'])

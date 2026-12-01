@@ -25,10 +25,9 @@ from bot.pipeline import (
     user_image_kind, slide_kind, VOLUME_CHOICES, VOLUME_KEY, VOLUME_PRO, volume_choice,
     USAGE_CHOICES, USAGE_KEY, usage_choice,
     SOURCE_PICTURES, SOURCE_PICTURES_HIDDEN, SOURCE_PICTURES_OFF, OWN_PICTURES, MAX_OWN_PICTURES,
-    STYLE_PASSPORT, STYLE_SAMPLE, STYLE_SAMPLE_ALT, STANDARD_ONLY,
+    STYLE_SAMPLE, STYLE_SAMPLE_ALT, STANDARD_ONLY,
 )
 from bot.source_images import for_slide
-from bot.editable.passport import style_note
 from bot.editable.reference import kind_of as reference_kind
 from bot.presentation import (refresh_source_pictures, load_pictures, turned_off, hidden_pictures, pool, picture_set, use_picture, all_pictures,
                               move_slide, add_photo_slide, remove_photo_slide, delete_slide, PRO_STUB,
@@ -301,14 +300,14 @@ def create_app(settings: WebSettings | None = None):
                         **slide_image(n)} for n, text in slides.items()],
             'notes': general, 'job': {k: job[k] for k in ('id','action','status','progress','error')} if job else None,
             'busy': busy, 'actions': actions,
-            'backgrounds': [{'choice': choice, 'url': root+f'/assets/{sample if a.get(sample) else kind}'}
-                            for choice, kind, sample in [('1',BACKGROUND,STYLE_SAMPLE),('2',BACKGROUND_ALT,STYLE_SAMPLE_ALT)] if a.get(kind)],
+            # Only the background is agreed on: no sample slide, no fonts.
+            'backgrounds': [{'choice': choice, 'url': root+f'/assets/{kind}'}
+                            for choice, kind in [('1',BACKGROUND),('2',BACKGROUND_ALT)] if a.get(kind)],
             'can_change_background': BACKGROUND_ATTEMPT not in a,
             'standard_only': STANDARD_ONLY in a,  # after «Выбрать стандартный»: styles 1–6 only
             'reference': root+'/assets/'+STYLE_REF if a.get(STYLE_REF) else None,
             'reference_kind': reference_kind(a[STYLE_REF]) if a.get(STYLE_REF) else None,
             'reference_name': a.get('style_ref_name', ''),
-            'style_note': style_note(a.get(STYLE_PASSPORT)),
             'mode': a.get('generation_mode'), 'files': [{'kind': k,'label': v['label'],'url': root+'/files/'+k} for k,v in files.items() if Path(v['path']).is_file()],
             'previews': previews, 'html_preview': root+'/preview' if a.get('editable_html') and p['status']=='completed' else None,
             'text_report': a.get('text_report', ''),
