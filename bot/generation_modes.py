@@ -2,6 +2,7 @@
 import logging
 import os
 import re
+from pathlib import Path
 from contextlib import suppress
 
 from aiogram import F, Router
@@ -9,7 +10,8 @@ from aiogram.exceptions import TelegramBadRequest
 from aiogram.types import FSInputFile, InlineKeyboardButton, InlineKeyboardMarkup
 
 from bot import chat_feed
-from bot.generation import run_slides, start_keyboard
+from bot.generation import run_slides, send_slides, start_keyboard
+from bot.results import EDITABLE_PDF, prepare_editable
 from bot.jobs import session_locks
 from bot.pipeline import BACKGROUND_ACCEPTED, DESCRIPTIONS
 from bot.runtime import _running
@@ -86,18 +88,17 @@ async def continue_generation(message, db, pipeline, files_dir, session_id):
 async def run_editable(message, db, pipeline, files_dir, session_id):
     try:
         html, pptx = await pipeline.editable_service.generate(db, session_id, files_dir, chat_feed.reporter(message))
+        pictures = await prepare_editable(db, session_id)  # the HTML stays inside: pictures, PDF, PPTX go out
         await chat_feed.sweep(message)  # only the steps' results stay above the files
         with chat_feed.group('result', role=chat_feed.KEEP):
-            for kind, path, filename in [
-                ('pptx', pptx, 'Презентация_редактируемая.pptx'),
-                ('html', html, 'Презентация.html'),
-            ]:
-                if path.stat().st_size > 49_000_000:
-                    raise ValueError('Файл превышает лимит отправки Telegram')
-                delivered = f'editable_sent_{kind}'
-                if await db.get_artifact(session_id, delivered) is None:
-                    await message.answer_document(FSInputFile(path, filename=filename))
-                    await db.save_artifact(session_id, delivered, str(path))
+            if pictures and await db.get_artifact(session_id, 'editable_sent_slides') is None:
+                await send_slides(message, pictures, Path(await db.get_artifact(session_id, EDITABLE_PDF)))
+                await db.save_artifact(session_id, 'editable_sent_slides', '1')
+            if pptx.stat().st_size > 49_000_000:
+                raise ValueError('Файл превышает лимит отправки Telegram')
+            if await db.get_artifact(session_id, 'editable_sent_pptx') is None:
+                await message.answer_document(FSInputFile(pptx, filename='Презентация.pptx'))
+                await db.save_artifact(session_id, 'editable_sent_pptx', str(pptx))
             await message.answer('Презентация готова! Текст и элементы схем редактируются в PowerPoint.',
                                  reply_markup=start_keyboard)
         await db.finish_session(session_id)

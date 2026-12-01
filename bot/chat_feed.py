@@ -345,10 +345,23 @@ async def estimate(db, session_id: int, action: str) -> tuple[int, int]:
         with suppress(Exception):
             if len(plan_slides(await db.get_artifact(session_id, PLAN.kind) or '')) <= SHORT_PLAN:
                 key = 'generate_short'
+    elif action == 'plan' and await autopilot(db, session_id):  # «без вопросов»: the plan and the slides
+        lo, hi = ESTIMATES['plan']
+        return lo + ESTIMATES['generate'][0], hi + ESTIMATES['generate'][1]
     return ESTIMATES.get(key, ESTIMATES['generate'])
 
 
-def _line(title: str, lo: int, hi: int) -> str:
+async def autopilot(db, session_id: int) -> bool:
+    from bot.pipeline import AUTOPILOT
+    with suppress(Exception):
+        return await db.get_artifact(session_id, AUTOPILOT) is not None
+    return False
+
+
+def _line(title: str, lo: int, hi: int, quiet: bool = False) -> str:
+    if quiet:  # «без вопросов»: only when it will be ready, no steps
+        return (f'Презентация будет готова примерно через {interval(lo, hi)}.\n'
+                'Можно закрыть Telegram — пришлю её сюда.')
     return f'{title}. Это займёт {interval(lo, hi)}.\nМожно закрыть Telegram — результат придёт в этот чат.'
 
 
@@ -356,14 +369,17 @@ async def start_wait(bot, chat_id: int, db, session_id: int, action: str) -> Non
     """«⏳» and the line with the estimate; the previous wait, if any, goes."""
     if _path is None or action not in TITLES:
         return
+    quiet = await autopilot(db, session_id)
+    if quiet and action == 'generate' and 'line' in await _wait_rows(chat_id):
+        return  # «без вопросов»: the wait of the whole presentation goes on
     lo, hi = await estimate(db, session_id, action)
     await drop(bot, chat_id, WAIT)
-    note = {'lo': lo, 'hi': hi, 'started': time.time(), 'title': TITLES[action]}
+    note = {'lo': lo, 'hi': hi, 'started': time.time(), 'title': TITLES[action], 'quiet': quiet}
     try:
         with group(WAIT, note=json.dumps({'part': 'icon'})):
             await bot.send_message(chat_id, '⏳')
             _note.set(json.dumps({'part': 'line', **note}, ensure_ascii=False))
-            await bot.send_message(chat_id, _line(TITLES[action], lo, hi))
+            await bot.send_message(chat_id, _line(TITLES[action], lo, hi, quiet))
     except Exception:
         log.exception('Chat feed: wait not shown in chat %s', chat_id)
 
@@ -384,7 +400,7 @@ async def wait_progress(bot, chat_id: int, text: str) -> None:
         return
     with suppress(Exception):
         line = (await _wait_rows(chat_id)).get('line')
-        if line:
+        if line and not line[1].get('quiet'):
             message_id, note = line
             await bot.edit_message_text(_line(text.rstrip('.…'), note['lo'], note['hi']),
                                         chat_id=chat_id, message_id=message_id)

@@ -10,7 +10,7 @@ export type Project = Summary & {
   can_change_background: boolean; reference: string | null; mode: string | null;
   standard_only?: boolean; reference_kind?: string | null; reference_name?: string;
   files: { kind: string; label: string; url: string }[];
-  previews: { number: number; url: string }[]; html_preview: string | null; text_report: string;
+  previews: { number: number; url: string }[]; text_report: string;
 };
 // Pictures for the slides on step 1: taken out of the source files (own=false) or added by the user.
 export type Picture = { key: string; url: string; source: string; width: number; height: number; own: boolean; use: boolean };

@@ -171,6 +171,16 @@ class FeedTests(unittest.IsolatedAsyncioTestCase):
         await chat_feed.finish_wait(self.bot, CHAT)
         self.assertEqual(self.texts(), [])
 
+    async def test_without_questions_only_when_it_will_be_ready(self):
+        sid = await self.db.start_session(CHAT)
+        await self.db.save_artifact(sid, 'autopilot', '', 'user')
+        await chat_feed.start_wait(self.bot, CHAT, self.db, sid, 'plan')
+        line = 'Презентация будет готова примерно через 6–16 мин.\nМожно закрыть Telegram — пришлю её сюда.'
+        self.assertEqual(self.texts(), ['⏳', line])
+        await chat_feed.wait_progress(self.bot, CHAT, 'Готовлю: структуру…')  # no steps' names
+        await chat_feed.start_wait(self.bot, CHAT, self.db, sid, 'generate')  # the same wait goes on
+        self.assertEqual(self.texts(), ['⏳', line])
+
     async def test_past_the_estimate_one_more_message_then_it_changes(self):
         await chat_feed.start_wait(self.bot, CHAT, self.db, 1, 'analyze')
         rows = await chat_feed._wait_rows(CHAT)

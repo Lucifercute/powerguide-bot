@@ -209,8 +209,14 @@ class ModeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await self.db.get_artifact(self.sid, modes.MODE), 'editable')
 
     async def test_delivery_retry_does_not_resend_completed_document(self):
-        html, pptx = self.root/'test.html', self.root/'test.pptx'
+        """The pictures of the slides as an album, the PDF of them, the PPTX; the HTML stays inside."""
+        html, pptx = self.root/'presentation.html', self.root/'presentation.pptx'
         html.write_text('test'); pptx.write_bytes(b'test')
+        for n, color in ((1, 'white'), (2, 'navy')):
+            PILImage.new('RGB', (160, 90), color).save(self.root/f'preview-slide-{n}.png')
+        await self.db.save_artifact(self.sid, PLAN.kind, 'СЛАЙД 1\nЗАГОЛОВОК: А\nТИП: текст\nСОДЕРЖАНИЕ: а\n\n'
+                                                         'СЛАЙД 2\nЗАГОЛОВОК: Б\nТИП: текст\nСОДЕРЖАНИЕ: б')
+        await self.db.save_artifact(self.sid, 'editable_html', str(html))
         self.pipeline.editable_service.generate.return_value = (html, pptx)
         self.message.answer_document.side_effect = [None, RuntimeError('network'), None]
         with self.assertLogs(modes.log, level='ERROR'):
@@ -218,7 +224,9 @@ class ModeTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(await self.db.is_active(self.sid))
         await modes.run_editable(self.message, self.db, self.pipeline, self.root, self.sid)
         self.assertEqual([c.args[0].filename for c in self.message.answer_document.await_args_list],
-                         ['Презентация_редактируемая.pptx', 'Презентация.html', 'Презентация.html'])
+                         ['Презентация.pdf', 'Презентация.pptx', 'Презентация.pptx'])
+        self.message.answer_media_group.assert_awaited_once()  # the album is not sent again
+        self.assertTrue((self.root/'presentation.pdf').read_bytes().startswith(b'%PDF'))
         self.assertFalse(await self.db.is_active(self.sid))
 
     async def test_review_finding_sends_the_render_with_the_repair(self):

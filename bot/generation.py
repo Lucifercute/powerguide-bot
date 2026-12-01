@@ -289,6 +289,13 @@ def text_check_report(numbers: list[int], artifacts: dict[str, str]) -> str:
 
 async def send_slides(message: Message, paths: list[Path], pdf_path: Path | None = None) -> None:
     """Slides as photo albums to look through, then the PDF in full quality."""
+    await send_album(message, paths)
+    pdf = pdf_path.read_bytes() if pdf_path else await asyncio.to_thread(build_pdf, paths)
+    await message.answer_document(BufferedInputFile(pdf, filename=PDF_FILENAME))
+
+
+async def send_album(message: Message, paths: list[Path]) -> None:
+    """Pictures of the slides to look through on the phone, as albums of up to 10."""
     for i in range(0, len(paths), TELEGRAM_ALBUM_LIMIT):
         chunk = paths[i : i + TELEGRAM_ALBUM_LIMIT]
         if len(chunk) == 1:  # an album needs at least 2 items
@@ -297,5 +304,3 @@ async def send_slides(message: Message, paths: list[Path], pdf_path: Path | None
         await message.answer_media_group(
             [InputMediaPhoto(media=BufferedInputFile(p.read_bytes(), filename=p.name)) for p in chunk]
         )
-    pdf = pdf_path.read_bytes() if pdf_path else await asyncio.to_thread(build_pdf, paths)
-    await message.answer_document(BufferedInputFile(pdf, filename=PDF_FILENAME))

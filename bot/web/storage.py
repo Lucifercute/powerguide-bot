@@ -56,6 +56,10 @@ async def migrate(conn):
             created_at TEXT NOT NULL DEFAULT (datetime('now'))
         )''')
         await conn.execute('INSERT OR IGNORE INTO schema_migrations VALUES (2)')
+    if 3 not in versions:  # invite codes (bot.web.access)
+        from bot.web.access import SCHEMA
+        await conn.executescript(SCHEMA)
+        await conn.execute('INSERT OR IGNORE INTO schema_migrations VALUES (3)')
 
 
 class Conflict(ValueError):
@@ -118,7 +122,8 @@ async def cancel(db, sid):
 
 async def result_files(db, sid):
     artifacts = await db.get_artifacts(sid)
-    kinds = {'result_pdf': 'PDF', 'result_pptx': 'PowerPoint', 'editable_pptx': 'Редактируемый PowerPoint', 'editable_html': 'HTML'}
+    # The editable mode's HTML stays inside: the person gets the PDF and the PPTX.
+    kinds = {'result_pdf': 'PDF', 'result_pptx': 'PowerPoint', 'editable_pdf': 'PDF', 'editable_pptx': 'PowerPoint'}
     mode = artifacts.get('generation_mode')
     if mode == 'standard':
         kinds = {k:v for k,v in kinds.items() if k.startswith('result_')}

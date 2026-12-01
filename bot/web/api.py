@@ -18,6 +18,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from bot.db import Database
+from bot.results import editable_slide_kind
 from bot.pipeline import (
     AUTOPILOT, DESCRIPTION, MAX_SLIDES, SOURCES_NOTE, SURVEY_CONFIRMED, PLAN, STYLE, STYLE_REF, STYLE_PRESET,
     BACKGROUND, BACKGROUND_ALT, BACKGROUND_ACCEPTED, BACKGROUND_CHOICE,
@@ -202,7 +203,7 @@ def create_app(settings: WebSettings | None = None):
                 'pro_message': PRO_STUB, 'volume_choices': list(VOLUME_CHOICES), 'volume_pro': VOLUME_PRO, 'usage_choices': list(USAGE_CHOICES)}
 
     @app.post('/api/v1/auth/telegram')
-    async def login(body: Login, request: Request):
+    async def login(body: Login, request: Request, db=Depends(database)):
         key = request.client.host if request.client else 'unknown'
         attempts = login_attempts[key]
         now = time.monotonic()
@@ -215,8 +216,9 @@ def create_app(settings: WebSettings | None = None):
             uid = telegram_user(body.init_data, settings.bot_token)
         except (ValueError, KeyError, TypeError):
             raise HTTPException(401, 'Не удалось проверить вход. Откройте приложение заново из Telegram') from None
-        if uid not in settings.allowed_ids:
-            raise HTTPException(403, 'Доступ открыт только участникам пилота')
+        from bot.web.access import is_allowed
+        if not await is_allowed(db, settings, uid):
+            raise HTTPException(403, 'Сервис работает по приглашениям — откройте бот и пришлите инвайт-код.')
         return session_response(uid)
 
     @app.post('/api/v1/auth/dev')
@@ -263,9 +265,10 @@ def create_app(settings: WebSettings | None = None):
                 if job['action'] == 'generate' and a.get('generation_mode') == 'editable' and settings.standard_enabled:
                     actions.append('generate')
         previews = []
-        for n in slides:
-            if a.get(slide_kind(n)):
-                previews.append({'number': n, 'url': root+f'/assets/{slide_kind(n)}'})
+        for n in slides:  # pictures of the finished slides: the editable mode's or the standard one's
+            kind = next((k for k in (editable_slide_kind(n), slide_kind(n)) if a.get(k)), None)
+            if kind:
+                previews.append({'number': n, 'url': root+f'/assets/{kind}'})
         sources = await db.get_source_files(sid)
         off = turned_off(a)
         # Every picture: the user's own and all the candidates; «use» marks the set the model gets
@@ -315,7 +318,7 @@ def create_app(settings: WebSettings | None = None):
             'reference_kind': reference_kind(a[STYLE_REF]) if a.get(STYLE_REF) else None,
             'reference_name': a.get('style_ref_name', ''),
             'mode': a.get('generation_mode'), 'files': [{'kind': k,'label': v['label'],'url': root+'/files/'+k} for k,v in files.items() if Path(v['path']).is_file()],
-            'previews': previews, 'html_preview': root+'/preview' if a.get('editable_html') and p['status']=='completed' else None,
+            'previews': previews,
             'text_report': a.get('text_report', ''),
         }
 
@@ -641,7 +644,7 @@ def create_app(settings: WebSettings | None = None):
     @app.get('/api/v1/projects/{sid}/assets/{kind}')
     async def asset(sid: int, kind: str, user=Depends(current_user), db=Depends(database)):
         await owned(db, sid, user)
-        allowed = {BACKGROUND, BACKGROUND_ALT, STYLE_REF, STYLE_SAMPLE, STYLE_SAMPLE_ALT} | {user_image_kind(n) for n in range(1,11)} | {slide_kind(n) for n in range(1,11)}
+        allowed = {BACKGROUND, BACKGROUND_ALT, STYLE_REF, STYLE_SAMPLE, STYLE_SAMPLE_ALT} | {user_image_kind(n) for n in range(1,11)} | {slide_kind(n) for n in range(1,11)} | {editable_slide_kind(n) for n in range(1,11)}
         if kind not in allowed:
             raise HTTPException(404)
         value = await db.get_artifact(sid, kind)
@@ -690,29 +693,6 @@ def create_app(settings: WebSettings | None = None):
         # Headers recommended by Telegram for downloadFile (web clients fetch it cross-origin).
         return FileResponse(path, filename='PowerGuide'+path.suffix, content_disposition_type='attachment',
                             headers={'Access-Control-Allow-Origin': 'https://web.telegram.org'})
-
-    @app.get('/api/v1/projects/{sid}/preview')
-    async def preview(sid: int, user=Depends(current_user), db=Depends(database)):
-        p = await owned(db, sid, user)
-        value = await db.get_artifact(sid, 'editable_html')
-        if p['status'] != 'completed' or not value:
-            raise HTTPException(404)
-        from lxml import html
-        doc = html.fromstring(safe_path(value,sid).read_text())
-        for element in doc.xpath('//script|//iframe|//object|//embed|//form|//meta[@http-equiv]|//*[@id="pg-nav"]|//*[@id="export-editable-pptx"]'):
-            element.drop_tree()
-        for el in doc.iter():
-            if not isinstance(el.tag,str):
-                continue
-            for attr in list(el.attrib):
-                if attr.lower().startswith('on'):
-                    del el.attrib[attr]
-        style = html.Element('style')
-        style.text = 'section.slide{display:block!important;position:relative!important;margin:0 auto 20px!important}body{margin:0!important;overflow:auto!important}#presentation-viewport{height:auto!important;transform:none!important}'
-        doc.append(style)
-        return Response(html.tostring(doc,encoding='unicode'),media_type='text/html',headers={
-            'Content-Security-Policy': "sandbox; default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:; base-uri 'none'; form-action 'none'",
-        })
 
     @app.delete('/api/v1/projects/{sid}', status_code=204)
     async def delete(sid: int, user=Depends(current_user), db=Depends(database)):

@@ -108,7 +108,16 @@ async def current_user(request: Request):
             if not settings.dev_auth or not is_loopback(request) or uid != settings.dev_user_id:
                 raise ValueError()
         elif uid not in settings.allowed_ids:
-            raise HTTPException(403, 'Доступ открыт только участникам пилота')
+            from bot.db import Database
+            from bot.web.access import is_allowed
+            db = Database(settings.db_path)
+            await db.connect(migrate=False)
+            try:
+                allowed = await is_allowed(db, settings, uid)  # let in by an invite code, not revoked
+            finally:
+                await db.close()
+            if not allowed:
+                raise HTTPException(403, 'Сервис работает по приглашениям — откройте бот и пришлите инвайт-код.')
         return data
     except (ValueError, KeyError, TypeError, binascii.Error):
         raise HTTPException(401, 'Откройте приложение из Telegram или войдите локально') from None

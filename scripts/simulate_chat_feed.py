@@ -65,6 +65,9 @@ async def main(out: Path, autopilot: bool = False) -> None:
             step('Идёт создание слайдов (ожидание)')
             html, pptx = root / 'p.html', root / 'p.pptx'
             html.write_text('x'), pptx.write_bytes(b'x')
+            for n in (1, 2):  # pictures of the slides, as the real render takes them
+                PILImage.new('RGB', (320, 180), 'white').save(root / f'preview-slide-{n}.png')
+            await db.save_artifact(sid, 'editable_html', str(html))
             return html, pptx
         pipeline.editable_service.generate = AsyncMock(side_effect=generate)
         pipeline.editable_enabled = True

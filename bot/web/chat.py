@@ -4,13 +4,39 @@ from aiogram.types import CallbackQuery, InlineKeyboardMarkup, InlineKeyboardBut
 
 from bot.db import Database
 from bot.jobs import session_locks
+from bot.web.access import is_allowed, looks_like_code, redeem
 from bot.web.storage import project, latest_job, enqueue, Conflict, QuotaExceeded
+
+
+INVITE_REPLIES = {
+    'invalid': 'Код не подошёл. Проверьте его и пришлите ещё раз.',
+    'used': 'Этот код уже использован. Попросите новый у того, кто его прислал.',
+    'revoked': 'Этот код больше не действует. Попросите новый у того, кто его прислал.',
+    'limited': 'Слишком много неверных кодов. Попробуйте через час.',
+}
+INVITE_REQUEST = 'Сервис работает по приглашениям. Пришлите инвайт-код, который вам дали.'
 
 
 class PilotMiddleware(BaseMiddleware):
     def __init__(self, settings):
         self.settings = settings
         self.locks = session_locks()
+
+    async def let_in(self, event, message, db, user, callback):
+        """Not let in yet: the code from the link (/start <code>) or sent as text. Let in — the event
+        goes on as /start (the usual greeting); otherwise the reply, and None."""
+        text = '' if callback else (getattr(message, 'text', None) or '').strip()
+        code = text.split(maxsplit=1)[1] if text.startswith('/start') and len(text.split()) > 1 else text
+        if not code or text == '/start' or not (looks_like_code(code) or text.startswith('/start')):
+            await message.answer(INVITE_REQUEST)
+            return None
+        name = ' '.join(filter(None, [user.full_name, f'@{user.username}' if user.username else '']))
+        result = await redeem(db, user.id, name, code)
+        if result != 'ok':
+            await message.answer(INVITE_REPLIES[result])
+            return None
+        await message.answer('Добро пожаловать! Доступ открыт.')
+        return event.model_copy(update={'text': '/start'})
 
     async def __call__(self, handler, event, data):
         user = event.from_user
@@ -20,9 +46,6 @@ class PilotMiddleware(BaseMiddleware):
         message = event.message if callback else event
         if callback:
             await event.answer()
-        if user.id not in self.settings.allowed_ids:
-            await message.answer('Доступ открыт только участникам пилота.')
-            return
         if message.chat.type != 'private':
             await message.answer('Создание презентаций доступно в личном чате с ботом.')
             return
@@ -32,6 +55,11 @@ class PilotMiddleware(BaseMiddleware):
             db.queue_settings = self.settings
             data['db'] = db
             try:
+                if not await is_allowed(db, self.settings, user.id):
+                    event = await self.let_in(event, message, db, user, callback)
+                    if event is None:
+                        return
+                    message = event
                 active = await db.get_active_session(user.id)
                 p = await project(db, active) if active else None
                 code = event.data if callback else ''

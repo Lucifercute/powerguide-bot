@@ -191,7 +191,6 @@ function App() {
                 </div><p className="hint">Новые презентации расходуют доступные запуски. Повтор незавершённого этапа использует сохранённый прогресс.</p></section>}
                 {project.stage === 'complete' && <section className="card form-card"><span className="eyebrow success-text">ГОТОВО К ВАШИМ ПРАВКАМ И ПОКАЗУ</span><h2>Ваша презентация готова</h2><p>Скачайте результат или просмотрите слайды ниже.</p><Downloads project={project}/>
                   {!!project.previews.length && <div className="slide-previews">{project.previews.map(s => <figure key={s.number}><img src={s.url} alt={`Слайд ${s.number}`} loading="lazy"/><figcaption>Слайд {s.number}</figcaption></figure>)}</div>}
-                  {project.html_preview && <div className="html-preview"><iframe title="Предпросмотр презентации" src={project.html_preview} sandbox=""/></div>}
                   {project.text_report && <details><summary>Результат проверки текста</summary><p className="pre-wrap">{project.text_report.replace(/<[^>]*>/g,'')}</p></details>}
                 </section>}
                 {project.stage === 'cancelled' && <section className="card empty"><h2>Презентация отменена</h2><p>Можно начать новую с другой идеей.</p><button className="primary" onClick={() => void create()}>Новая презентация</button></section>}

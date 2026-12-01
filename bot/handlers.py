@@ -841,32 +841,10 @@ async def run_pipeline(
     await presentation.prepare_plan(db, bank, pipeline, session_id, chat_feed.reporter(message))
     if files_dir is not None and presets is not None and await presentation.is_autopilot(db, session_id):
         preset = await presentation.autopilot_design(db, pipeline, presets, files_dir, session_id)
-        if preset is not None:  # without prepared styles the steps are asked as usual
-            await show_autopilot(message, db, session_id, preset)
+        if preset is not None:  # without prepared styles the steps are asked as usual; nothing is shown
             await continue_generation(message, db, pipeline, files_dir, session_id)
             return
     await show_plan(message, db, session_id)
-
-
-async def show_autopilot(message: Message, db: Database, session_id: int, preset: Preset | None) -> None:
-    """«Без вопросов»: the plan and the chosen style, for information — no buttons; they stay in the
-    chat as the steps' results, the wait for the slides goes under them."""
-    plan = await db.get_artifact(session_id, PLAN.kind)
-    slides = plan_slides(plan)
-    images = await load_user_images(db, session_id)
-    numbers = await album_numbers(db, session_id)
-    async with chat_feed.fresh(message, "plan"):
-        await message.answer(f"<b>{escape(PLAN.title)}</b>")
-        if not slides:
-            for chunk in split_message(markdown_to_telegram(plan)):
-                await message.answer(chunk)
-        for number, text in slides.items():
-            await message.answer(slide_message(number, text, plan, images.get(number), numbers)[0])
-    await chat_feed.keep(message, "plan")
-    if preset is not None:
-        with chat_feed.group("styles", role=chat_feed.KEEP):
-            await message.answer_photo(FSInputFile(preset.preview),
-                                       caption=f"Стиль {preset.number} — подобран под ваши материалы.")
 
 
 def slide_keyboard(number: int, has_image: bool, photo: bool = False, deletable: bool = True) -> InlineKeyboardMarkup:

@@ -54,6 +54,8 @@ class PresentationEngine:
             mode = await db.get_artifact(sid, 'generation_mode')
             if mode == 'editable':
                 await pipeline.editable_service.generate(db, sid, self.files_dir, progress)
+                from bot.results import prepare_editable
+                await prepare_editable(db, sid)  # pictures of the slides and the PDF; the HTML stays inside
             elif mode == 'standard':
                 a = await db.get_artifacts(sid)
                 if not all(a.get(k) and Path(a[k]).is_file() for k in ('result_pdf', 'result_pptx')):

@@ -41,14 +41,6 @@ class Worker:
                 await h.ask_next_question(message, db, self.bank, sid)
             elif p['stage'] == 'plan':
                 await h.show_plan(message, db, sid)
-            elif p['stage'] == 'generating' and await self.autopilot_next(db, sid):
-                # «Без вопросов»: the plan and the style for information, then the wait for the slides
-                from bot import chat_feed
-                from bot.presets import PresetStore
-                from bot.pipeline import STYLE_PRESET
-                preset = PresetStore(self.settings.presets_dir).get(int(a.get(STYLE_PRESET) or 0))
-                await h.show_autopilot(message, db, sid, preset)
-                await chat_feed.start_wait(self.bot, p['user_id'], db, sid, 'generate')
             elif p['stage'] == 'background':
                 from bot.pipeline import BACKGROUND_ALT, BACKGROUND_ATTEMPT
                 if BACKGROUND_ALT in a:
@@ -66,7 +58,16 @@ class Worker:
 
     async def _send_results(self, db, sid, message, a):
         from aiogram.types import FSInputFile
+        from bot.generation import send_album
+        from bot.pipeline import slide_kind
+        from bot.results import editable_slide_kind
         from bot.web.storage import result_files
+        # Pictures of the slides to look through on the phone, then the PDF and the PPTX.
+        kind_of = editable_slide_kind if a.get('generation_mode') == 'editable' else slide_kind
+        pictures = [Path(a[kind_of(n)]) for n in range(1, 11) if a.get(kind_of(n))]
+        if pictures and 'delivered_slides' not in a and all(p.is_file() for p in pictures):
+            await send_album(message, pictures)
+            await db.save_artifact(sid, 'delivered_slides', '1')
         for kind, output in (await result_files(db, sid)).items():
             marker = 'delivered_' + kind
             if marker in a:
@@ -75,7 +76,7 @@ class Worker:
             if path.stat().st_size > 49_000_000:
                 await message.answer('Презентация готова. Файл больше лимита Telegram — скачайте его в приложении.')
                 continue
-            await message.answer_document(FSInputFile(path, filename=path.name))
+            await message.answer_document(FSInputFile(path, filename='Презентация' + path.suffix))
             await db.save_artifact(sid, marker, '1')
         from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton, WebAppInfo
         buttons = [[InlineKeyboardButton(text='Новая презентация', callback_data='new_presentation')]]
@@ -92,11 +93,15 @@ class Worker:
         from bot import chat_feed
         start = await project(db, sid)
         chat = start['user_id'] if start and start['origin'] == 'chat' and self.bot and job['action'] != 'deliver' else None
+        quiet = await chat_feed.autopilot(db, sid)  # «без вопросов»: no steps' names, the wait goes on
+        going_on = False
 
         async def progress(text):
             p = await project(db, sid)
             if not p or p['status'] != 'in_progress':
                 raise asyncio.CancelledError()
+            if quiet:
+                text = 'Готовим презентацию…'
             await db.conn.execute("UPDATE presentation_jobs SET progress=?,updated_at=datetime('now') WHERE id=? AND status='running'", (text, jid))
             await db.commit()
             if chat is not None:
@@ -114,11 +119,11 @@ class Worker:
             async with db.transaction():
                 await db.conn.execute("UPDATE presentation_jobs SET status='succeeded',progress='Готово',updated_at=datetime('now') WHERE id=? AND status='running'", (jid,))
                 p = await project(db, sid)
-                autopilot = await self.autopilot_next(db, sid)  # «без вопросов»: the slides go next by themselves
-                if p and job['action'] != 'deliver' and (p['origin'] == 'chat' or p['status'] == 'completed'):
-                    await enqueue(db, sid, 'deliver', self.settings.daily_limit)
-                elif autopilot and (job['action'] == 'deliver' or p['origin'] != 'chat'):
+                if await self.autopilot_next(db, sid):  # «без вопросов»: the slides go next, nothing is shown
                     await enqueue(db, sid, 'generate', self.settings.daily_limit)
+                    going_on = True
+                elif p and job['action'] != 'deliver' and (p['origin'] == 'chat' or p['status'] == 'completed'):
+                    await enqueue(db, sid, 'deliver', self.settings.daily_limit)
         except asyncio.CancelledError:
             await db.conn.execute("UPDATE presentation_jobs SET status='interrupted',progress='Прервано. Нажмите «Продолжить»',updated_at=datetime('now') WHERE id=? AND status='running'", (jid,))
             await db.commit()
@@ -144,7 +149,8 @@ class Worker:
             if watcher is not None:
                 watcher.cancel()
                 await asyncio.gather(watcher, return_exceptions=True)
-                await chat_feed.finish_wait(self.bot, chat)
+                if not going_on:
+                    await chat_feed.finish_wait(self.bot, chat)
             await db.close()
 
     async def claim(self, db):

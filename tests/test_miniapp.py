@@ -272,21 +272,26 @@ class MiniAppTests(unittest.IsolatedAsyncioTestCase):
         p = await self.command(p,'accept_plan')
         self.assertEqual(p['stage'],'style')
 
-    async def test_editable_result_preview_is_sandboxed_and_delivery_is_separate(self):
+    async def test_editable_result_is_pictures_pdf_and_pptx_and_delivery_is_separate(self):
         async def editable(db,sid,folder,status):
             folder = folder/str(sid); folder.mkdir(parents=True,exist_ok=True)
             html = folder/'presentation.html'; pptx=folder/'presentation.pptx'
-            html.write_text('<html><body><script>parent.evil=1</script><section class="slide" onclick="alert(1)">Test</section></body></html>')
+            html.write_text('<html><body><section class="slide">Test</section></body></html>')
             pptx.write_bytes(b'PK_TEST_FIXTURE')
+            for n in (1, 2):
+                PILImage.new('RGB',(160,90),'white').save(folder/f'preview-slide-{n}.png')
             await db.save_artifact(sid,'editable_html',str(html)); await db.save_artifact(sid,'editable_pptx',str(pptx))
             return html,pptx
         self.pipeline.editable_service.generate.side_effect=editable
         p=await self.to_mode(); p=await self.command(p,'generate',mode='editable')
         await self.work(); p=await self.get(p)
         self.assertEqual(p['status'],'completed')
-        r=await self.client.get(p['html_preview'])
-        self.assertNotIn('<script',r.text); self.assertNotIn('onclick',r.text)
-        self.assertIn('sandbox',r.headers['content-security-policy'])
+        self.assertEqual([f['kind'] for f in p['files']],['editable_pdf','editable_pptx'])  # no HTML
+        self.assertNotIn('html_preview',p)
+        self.assertEqual(len(p['previews']),2)
+        self.assertEqual((await self.client.get(p['previews'][0]['url'])).status_code,200)
+        pdf = await self.client.get(next(f['url'] for f in p['files'] if f['kind']=='editable_pdf'))
+        self.assertTrue(pdf.content.startswith(b'%PDF'))
         self.assertEqual((await latest_job(self.db,p['id']))['action'],'deliver')
 
     async def test_uploads_edit_plan_image_and_stale_commands(self):
@@ -562,7 +567,7 @@ class MiniAppTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(p['stage'], 'plan')
         self.pipeline.choose_style.assert_not_awaited()
 
-    async def test_autopilot_in_the_chat_queue_shows_the_plan_then_the_slides(self):
+    async def test_autopilot_in_the_chat_queue_goes_from_the_plan_to_the_slides(self):
         from bot import handlers
         self.make_presets()
         bank = QuestionBank(self.settings.questions_path)
@@ -576,8 +581,7 @@ class MiniAppTests(unittest.IsolatedAsyncioTestCase):
         await self.db.save_artifact(sid, 'autopilot', '', 'user')
         await self.db.save_artifact(sid, 'survey_confirmed', '', 'user')
         await handlers.run_pipeline(message, self.db, bank, self.pipeline, sid)
-        self.assertEqual((await self.work())['action'], 'plan')
-        self.assertEqual((await self.work())['action'], 'deliver')  # the plan and the style go to the chat
+        self.assertEqual((await self.work())['action'], 'plan')  # nothing goes to the chat: the slides next
         self.assertEqual((await latest_job(self.db, sid))['action'], 'generate')
 
     async def test_chat_generation_queues_without_calling_models(self):
@@ -664,7 +668,7 @@ class MiniAppTests(unittest.IsolatedAsyncioTestCase):
         connections=[Database(path) for _ in range(3)]
         try:
             await asyncio.gather(*(db.connect() for db in connections))
-            self.assertEqual((await row(connections[0],'SELECT count(*) AS n FROM schema_migrations'))['n'],2)
+            self.assertEqual((await row(connections[0],'SELECT count(*) AS n FROM schema_migrations'))['n'],3)  # 3: invite codes
             sid=await connections[0].start_session(42)
         finally:
             for db in connections:await db.close()
