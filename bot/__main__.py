@@ -22,6 +22,8 @@ async def main() -> None:
     await db.connect()
 
     bot = Bot(config.bot_token, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
+    from bot import chat_feed
+    chat_feed.install(bot, config.db_path)  # a tidy chat: the bot records what it sends
     if not config.tavily_api_key:
         logging.warning("TAVILY_API_KEY is not set: step 02 will run without web search")
     if config.libreoffice_path is None:

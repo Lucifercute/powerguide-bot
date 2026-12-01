@@ -276,6 +276,11 @@ def create_app(settings: WebSettings | None = None):
                      'height': pic.height, 'own': pic.key in own_keys, 'use': pic.key in in_set}
                     for pic in all_pictures(a) if pic.key]
         by_path = {pic.path: pic.key for pic in all_pictures(a)}
+        job_view = {k: job[k] for k in ('id','action','status','progress','error')} if job else None
+        if busy:  # «Это займёт 2–5 мин», past the upper bound — the delay line
+            from bot import chat_feed
+            job_view.update(chat_feed.job_estimate(job['action'], job['created_at'],
+                                                   await chat_feed.estimate(db, sid, job['action'])))
 
         def slide_image(n):
             if user_image_kind(n) not in a:
@@ -298,7 +303,7 @@ def create_app(settings: WebSettings | None = None):
             'pictures': pictures, 'pictures_hidden': hidden_pictures(a),
             'slides': [{'number': n, 'text': text, **vars(slide_fields(text)), 'missing': missing.get(n, []),
                         **slide_image(n)} for n, text in slides.items()],
-            'notes': general, 'job': {k: job[k] for k in ('id','action','status','progress','error')} if job else None,
+            'notes': general, 'job': job_view,
             'busy': busy, 'actions': actions,
             # Only the background is agreed on: no sample slide, no fonts.
             'backgrounds': [{'choice': choice, 'url': root+f'/assets/{kind}'}

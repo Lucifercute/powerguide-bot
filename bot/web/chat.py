@@ -61,15 +61,21 @@ class PilotMiddleware(BaseMiddleware):
                     return
                 job = await latest_job(db, active) if active else None
                 if p and job and code == 'retry_step' and job['status'] in ('failed','interrupted'):
+                    from bot import chat_feed
+                    await chat_feed.start_wait(message.bot, message.chat.id, db, active, job['action'])
                     try:
                         async with db.transaction():
                             await enqueue(db, active, job['action'], self.settings.daily_limit)
-                        await message.answer('Продолжаю с сохранённого этапа…')
+                        if not chat_feed.installed():
+                            await message.answer('Продолжаю с сохранённого этапа…')
                     except (Conflict, QuotaExceeded) as error:
+                        await chat_feed.finish_wait(message.bot, message.chat.id)
                         await message.answer(str(error))
                     return
                 if job and job['status'] in ('queued','running') and code != 'new_presentation' and getattr(message,'text',None) != '/cancel':
-                    await message.answer(job['progress'] or 'Работа уже идёт. Можно подождать или отправить /cancel.')
+                    from bot import chat_feed
+                    if not await chat_feed.bump(message.bot, message.chat.id, chat_feed.WAIT):  # the wait moves down
+                        await message.answer(job['progress'] or 'Работа уже идёт. Можно подождать или отправить /cancel.')
                     return
                 try:
                     return await handler(event, data)

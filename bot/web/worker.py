@@ -23,31 +23,18 @@ class Worker:
         self.stopping = asyncio.Event()
 
     async def deliver(self, db, sid):
-        from aiogram.types import Message, Chat, FSInputFile
+        from aiogram.types import Message, Chat
         from datetime import datetime, timezone
-        from bot.web.storage import result_files
         p = await project(db, sid)
         if not p or not self.bot or await db.get_artifact(sid, 'notification_disabled') is not None:
             return
         message = Message(message_id=1, date=datetime.now(timezone.utc), chat=Chat(id=p['user_id'], type='private')).as_(self.bot)
         a = await db.get_artifacts(sid)
         if p['status'] == 'completed':
-            for kind, output in (await result_files(db, sid)).items():
-                marker = 'delivered_' + kind
-                if marker in a:
-                    continue
-                path = Path(output['path'])
-                if path.stat().st_size > 49_000_000:
-                    await message.answer('Презентация готова. Файл больше лимита Telegram — скачайте его в приложении.')
-                    continue
-                await message.answer_document(FSInputFile(path, filename=path.name))
-                await db.save_artifact(sid, marker, '1')
-            from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton, WebAppInfo
-            buttons = [[InlineKeyboardButton(text='Новая презентация', callback_data='new_presentation')]]
-            if self.settings.miniapp_url:
-                buttons.append([InlineKeyboardButton(text='Открыть приложение', web_app=WebAppInfo(url=self.settings.miniapp_url))])
-            await message.answer('Презентация готова!' + ('\n\n'+a['text_report'] if a.get('text_report') else ''),
-                                 reply_markup=InlineKeyboardMarkup(inline_keyboard=buttons))
+            from bot import chat_feed
+            await chat_feed.sweep(message)  # only the steps' results stay above the files
+            with chat_feed.group('result', role=chat_feed.KEEP):
+                await self._send_results(db, sid, message, a)
         elif p['origin'] == 'chat':
             from bot import handlers as h
             if p['stage'] == 'survey':
@@ -55,18 +42,40 @@ class Worker:
             elif p['stage'] == 'plan':
                 await h.show_plan(message, db, sid)
             elif p['stage'] == 'background':
-                from bot.pipeline import BACKGROUND, BACKGROUND_ALT, BACKGROUND_ATTEMPT
-                from bot.runtime import load_image
+                from bot.pipeline import BACKGROUND_ALT, BACKGROUND_ATTEMPT
                 if BACKGROUND_ALT in a:
                     await h.show_background_choice(message, *h.background_pair(a), a[BACKGROUND_ATTEMPT])
                 else:
-                    path, caption, keyboard = h.background_offer(a)
-                    await message.answer_photo(FSInputFile(path), caption=caption, reply_markup=keyboard)
+                    await h.show_background_offer(message, a)
+
+    async def _send_results(self, db, sid, message, a):
+        from aiogram.types import FSInputFile
+        from bot.web.storage import result_files
+        for kind, output in (await result_files(db, sid)).items():
+            marker = 'delivered_' + kind
+            if marker in a:
+                continue
+            path = Path(output['path'])
+            if path.stat().st_size > 49_000_000:
+                await message.answer('Презентация готова. Файл больше лимита Telegram — скачайте его в приложении.')
+                continue
+            await message.answer_document(FSInputFile(path, filename=path.name))
+            await db.save_artifact(sid, marker, '1')
+        from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton, WebAppInfo
+        buttons = [[InlineKeyboardButton(text='Новая презентация', callback_data='new_presentation')]]
+        if self.settings.miniapp_url:
+            buttons.append([InlineKeyboardButton(text='Открыть приложение', web_app=WebAppInfo(url=self.settings.miniapp_url))])
+        await message.answer('Презентация готова!' + ('\n\n'+a['text_report'] if a.get('text_report') else ''),
+                             reply_markup=InlineKeyboardMarkup(inline_keyboard=buttons))
 
     async def run_job(self, job):
         db = Database(self.settings.db_path)
         await db.connect(migrate=False)
         sid, jid = job['session_id'], job['id']
+
+        from bot import chat_feed
+        start = await project(db, sid)
+        chat = start['user_id'] if start and start['origin'] == 'chat' and self.bot and job['action'] != 'deliver' else None
 
         async def progress(text):
             p = await project(db, sid)
@@ -74,7 +83,11 @@ class Worker:
                 raise asyncio.CancelledError()
             await db.conn.execute("UPDATE presentation_jobs SET progress=?,updated_at=datetime('now') WHERE id=? AND status='running'", (text, jid))
             await db.commit()
+            if chat is not None:
+                await chat_feed.wait_progress(self.bot, chat, text)
 
+        # The chat's wait (sent when the job was queued): the delay note past the estimate, gone at the end.
+        watcher = asyncio.create_task(chat_feed.watch(self.bot, chat)) if chat is not None else None
         try:
             if job['action'] == 'deliver':
                 await self.deliver(db, sid)
@@ -107,6 +120,10 @@ class Worker:
                 except Exception:
                     log.warning('Could not notify chat for job %s', jid)
         finally:
+            if watcher is not None:
+                watcher.cancel()
+                await asyncio.gather(watcher, return_exceptions=True)
+                await chat_feed.finish_wait(self.bot, chat)
             await db.close()
 
     async def claim(self, db):
@@ -169,6 +186,8 @@ async def main():
     logging.basicConfig(level=logging.INFO)
     config, settings = load_config(), WebSettings.load()
     bot = Bot(config.bot_token, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
+    from bot import chat_feed
+    chat_feed.install(bot, settings.db_path)
     worker = Worker(settings, create_pipeline(config), QuestionBank(config.questions_path), bot)
     for signum in (signal.SIGINT, signal.SIGTERM):
         asyncio.get_running_loop().add_signal_handler(signum, worker.stopping.set)

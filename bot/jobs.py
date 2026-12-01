@@ -56,27 +56,39 @@ class SessionJobs:
             queued_actions = {'run_analysis': 'analyze', 'run_pipeline': 'plan',
                               'run_design': 'background', 'run_background_change': 'background_change',
                               'run_slides': 'generate', 'run_editable': 'generate'}
-            if settings and function.__name__ in queued_actions:
+            from bot import chat_feed
+            message = arguments['message']
+            action = queued_actions.get(function.__name__)
+            if settings and action:
                 from bot.web.storage import enqueue, Conflict, QuotaExceeded
+                # The wait goes first: the worker may finish before a message sent after the queueing.
+                await chat_feed.start_wait(message.bot, message.chat.id, db, session_id, action)
                 try:
                     async with db.transaction():
-                        await enqueue(db, session_id, queued_actions[function.__name__], settings.daily_limit)
-                    await arguments['message'].answer('Задание принято. Можно закрыть Telegram — результат придёт в этот чат.')
+                        await enqueue(db, session_id, action, settings.daily_limit)
+                    if not chat_feed.installed():
+                        await message.answer('Задание принято. Можно закрыть Telegram — результат придёт в этот чат.')
                 except (Conflict, QuotaExceeded) as error:
                     from bot.generation import retry_keyboard
-                    await arguments['message'].answer(str(error), reply_markup=retry_keyboard)
+                    await chat_feed.finish_wait(message.bot, message.chat.id)
+                    await message.answer(str(error), reply_markup=retry_keyboard)
                 return
             task = asyncio.current_task()
             existing = self._tasks.get(session_id)
             if existing is not None and existing is not task:
-                await arguments['message'].answer('Работа уже идёт, подождите немного.')
+                if not await chat_feed.bump(message.bot, message.chat.id, chat_feed.WAIT):
+                    await message.answer('Работа уже идёт, подождите немного.')
                 return
             owner = existing is None
             if owner:
                 self.add(session_id)
+            watcher = None
             try:
                 if not await db.is_active(session_id):
                     return
+                if action:
+                    await chat_feed.start_wait(message.bot, message.chat.id, db, session_id, action)
+                    watcher = asyncio.create_task(chat_feed.watch(message.bot, message.chat.id))
                 return await function(*args, **kwargs)
             except asyncio.CancelledError:
                 if await db.is_active(session_id):
@@ -85,13 +97,17 @@ class SessionJobs:
             except Exception:
                 log.exception('Generation failed for session %d', session_id)
                 from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
-                await arguments['message'].answer(
+                await message.answer(
                     'Не удалось завершить шаг. Прогресс сохранён — попробуйте ещё раз.',
                     reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
                         InlineKeyboardButton(text='Повторить', callback_data='retry_step')
                     ]]),
                 )
             finally:
+                if watcher is not None:
+                    watcher.cancel()
+                    await asyncio.gather(watcher, return_exceptions=True)
+                    await chat_feed.finish_wait(message.bot, message.chat.id)
                 if owner:
                     self.discard(session_id)
         return wrapped

@@ -35,11 +35,14 @@ async def notify(target, text):
 
 @_running.handle_cancellation
 async def run_slides(message: Message, db: Database, pipeline: Pipeline, files_dir: Path, session_id: int) -> None:
-    paths, pdf, pptx, report = await generate_standard(db, pipeline, files_dir, session_id, message.answer)
-    await send_slides(message, paths, pdf)
-    await message.answer_document(BufferedInputFile(pptx.read_bytes(), filename="Презентация_редактируемая.pptx"))
-    await message.answer(report)
-    await message.answer("Презентация готова!", reply_markup=start_keyboard)
+    from bot import chat_feed
+    paths, pdf, pptx, report = await generate_standard(db, pipeline, files_dir, session_id, chat_feed.reporter(message))
+    await chat_feed.sweep(message)  # only the steps' results stay above the files
+    with chat_feed.group('result', role=chat_feed.KEEP):
+        await send_slides(message, paths, pdf)
+        await message.answer_document(BufferedInputFile(pptx.read_bytes(), filename="Презентация_редактируемая.pptx"))
+        await message.answer(report)
+        await message.answer("Презентация готова!", reply_markup=start_keyboard)
     await db.finish_session(session_id)
 
 

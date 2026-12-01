@@ -67,6 +67,8 @@ async def main() -> None:
         db = Database(root / 'test.db')
         await db.connect()
         bot = Bot(token(), default=DefaultBotProperties(parse_mode=ParseMode.HTML))
+        from bot import chat_feed
+        chat_feed.install(bot, root / 'test.db')
         dp = Dispatcher(db=db, bank=bank, pipeline=pipeline, files_dir=root / 'sessions',
                         soffice=_find_libreoffice(), presets=PresetStore(root / 'presets'))
         dp.include_router(router)

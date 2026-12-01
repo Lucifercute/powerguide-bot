@@ -8,6 +8,7 @@ from aiogram import F, Router
 from aiogram.exceptions import TelegramBadRequest
 from aiogram.types import FSInputFile, InlineKeyboardButton, InlineKeyboardMarkup
 
+from bot import chat_feed
 from bot.generation import run_slides, start_keyboard
 from bot.jobs import session_locks
 from bot.pipeline import BACKGROUND_ACCEPTED, DESCRIPTIONS
@@ -84,18 +85,21 @@ async def continue_generation(message, db, pipeline, files_dir, session_id):
 @_running.handle_cancellation
 async def run_editable(message, db, pipeline, files_dir, session_id):
     try:
-        html, pptx = await pipeline.editable_service.generate(db, session_id, files_dir, message.answer)
-        for kind, path, filename in [
-            ('pptx', pptx, 'Презентация_редактируемая.pptx'),
-            ('html', html, 'Презентация.html'),
-        ]:
-            if path.stat().st_size > 49_000_000:
-                raise ValueError('Файл превышает лимит отправки Telegram')
-            delivered = f'editable_sent_{kind}'
-            if await db.get_artifact(session_id, delivered) is None:
-                await message.answer_document(FSInputFile(path, filename=filename))
-                await db.save_artifact(session_id, delivered, str(path))
-        await message.answer('Презентация готова! Текст и элементы схем редактируются в PowerPoint.', reply_markup=start_keyboard)
+        html, pptx = await pipeline.editable_service.generate(db, session_id, files_dir, chat_feed.reporter(message))
+        await chat_feed.sweep(message)  # only the steps' results stay above the files
+        with chat_feed.group('result', role=chat_feed.KEEP):
+            for kind, path, filename in [
+                ('pptx', pptx, 'Презентация_редактируемая.pptx'),
+                ('html', html, 'Презентация.html'),
+            ]:
+                if path.stat().st_size > 49_000_000:
+                    raise ValueError('Файл превышает лимит отправки Telegram')
+                delivered = f'editable_sent_{kind}'
+                if await db.get_artifact(session_id, delivered) is None:
+                    await message.answer_document(FSInputFile(path, filename=filename))
+                    await db.save_artifact(session_id, delivered, str(path))
+            await message.answer('Презентация готова! Текст и элементы схем редактируются в PowerPoint.',
+                                 reply_markup=start_keyboard)
         await db.finish_session(session_id)
     except Exception:
         log.exception('Editable generation failed for session %d', session_id)

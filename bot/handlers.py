@@ -24,7 +24,7 @@ from aiogram.types import (
 )
 
 from bot.db import Database
-from bot import presentation
+from bot import chat_feed, presentation
 from bot.llm import Image, LLMError
 from bot.pipeline import (
     ASKED_QUESTIONS,
@@ -444,7 +444,8 @@ async def ask_next_question(message: Message, db: Database, bank: QuestionBank, 
         return
     number, q = current
     keyboard = volume_keyboard() if q.key == VOLUME_KEY else usage_keyboard(q) if q.key == USAGE_KEY else skip_keyboard(q)
-    await message.answer(f"<b>Вопрос {number}/{len(questions)}</b>\n{escape(q.text)}", reply_markup=keyboard)
+    with chat_feed.group("question"):
+        await message.answer(f"<b>Вопрос {number}/{len(questions)}</b>\n{escape(q.text)}", reply_markup=keyboard)
 
 
 def brief_text(survey: Survey, answers: dict[str, str]) -> str:
@@ -464,9 +465,10 @@ async def show_summary(message: Message, db: Database, bank: QuestionBank, sessi
     await db.set_waiting_for(session_id, SURVEY_CONFIRM)
     blocks = [brief_text(bank.load(), await db.get_answers(session_id))]
     chunks = split_message("\n\n".join(blocks))
-    for chunk in chunks[:-1]:
-        await message.answer(chunk)
-    await message.answer(chunks[-1], reply_markup=summary_keyboard)
+    async with chat_feed.fresh(message, "brief"):  # shown again after a fix: the old brief goes
+        for chunk in chunks[:-1]:
+            await message.answer(chunk)
+        await message.answer(chunks[-1], reply_markup=summary_keyboard)
 
 
 async def resume_survey(
@@ -482,8 +484,8 @@ async def resume_survey(
     elif stage == STAGE_SUMMARY:
         await show_summary(message, db, bank, session_id)
     elif stage == WAIT_PICTURES:
-        await message.answer("Выберите кнопкой, какие изображения из материалов использовать:",
-                             reply_markup=pictures_keyboard(len(await chat_pictures(db, session_id))))
+        await chat_feed.remind(message, "pictures", "Выберите кнопкой, какие изображения из материалов использовать:",
+                               pictures_keyboard(len(await chat_pictures(db, session_id))))
     elif stage == WAIT_PICTURE_NUMBERS:
         await message.answer(PICTURE_NUMBERS_REQUEST)
     elif stage == STAGE_ANALYSIS and session_id in _running:
@@ -505,7 +507,8 @@ async def run_analysis(
 ) -> None:
     """Find answers to the survey in the description and source data, then ask the rest one by one.
     If everything is answered, the pipeline starts right away."""
-    await message.answer("Изучаю ваше описание и исходные данные…")
+    if not chat_feed.installed():  # otherwise the wait line says it
+        await message.answer("Изучаю ваше описание и исходные данные…")
     await message.bot.send_chat_action(message.chat.id, ChatAction.TYPING)
     survey = bank.load()
     artifacts = await db.get_artifacts(session_id)
@@ -732,7 +735,8 @@ async def offer_pictures(message: Message, db: Database, pipeline: Pipeline, ses
             await message.answer("Подбираю изображения из материалов по теме…")
             await message.bot.send_chat_action(message.chat.id, ChatAction.UPLOAD_PHOTO)
         await presentation.choose_source_pictures(db, pipeline, session_id)
-        pictures = await show_album(message, db, session_id)
+        async with chat_feed.fresh(message, "album"):
+            pictures = await show_album(message, db, session_id)
     except Exception:
         log.exception("Pictures of the source files not offered in session %d", session_id)
         return False
@@ -747,8 +751,9 @@ async def offer_pictures(message: Message, db: Database, pipeline: Pipeline, ses
     ask = "Использовать его?" if count == 1 else "Использовать их?"
     await db.set_waiting_for(session_id, WAIT_PICTURES)
     app = " Или откройте приложение: там видны все найденные изображения." if miniapp_url(db) else ""
-    await message.answer(f"{found}.{extra}\n\n{ask} Куда — предложу в плане, там можно будет поменять.{app}",
-                         reply_markup=with_miniapp(pictures_keyboard(count), db))
+    async with chat_feed.fresh(message, "pictures"):
+        await message.answer(f"{found}.{extra}\n\n{ask} Куда — предложу в плане, там можно будет поменять.{app}",
+                             reply_markup=with_miniapp(pictures_keyboard(count), db))
     return True
 
 
@@ -781,6 +786,9 @@ async def choose_pictures(message: Message, db: Database, bank: QuestionBank, pi
         use = {album[n - 1].key for n in numbers if n <= len(album) and album[n - 1] is not None}
     await db.save_artifact(session_id, SOURCE_PICTURES_OFF, json.dumps([k for k in keys if k not in use]), model="user")
     await db.set_waiting_for(session_id, None)
+    if use:  # the plan names the pictures by their numbers in the album
+        await chat_feed.keep(message, "album")
+    await chat_feed.sweep(message)
     if not use:
         await message.answer("Хорошо, изображения из материалов не использую.")
     elif len(use) == len(keys) and numbers is None:
@@ -799,7 +807,7 @@ async def run_pipeline(
     Intermediate results are not shown to the user. They are saved after each step,
     so after a failure the retry continues from the failed step instead of starting over.
     """
-    await presentation.prepare_plan(db, bank, pipeline, session_id, message.answer)
+    await presentation.prepare_plan(db, bank, pipeline, session_id, chat_feed.reporter(message))
 
     await show_plan(message, db, session_id)
 
@@ -885,22 +893,24 @@ def style_preset_keyboard(preset: Preset) -> InlineKeyboardMarkup:
 async def show_style_choice(message: Message, presets: list[Preset]) -> None:
     """Each prepared design as its own preview with the «Стиль N» button under it, then the
     request for a reference with «Пропустить». Without prepared designs: only that request."""
-    if not presets:
-        await message.answer(STYLE_REF_REQUEST, reply_markup=style_ref_keyboard)
-        return
-    await message.answer(STYLE_CHOICE_INTRO)
-    for preset in presets[:MAX_PRESETS_SHOWN]:
-        await message.bot.send_chat_action(message.chat.id, ChatAction.UPLOAD_PHOTO)
-        await message.answer_photo(FSInputFile(preset.preview), reply_markup=style_preset_keyboard(preset))
-    await message.answer(STYLE_CHOICE_REST, reply_markup=style_ref_keyboard)
+    async with chat_feed.fresh(message, "styles"):
+        if not presets:
+            await message.answer(STYLE_REF_REQUEST, reply_markup=style_ref_keyboard)
+            return
+        await message.answer(STYLE_CHOICE_INTRO)
+        for preset in presets[:MAX_PRESETS_SHOWN]:
+            await message.bot.send_chat_action(message.chat.id, ChatAction.UPLOAD_PHOTO)
+            await message.answer_photo(FSInputFile(preset.preview), reply_markup=style_preset_keyboard(preset))
+        await message.answer(STYLE_CHOICE_REST, reply_markup=style_ref_keyboard)
 
 
 async def show_standard_styles(message: Message, presets: list[Preset]) -> None:
     """After «Выбрать стандартный»: the prepared designs only, without the reference and «Пропустить»."""
-    await message.answer(STANDARD_INTRO)
-    for preset in presets[:MAX_PRESETS_SHOWN]:
-        await message.bot.send_chat_action(message.chat.id, ChatAction.UPLOAD_PHOTO)
-        await message.answer_photo(FSInputFile(preset.preview), reply_markup=style_preset_keyboard(preset))
+    async with chat_feed.fresh(message, "styles"):
+        await message.answer(STANDARD_INTRO)
+        for preset in presets[:MAX_PRESETS_SHOWN]:
+            await message.bot.send_chat_action(message.chat.id, ChatAction.UPLOAD_PHOTO)
+            await message.answer_photo(FSInputFile(preset.preview), reply_markup=style_preset_keyboard(preset))
 
 
 def waiting_number(waiting_for: str | None, prefix: str) -> int | None:
@@ -983,26 +993,30 @@ async def show_plan(message: Message, db: Database, session_id: int) -> None:
     plan = await db.get_artifact(session_id, PLAN.kind)
     slides = plan_slides(plan)
     if not slides:
-        for chunk in split_message(markdown_to_telegram(plan)):
-            await message.answer(chunk)
-        await message.answer("Если план устраивает — «Принять план».", reply_markup=plan_keyboard)
+        async with chat_feed.fresh(message, "plan"):
+            for chunk in split_message(markdown_to_telegram(plan)):
+                await message.answer(chunk)
+        async with chat_feed.fresh(message, "plan_prompt"):
+            await message.answer("Если план устраивает — «Принять план».", reply_markup=plan_keyboard)
         return
     general = missing_data(plan)[1]
     images = await load_user_images(db, session_id)
     numbers = await album_numbers(db, session_id)
-    await message.answer(f"<b>{escape(PLAN.title)}</b>\n\n{PLAN_INTRO}")
-    ids = {}
-    for number, text in slides.items():
-        card, keyboard = slide_message(number, text, plan, images.get(number), numbers)
-        sent = await message.answer(card, reply_markup=keyboard)
-        ids[number] = sent.message_id
-    await db.save_artifact(session_id, PLAN_MESSAGES, json.dumps(ids), model="user")
-    if general:
-        notes = "\n".join(f"• {escape(note)}" for note in general)
-        await message.answer(f"⚠️ <b>Обратите внимание</b>\n\n{notes}")
+    async with chat_feed.fresh(message, "plan"):  # shown again after a slide is removed: the old one goes
+        await message.answer(f"<b>{escape(PLAN.title)}</b>\n\n{PLAN_INTRO}")
+        ids = {}
+        for number, text in slides.items():
+            card, keyboard = slide_message(number, text, plan, images.get(number), numbers)
+            sent = await message.answer(card, reply_markup=keyboard)
+            ids[number] = sent.message_id
+        await db.save_artifact(session_id, PLAN_MESSAGES, json.dumps(ids), model="user")
+        if general:
+            notes = "\n".join(f"• {escape(note)}" for note in general)
+            await message.answer(f"⚠️ <b>Обратите внимание</b>\n\n{notes}")
     app = (" В приложении можно поставить на слайды любое из найденных изображений и поменять порядок слайдов."
            if miniapp_url(db) else "")
-    await message.answer(f"Если план устраивает — «Принять план».{app}", reply_markup=with_miniapp(plan_keyboard, db))
+    async with chat_feed.fresh(message, "plan_prompt"):
+        await message.answer(f"Если план устраивает — «Принять план».{app}", reply_markup=with_miniapp(plan_keyboard, db))
 
 
 async def plan_messages(db: Database, session_id: int) -> dict[int, int]:
@@ -1057,6 +1071,7 @@ async def receive_style_ref(
     path = save_image(files_dir, session_id, "Референс", Image(data, mime_type))
     await db.save_artifact(session_id, STYLE_REF, str(path), model="user")
     await db.set_waiting_for(session_id, None)
+    await chat_feed.sweep(message)
     await message.answer("Референс получен.")
     await run_design(message, db, pipeline, files_dir, session_id)
 
@@ -1079,6 +1094,7 @@ async def receive_style_document(
     await db.save_artifact(session_id, STYLE_REF, str(path), model="user")
     await db.save_artifact(session_id, "style_ref_name", document.file_name[:100], model="user")
     await db.set_waiting_for(session_id, None)
+    await chat_feed.sweep(message)
     await message.answer("Референс получен.")
     await run_design(message, db, pipeline, files_dir, session_id)
 
@@ -1087,10 +1103,17 @@ async def receive_style_document(
 async def run_design(message: Message, db: Database, pipeline: Pipeline, files_dir: Path, session_id: int) -> None:
     """Generate the first background (prompt 04) and show it with «Принять» / «Доработать по
     комментарию» / «Выбрать стандартный». The prompt fields are filled from the ТЗ once and reused on retry."""
-    await message.answer("Рисую фон и подбираю стиль слайдов…")
-    await presentation.draw_background(db, pipeline, files_dir, session_id)
-    path, caption, keyboard = background_offer(await db.get_artifacts(session_id))
-    await message.answer_photo(FSInputFile(path), caption=caption, reply_markup=keyboard)
+    if not chat_feed.installed():  # otherwise the wait line says it
+        await message.answer("Рисую фон и подбираю стиль слайдов…")
+    await presentation.draw_background(db, pipeline, files_dir, session_id,
+                                       progress=chat_feed.reporter(message) if chat_feed.installed() else None)
+    await show_background_offer(message, await db.get_artifacts(session_id))
+
+
+async def show_background_offer(message: Message, artifacts) -> None:
+    path, caption, keyboard = background_offer(artifacts)
+    async with chat_feed.fresh(message, "background"):
+        await message.answer_photo(FSInputFile(path), caption=caption, reply_markup=keyboard)
 
 
 def background_stage(artifacts: dict[str, str], waiting_for: str | None) -> str | None:
@@ -1117,20 +1140,24 @@ async def run_background_change(
     from the earlier «Нарисовать заново»: sessions that pressed it before the update still finish.)
     """
     artifacts = await db.get_artifacts(session_id)
-    await message.answer("Готовлю новый вариант фона…")
-    await presentation.draw_background(db, pipeline, files_dir, session_id, change=True)
+    if not chat_feed.installed():  # otherwise the wait line says it
+        await message.answer("Готовлю новый вариант фона…")
+    await presentation.draw_background(db, pipeline, files_dir, session_id, change=True,
+                                       progress=chat_feed.reporter(message) if chat_feed.installed() else None)
     await show_background_choice(message, *background_pair(await db.get_artifacts(session_id)), artifacts[BACKGROUND_ATTEMPT])
 
 
 async def show_background_choice(message: Message, first: Image, second: Image, attempt: str) -> None:
     second_title = "доработанный" if attempt == ATTEMPT_EDIT else "нарисованный заново"
-    await message.answer_media_group(
-        [
-            InputMediaPhoto(media=BufferedInputFile(first.data, "Фон_1.png"), caption="Вариант 1 — исходный"),
-            InputMediaPhoto(media=BufferedInputFile(second.data, "Фон_2.png"), caption=f"Вариант 2 — {second_title}"),
-        ]
-    )
-    await message.answer("Какой фон берём для слайдов?", reply_markup=background_choice_keyboard)
+    async with chat_feed.fresh(message, "background"):  # the first offer goes: it is variant 1 here
+        await message.answer_media_group(
+            [
+                InputMediaPhoto(media=BufferedInputFile(first.data, "Фон_1.png"), caption="Вариант 1 — исходный"),
+                InputMediaPhoto(media=BufferedInputFile(second.data, "Фон_2.png"), caption=f"Вариант 2 — {second_title}"),
+            ]
+        )
+    async with chat_feed.fresh(message, "background_prompt"):
+        await message.answer("Какой фон берём для слайдов?", reply_markup=background_choice_keyboard)
 
 
 async def session_at_background(callback: CallbackQuery, db: Database, stages: set[str]) -> int | None:
@@ -1230,6 +1257,8 @@ async def on_survey_confirm(
     await callback.message.edit_reply_markup(reply_markup=None)
     await db.save_artifact(session_id, SURVEY_CONFIRMED, "", model="user")
     await db.set_waiting_for(session_id, None)
+    await chat_feed.keep(callback.message, "brief")
+    await chat_feed.sweep(callback.message)  # questions, short answers, the files step: the brief says it all
     await run_pipeline(callback.message, db, bank, pipeline, session_id)
 
 
@@ -1264,6 +1293,7 @@ async def on_sources_done(callback: CallbackQuery, db: Database, bank: QuestionB
         await callback.message.edit_reply_markup(reply_markup=None)
         await db.save_artifact(session_id, SOURCES_DONE, "", model="user")
         await db.set_waiting_for(session_id, None)
+    await chat_feed.sweep(callback.message)
     if await offer_pictures(callback.message, db, pipeline, session_id):
         return
     await run_analysis(callback.message, db, bank, pipeline, session_id)
@@ -1425,6 +1455,13 @@ async def on_plan_accept(callback: CallbackQuery, db: Database, presets: PresetS
             await callback.bot.edit_message_reply_markup(
                 chat_id=callback.message.chat.id, message_id=message_id, reply_markup=None
             )
+    await chat_feed.keep(callback.message, "plan")
+    await chat_feed.sweep(callback.message)
+    header = (await chat_feed.batch_ids(callback.message, "plan"))[:1]
+    if header and await plan_messages(db, session_id):  # how to edit the plan is no longer needed
+        with suppress(TelegramBadRequest):
+            await callback.bot.edit_message_text(f"<b>{escape(PLAN.title)}</b>", chat_id=callback.message.chat.id,
+                                                 message_id=header[0])
     await callback.message.answer("План принят.")
     await finish_slide_images(callback.message, db, presets, session_id)
 
@@ -1611,6 +1648,7 @@ async def on_style_ref_skip(
     await callback.message.edit_reply_markup(reply_markup=None)
     await db.save_artifact(session_id, STYLE_REF, "", model="user")
     await db.set_waiting_for(session_id, None)
+    await chat_feed.sweep(callback.message)
     await run_design(callback.message, db, pipeline, files_dir, session_id)
 
 
@@ -1638,6 +1676,8 @@ async def on_style_preset(
     await db.save_artifact(session_id, STYLE_PRESET, str(preset.number), model="user")
     await db.save_artifact(session_id, BACKGROUND_ACCEPTED, "", model="user")
     await db.set_waiting_for(session_id, None)
+    await chat_feed.keep(callback.message, message_ids=[callback.message.message_id])  # the chosen style stays
+    await chat_feed.sweep(callback.message)
     await callback.message.answer(f"Выбран стиль {preset.number}.")
     await continue_generation(callback.message, db, pipeline, files_dir, session_id)
 
@@ -1657,6 +1697,8 @@ async def on_background_accept(
     await callback.message.edit_reply_markup(reply_markup=None)
     await db.set_waiting_for(session_id, None)
     await db.save_artifact(session_id, BACKGROUND_ACCEPTED, "", model="user")
+    await chat_feed.keep(callback.message, "background")
+    await chat_feed.sweep(callback.message)
     await continue_generation(callback.message, db, pipeline, files_dir, session_id)
 
 
@@ -1712,6 +1754,7 @@ async def on_background_standard(callback: CallbackQuery, db: Database, presets:
         return
     await callback.message.edit_reply_markup(reply_markup=None)
     await presentation.to_standard_styles(db, session_id)
+    await chat_feed.sweep(callback.message)  # the drawn background is dropped: its messages go too
     await db.set_waiting_for(session_id, WAIT_STYLE_PRESET)
     await show_standard_styles(callback.message, available)
 
@@ -1728,6 +1771,10 @@ async def on_background_pick(
     await callback.message.edit_reply_markup(reply_markup=None)
     await db.save_artifact(session_id, BACKGROUND_CHOICE, choice, model="user")
     await db.save_artifact(session_id, BACKGROUND_ACCEPTED, "", model="user")
+    variants = await chat_feed.batch_ids(callback.message, "background")  # the album: variant 1, variant 2
+    if len(variants) == 2:
+        await chat_feed.keep(callback.message, message_ids=[variants[int(choice) - 1]])
+    await chat_feed.sweep(callback.message)  # the other variant and the question go
     await callback.message.answer(f"Беру вариант {choice}.")
     await continue_generation(callback.message, db, pipeline, files_dir, session_id)
 
@@ -1843,10 +1890,10 @@ async def on_answer(
             text = "Выберите стиль кнопкой под картинкой выше, пришлите картинку-референс или нажмите «Пропустить»."
         else:
             text = "Пришлите картинку-референс или нажмите «Пропустить»."
-        await message.answer(text, reply_markup=style_ref_keyboard)
+        await chat_feed.remind(message, "styles", text, style_ref_keyboard)
         return
     if waiting_for == WAIT_STYLE_PRESET:
-        await message.answer(STANDARD_INTRO)
+        await chat_feed.remind(message, "styles", STANDARD_INTRO)
         return
     caption_for = waiting_number(waiting_for, WAIT_CAPTION_PREFIX)
     if caption_for is not None:
@@ -1871,8 +1918,8 @@ async def on_answer(
         return
     if waiting_for == WAIT_PICTURES:
         count = len(await chat_pictures(db, session_id))
-        await message.answer("Выберите кнопкой, какие изображения из материалов использовать:",
-                             reply_markup=pictures_keyboard(count))
+        await chat_feed.remind(message, "pictures", "Выберите кнопкой, какие изображения из материалов использовать:",
+                               pictures_keyboard(count))
         return
     if waiting_for == WAIT_PICTURE_NUMBERS:
         try:
@@ -1902,7 +1949,7 @@ async def on_answer(
         )
         return
     if waiting_for == SURVEY_CONFIRM:
-        await message.answer("Проверьте бриф выше и нажмите кнопку:", reply_markup=summary_keyboard)
+        await chat_feed.remind(message, "brief", "Проверьте бриф выше и нажмите кнопку:", summary_keyboard)
         return
     artifacts = await db.get_artifacts(session_id)
     if BACKGROUND_ACCEPTED in artifacts:
@@ -1911,21 +1958,21 @@ async def on_answer(
         return
     stage = background_stage(artifacts, waiting_for)
     if stage == BG_CHOICE:
-        await message.answer("Выберите фон выше:", reply_markup=background_choice_keyboard)
+        await chat_feed.remind(message, "background_prompt", "Выберите фон выше:", background_choice_keyboard)
         return
     if stage == BG_PENDING:
         # The second background is being drawn, or the previous attempt failed: continue.
         await run_background_change(message, db, pipeline, files_dir, session_id)
         return
     if stage == BG_OFFERED:
-        await message.answer("Посмотрите фон выше и нажмите кнопку:", reply_markup=background_keyboard)
+        await chat_feed.remind(message, "background", "Посмотрите фон выше и нажмите кнопку:", background_keyboard)
         return
     if STYLE_REF in artifacts:
         # Plan accepted but there is no background yet: the previous attempt failed.
         await run_design(message, db, pipeline, files_dir, session_id)
         return
     if PLAN.kind in artifacts:
-        await message.answer(PLAN_REMINDER, reply_markup=plan_keyboard)
+        await chat_feed.remind(message, "plan_prompt", PLAN_REMINDER, plan_keyboard)
         return
     survey = bank.load()
     stage = await survey_stage(db, survey, session_id)
@@ -1937,19 +1984,21 @@ async def on_answer(
     if current is None:
         await resume_survey(message, db, bank, session_id, stage)
         return
+    await chat_feed.note_user(message)  # a short answer: goes when the brief is confirmed
     await notice_links(message)
     q = current[1]
     answer = message.text.strip()
     if q.key == VOLUME_KEY:  # a button's text, or a number of slides; otherwise the buttons again
         choice = volume_choice(answer)
         if choice is None:
-            await message.answer("Выберите объём кнопкой:", reply_markup=volume_keyboard())
+            await chat_feed.remind(message, "question", "Выберите объём кнопкой:", volume_keyboard())
             return
         answer = choice
     if q.key == USAGE_KEY:  # a button's text or clear words; otherwise the buttons again
         choice = usage_choice(answer)
         if choice is None:
-            await message.answer("Выберите кнопкой, как будет использоваться презентация:", reply_markup=usage_keyboard(q))
+            await chat_feed.remind(message, "question", "Выберите кнопкой, как будет использоваться презентация:",
+                                   usage_keyboard(q))
             return
         answer = choice
     await db.save_answer(session_id, q.key, q.text, answer)

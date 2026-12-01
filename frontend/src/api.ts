@@ -5,7 +5,7 @@ export type Project = Summary & {
   sources: { position: number; name: string; comment: string }[]; sources_confirmed: boolean; notes: string[];
   pictures: Picture[]; pictures_hidden: {dropped: number; over: number; unread: number};
   slides: { number: number; text: string; title: string; type: string; content: string; missing: string[]; image: string | null; caption: string | null; source: string | null; fit: 'cover' | 'whole' | null; reason: string | null; picture: string | null; width: number | null; height: number | null }[];
-  job: { id: number; action: string; status: string; progress: string; error: string | null } | null;
+  job: { id: number; action: string; status: string; progress: string; error: string | null; estimate?: string; overdue?: string } | null;
   busy: boolean; actions: string[]; backgrounds: { choice: string; url: string }[];
   can_change_background: boolean; reference: string | null; mode: string | null;
   standard_only?: boolean; reference_kind?: string | null; reference_name?: string;

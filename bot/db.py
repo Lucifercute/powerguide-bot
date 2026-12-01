@@ -52,6 +52,21 @@ CREATE TABLE IF NOT EXISTS source_files (
     created_at  TEXT    NOT NULL DEFAULT (datetime('now')),
     PRIMARY KEY (session_id, position)
 );
+
+-- What the bot sent to a chat, to tidy it (bot.chat_feed): role 'temp' goes when the step is done,
+-- 'keep' is a step's result; label groups the messages of one thing (plan, background, wait …).
+CREATE TABLE IF NOT EXISTS chat_messages (
+    chat_id     INTEGER NOT NULL,
+    message_id  INTEGER NOT NULL,
+    label       TEXT,
+    batch       INTEGER NOT NULL DEFAULT 0,
+    role        TEXT    NOT NULL DEFAULT 'temp',
+    markup      TEXT,               -- the inline keyboard, JSON; NULL — no buttons
+    note        TEXT,
+    from_user   INTEGER NOT NULL DEFAULT 0,
+    created_at  TEXT    NOT NULL DEFAULT (datetime('now')),
+    PRIMARY KEY (chat_id, message_id)
+);
 """
 
 
