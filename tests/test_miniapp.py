@@ -531,6 +531,55 @@ class MiniAppTests(unittest.IsolatedAsyncioTestCase):
         r=await self.client.post(f'/api/v1/projects/{sid}/commands',json={'action':'analyze','revision':0,'description':'test'})
         self.assertEqual(r.status_code,409)
 
+    def make_presets(self):
+        for n, color in ((1, 'white'), (2, 'navy')):
+            folder = self.settings.presets_dir / str(n)
+            folder.mkdir(parents=True)
+            PILImage.new('RGB', (64, 36), color).save(folder / 'preview.jpg')
+            PILImage.new('RGB', (64, 36), color).save(folder / 'background.png')
+            (folder / 'style.md').write_text(f'стиль {n}', encoding='utf-8')
+        self.pipeline.choose_style = AsyncMock(return_value=2)
+        self.pipeline.editable_enabled = True
+
+    async def test_autopilot_goes_from_the_brief_to_the_slides(self):
+        """«Сделать презентацию без вопросов»: after the plan the style is chosen by the model and the slides are queued."""
+        self.make_presets()
+        p = await self.create()
+        p = await self.command(p, 'analyze', description='Презентация компании')
+        await self.work(); p = await self.get(p)
+        p = await self.command(p, 'confirm_survey', autopilot=True, answers={'audience.volume': '5–6 слайдов'})
+        await self.work(); p = await self.get(p)
+        self.assertEqual(p['stage'], 'generating')
+        self.assertEqual((await latest_job(self.db, p['id']))['action'], 'generate')
+        a = await self.db.get_artifacts(p['id'])
+        self.assertEqual((a['style_preset'], a['style'], a['generation_mode']), ('2', 'стиль 2', 'editable'))
+        self.assertIn('background_accepted', a)
+        self.pipeline.choose_style.assert_awaited_once()
+
+    async def test_without_autopilot_the_plan_waits(self):
+        self.make_presets()
+        p = await self.to_plan()
+        self.assertEqual(p['stage'], 'plan')
+        self.pipeline.choose_style.assert_not_awaited()
+
+    async def test_autopilot_in_the_chat_queue_shows_the_plan_then_the_slides(self):
+        from bot import handlers
+        self.make_presets()
+        bank = QuestionBank(self.settings.questions_path)
+        sid = await self.db.start_session(42)
+        self.db.queue_settings = self.settings
+        message = AsyncMock()
+        await handlers.run_analysis(message, self.db, bank, self.pipeline, sid)
+        await self.work()
+        await self.work()  # deliver: the brief
+        await self.db.save_answer(sid, 'audience.volume', 'Объём', '5–6 слайдов')
+        await self.db.save_artifact(sid, 'autopilot', '', 'user')
+        await self.db.save_artifact(sid, 'survey_confirmed', '', 'user')
+        await handlers.run_pipeline(message, self.db, bank, self.pipeline, sid)
+        self.assertEqual((await self.work())['action'], 'plan')
+        self.assertEqual((await self.work())['action'], 'deliver')  # the plan and the style go to the chat
+        self.assertEqual((await latest_job(self.db, sid))['action'], 'generate')
+
     async def test_chat_generation_queues_without_calling_models(self):
         from bot import handlers
         sid=await self.db.start_session(42)

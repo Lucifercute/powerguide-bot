@@ -86,7 +86,7 @@ class NumbersTests(unittest.TestCase):
         self.assertIn('📎 Ваше фото с подписью «Цех»', handlers.slide_card(1, 'x', [], UserImage('b.jpg', 1, 1, 'Цех')))
         keyboard = handlers.slide_keyboard(2, True)
         labels = [b.text for row in keyboard.inline_keyboard for b in row]
-        self.assertEqual(labels, ['✏️ Исправить', '✖️ Удалить слайд', '🔄 Другое изображение', '🗑 Без изображения'])
+        self.assertEqual(labels, ['✏️ Заголовок', '✏️ Содержание', 'Тип ▾', '✖️ Удалить слайд', '🔄 Другое изображение', '🗑 Без изображения'])
         title = [b.text for row in handlers.slide_keyboard(1, False, deletable=False).inline_keyboard for b in row]
         self.assertNotIn('✖️ Удалить слайд', title)  # the title slide is not deleted
         photo_labels = [b.text for row in handlers.slide_keyboard(3, True, photo=True).inline_keyboard for b in row]

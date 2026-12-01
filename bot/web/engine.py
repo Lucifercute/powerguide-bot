@@ -9,8 +9,9 @@ from bot.web.storage import project, update_project
 
 
 class PresentationEngine:
-    def __init__(self, db, pipeline, bank, files_dir):
+    def __init__(self, db, pipeline, bank, files_dir, presets=None):
         self.db, self.pipeline, self.bank, self.files_dir = db, pipeline, bank, files_dir
+        self.presets = presets  # PresetStore: «без вопросов» picks a prepared style after the plan
 
     async def run(self, sid, action, progress):
         db, pipeline = self.db, self.pipeline
@@ -35,7 +36,12 @@ class PresentationEngine:
             if not slides or len(slides) > MAX_SLIDES or list(slides) != list(range(1, len(slides)+1)):
                 await db.delete_artifact(sid, PLAN.kind)
                 raise ValueError(f'План должен содержать от 1 до {MAX_SLIDES} последовательно пронумерованных слайдов')
-            await update_project(db, sid, stage='plan', waiting_for=None)
+            if (self.presets is not None and await presentation.is_autopilot(db, sid)
+                    and await presentation.autopilot_design(db, pipeline, self.presets, self.files_dir, sid)):
+                # «Без вопросов»: the worker queues the slides (in the chat — after showing the plan)
+                await update_project(db, sid, stage='generating', waiting_for=None)
+            else:
+                await update_project(db, sid, stage='plan', waiting_for=None)
         elif action in ('background', 'background_change'):
             await progress('Рисую фон для слайдов…')
             await presentation.draw_background(db, pipeline, self.files_dir, sid, change=action == 'background_change',

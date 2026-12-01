@@ -51,6 +51,8 @@ SEARCH_QUERIES_PROMPT = "02a_search_queries"
 PLAN_CHECK_PROMPT = "03-2_plan_check"  # run right after 03-1, inside the PLAN step
 PICTURES_PROMPT = "03-3_source_pictures"  # pictures from the source files placed on plan slides
 CHOOSE_PICTURES_PROMPT = "03-4_choose_pictures"  # which found pictures fit the topic (before the plan)
+CHOOSE_STYLE_PROMPT = "03-5_choose_style"  # «без вопросов»: the prepared style closest by colour and meaning
+AUTOPILOT = "autopilot"  # marker: «Сделать презентацию без вопросов» — the bot takes the steps' choices itself
 SOURCE_PICTURES = "source_pictures"  # artifact: JSON list of SourcePicture taken from the sources (candidates)
 # artifact: JSON {"for": what it was chosen for, "keys": [SourcePicture.key]}: the candidates chosen by meaning
 SOURCE_PICTURES_CHOSEN = "source_pictures_chosen"
@@ -373,6 +375,10 @@ class PictureChoice(BaseModel):
     pictures: list[str]  # ids, the most fitting first
 
 
+class StyleChoice(BaseModel):
+    style: int  # number of the prepared style
+
+
 def valid_placements(placements, slides, pictures) -> list[PicturePlacement]:
     """The model's placements the code accepts: a known slide and picture, one picture per slide,
     each picture once, at most MAX_PLACED_PICTURES."""
@@ -573,6 +579,27 @@ class Pipeline:
         kept = list(dict.fromkeys(i for i in chosen if i in ids))[:count]
         log.info("Pictures chosen by %s: %s of %d", model, kept, len(pictures))
         return kept
+
+    async def choose_style(self, about: str, styles: list[tuple[int, Path]], pictures: list[Path]) -> int:
+        """Prompt 03-5: the prepared style closest to the presentation by colour, then by meaning.
+        styles: (number, preview); pictures: the customer's ones, for their colours. Raises LLMError
+        or OSError (no prompt file); the caller then takes the first style."""
+        template = load_prompt(self.prompts_dir, CHOOSE_STYLE_PROMPT)
+        parts = [f"{template}\n\nО ЧЁМ ПРЕЗЕНТАЦИЯ\n\n{about}"]
+        if pictures:
+            parts.append("ИЗОБРАЖЕНИЯ ИЗ МАТЕРИАЛОВ ЗАКАЗЧИКА")
+            parts += [types.Part.from_bytes(data=_preview(path, 384), mime_type="image/jpeg") for path in pictures]
+        parts.append("ГОТОВЫЕ СТИЛИ")
+        for number, preview in styles:
+            parts += [f"Стиль {number}:", types.Part.from_bytes(data=_preview(preview, 512), mime_type="image/jpeg")]
+        text, model = await self.llm.generate(parts, config=types.GenerateContentConfig(
+            response_mime_type="application/json", response_schema=StyleChoice))
+        try:
+            number = StyleChoice.model_validate_json(text).style
+        except ValidationError as e:
+            raise LLMError(f"malformed style choice: {text[:200]}", quota_exceeded=False) from e
+        log.info("Style chosen by %s: %s of %s", model, number, [n for n, _ in styles])
+        return number
 
     async def fit_plan(self, plan: str) -> str:
         """A plan over MAX_SLIDES is shortened by the model once; if it still is too long (or the

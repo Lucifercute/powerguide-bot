@@ -15,6 +15,7 @@ from aiogram.filters import Command, CommandStart
 from aiogram.types import (
     BufferedInputFile,
     CallbackQuery,
+    CopyTextButton,
     FSInputFile,
     InlineKeyboardButton,
     InlineKeyboardMarkup,
@@ -28,6 +29,7 @@ from bot import chat_feed, presentation
 from bot.llm import Image, LLMError
 from bot.pipeline import (
     ASKED_QUESTIONS,
+    AUTOPILOT,
     BACKGROUND,
     ATTEMPT_EDIT,
     ATTEMPT_REDRAW,
@@ -70,6 +72,7 @@ from bot.plan import (
     PHOTO_TYPE,
     SLIDE_TYPES,
     SlideFormatError,
+    compose_slide,
     missing_data,
     parse_slide_edit,
     photo_numbers,
@@ -110,13 +113,14 @@ SOURCES_DONE = "sources_done"  # callback, and the artifact kind that marks the 
 MAX_SOURCE_FILES = 10
 MAX_SOURCE_FILE_BYTES = 20_000_000  # Telegram doesn't let bots download bigger files
 SURVEY_CONFIRM = "survey_confirm"  # also sessions.waiting_for while the summary waits for a button
+SURVEY_AUTOPILOT = "survey_autopilot"  # «Сделать презентацию без вопросов»: the brief confirmed, the rest goes by itself
 SURVEY_EDIT = "survey_edit"
 SURVEY_SHOW = "survey_show"
 SKIP_QUESTION_PREFIX = "skip_question:"  # + question key: «Пропустить / Не знаю» under a question
 EDIT_QUESTION_PREFIX = "edit_question:"  # + question key: re-ask this question from the summary
 USAGE_PREFIX = "usage:"  # + 0/1/2: a usage button (USAGE_CHOICES)
 VOLUME_PREFIX = "volume:"  # + 0/1: a volume button (VOLUME_CHOICES); + "pro": «Больше 6 — Pro-версия»
-BRIEF_TITLE = "Проверьте бриф на презентацию"
+BRIEF_TITLE = "Проверьте бриф на презентацию ⬇️"
 STYLE_REF_SKIP = "style_ref_skip"
 STYLE_PRESET_PREFIX = "style_preset:"  # + N: the «Стиль N» button
 WAIT_STYLE_REF = "style_ref"  # sessions.waiting_for while the bot waits for a reference image
@@ -146,10 +150,9 @@ plan_keyboard = InlineKeyboardMarkup(
 
 summary_keyboard = InlineKeyboardMarkup(
     inline_keyboard=[
-        [
-            InlineKeyboardButton(text="Всё верно", callback_data=SURVEY_CONFIRM),
-            InlineKeyboardButton(text="Исправить", callback_data=SURVEY_EDIT),
-        ]
+        [InlineKeyboardButton(text="Сделать презентацию без вопросов", callback_data=SURVEY_AUTOPILOT)],
+        [InlineKeyboardButton(text="Согласовывать ход работы", callback_data=SURVEY_CONFIRM)],
+        [InlineKeyboardButton(text="Исправить", callback_data=SURVEY_EDIT)],
     ]
 )
 
@@ -303,7 +306,15 @@ BG_CHOICE = "choice"  # both backgrounds shown, waiting for «Вариант 1»
 BG_ACCEPTED = "accepted"
 # The plan is shown slide by slide; under each slide its text can be edited and the user's own
 # picture added, one per slide. sessions.waiting_for is None while the plan just waits for buttons.
-SLIDE_EDIT_PREFIX = "slide_edit:"  # + N: «Исправить» under slide N; also waiting_for while its text is awaited
+SLIDE_EDIT_PREFIX = "slide_edit:"  # + N: the former «Исправить» (whole slide text); still served for old buttons
+SLIDE_TITLE_PREFIX = "slide_title:"  # + N: «Заголовок» under slide N; also waiting_for while the new title is awaited
+SLIDE_CONTENT_PREFIX = "slide_content:"  # + N: «Содержание»; also waiting_for while the new content is awaited
+SLIDE_TYPE_PREFIX = "slide_type:"  # + N: «Тип ▾» — the slide's buttons become the list of types
+SLIDE_SET_TYPE_PREFIX = "slide_set_type:"  # + N:i — type SLIDE_TYPES[i] for slide N
+SLIDE_TYPE_BACK_PREFIX = "slide_type_back:"  # + N: back from the list of types
+TEXT_EDIT_PREFIXES = (SLIDE_EDIT_PREFIX, SLIDE_TITLE_PREFIX, SLIDE_CONTENT_PREFIX)
+FIELD_NAMES = {SLIDE_TITLE_PREFIX: ("заголовок", "Заголовок"), SLIDE_CONTENT_PREFIX: ("содержание", "Содержание")}
+COPY_TEXT_MAX = 256  # Telegram's limit for a «copy» button
 WAIT_SLIDE_PHOTO_PREFIX = "slide_photo:"  # + N: waiting for the photo for slide N
 WAIT_CAPTION_PREFIX = "photo_caption:"  # + N: waiting for the caption of slide N's photo
 SLIDE_IMAGE_PREFIX = "slide_image:"  # + N: «Добавить изображение» / «Заменить» under slide N
@@ -317,7 +328,7 @@ SLIDE_IMAGES_DONE = "slide_images_done"  # artifact kind: the plan is accepted
 PLAN_MESSAGES = "plan_messages"  # artifact kind: JSON {slide number: id of its message}, to update them
 CAPTION_SKIP = "caption_skip"
 PLAN_INTRO = (
-    "Каждый слайд — отдельным сообщением. Под слайдом можно исправить его текст, поставить другое "
+    "Каждый слайд — отдельным сообщением. Под слайдом можно исправить заголовок, содержание и тип, поставить другое "
     "изображение или убрать его (одно на слайд, вставляется без изменений). "
     "Когда всё готово — «Принять план» в конце."
 )
@@ -445,7 +456,25 @@ async def ask_next_question(message: Message, db: Database, bank: QuestionBank, 
     number, q = current
     keyboard = volume_keyboard() if q.key == VOLUME_KEY else usage_keyboard(q) if q.key == USAGE_KEY else skip_keyboard(q)
     with chat_feed.group("question"):
-        await message.answer(f"<b>Вопрос {number}/{len(questions)}</b>\n{escape(q.text)}", reply_markup=keyboard)
+        await message.answer(question_text(number, len(questions), q), reply_markup=keyboard)
+
+
+def question_text(number: int, total: int, q: Question) -> str:
+    return f"<b>Вопрос {number}/{total}</b>\n{escape(q.text)}"
+
+
+async def show_answer(target: Message, db: Database, bank: QuestionBank, session_id: int,
+                      current: tuple[int, Question], answer: str) -> None:
+    """The answer as the bot saved it goes under the question itself; the question loses its buttons."""
+    ids = await chat_feed.batch_ids(target, "question")
+    if not ids:
+        return
+    total = len(asked_questions(bank.load(), await db.get_artifacts(session_id)))
+    shown = "пропущено" if answer == SKIPPED_ANSWER else answer
+    with suppress(TelegramBadRequest):
+        await target.bot.edit_message_text(
+            f"{question_text(current[0], total, current[1])}\n\n✓ Ответ: {escape(shown)}",
+            chat_id=target.chat.id, message_id=ids[-1], reply_markup=None)
 
 
 def brief_text(survey: Survey, answers: dict[str, str]) -> str:
@@ -456,7 +485,8 @@ def brief_text(survey: Survey, answers: dict[str, str]) -> str:
         answer = answers.get(q.key, SKIPPED_ANSWER).strip() or SKIPPED_ANSWER
         shown = "не указано" if answer == SKIPPED_ANSWER else answer
         lines.append(f"<b>{escape(q.label)}:</b> {escape(shown)}")
-    lines.append("Если всё верно — нажмите «Всё верно». Чтобы изменить пункт — «Исправить».")
+    lines.append("Если всё верно — выберите, как продолжить: «Сделать презентацию без вопросов» или "
+                 "«Согласовывать ход работы». Чтобы изменить пункт — «Исправить».")
     return "\n\n".join(lines)
 
 
@@ -800,7 +830,8 @@ async def choose_pictures(message: Message, db: Database, bank: QuestionBank, pi
 
 @_running.handle_cancellation
 async def run_pipeline(
-    message: Message, db: Database, bank: QuestionBank, pipeline: Pipeline, session_id: int
+    message: Message, db: Database, bank: QuestionBank, pipeline: Pipeline, session_id: int,
+    files_dir: Path | None = None, presets: PresetStore | None = None,
 ) -> None:
     """Run every pipeline step that has no saved result yet, in order, then show the plan.
 
@@ -808,8 +839,34 @@ async def run_pipeline(
     so after a failure the retry continues from the failed step instead of starting over.
     """
     await presentation.prepare_plan(db, bank, pipeline, session_id, chat_feed.reporter(message))
-
+    if files_dir is not None and presets is not None and await presentation.is_autopilot(db, session_id):
+        preset = await presentation.autopilot_design(db, pipeline, presets, files_dir, session_id)
+        if preset is not None:  # without prepared styles the steps are asked as usual
+            await show_autopilot(message, db, session_id, preset)
+            await continue_generation(message, db, pipeline, files_dir, session_id)
+            return
     await show_plan(message, db, session_id)
+
+
+async def show_autopilot(message: Message, db: Database, session_id: int, preset: Preset | None) -> None:
+    """«Без вопросов»: the plan and the chosen style, for information — no buttons; they stay in the
+    chat as the steps' results, the wait for the slides goes under them."""
+    plan = await db.get_artifact(session_id, PLAN.kind)
+    slides = plan_slides(plan)
+    images = await load_user_images(db, session_id)
+    numbers = await album_numbers(db, session_id)
+    async with chat_feed.fresh(message, "plan"):
+        await message.answer(f"<b>{escape(PLAN.title)}</b>")
+        if not slides:
+            for chunk in split_message(markdown_to_telegram(plan)):
+                await message.answer(chunk)
+        for number, text in slides.items():
+            await message.answer(slide_message(number, text, plan, images.get(number), numbers)[0])
+    await chat_feed.keep(message, "plan")
+    if preset is not None:
+        with chat_feed.group("styles", role=chat_feed.KEEP):
+            await message.answer_photo(FSInputFile(preset.preview),
+                                       caption=f"Стиль {preset.number} — подобран под ваши материалы.")
 
 
 def slide_keyboard(number: int, has_image: bool, photo: bool = False, deletable: bool = True) -> InlineKeyboardMarkup:
@@ -821,9 +878,13 @@ def slide_keyboard(number: int, has_image: bool, photo: bool = False, deletable:
             InlineKeyboardButton(text="🔄 Другое изображение", callback_data=f"{SLIDE_IMAGE_PREFIX}{number}"),
             InlineKeyboardButton(text="🗑 Убрать фото-слайд", callback_data=f"{PHOTO_SLIDE_REMOVE_PREFIX}{number}"),
         ]])
-    rows = [[InlineKeyboardButton(text="✏️ Исправить", callback_data=f"{SLIDE_EDIT_PREFIX}{number}")]]
+    rows = [[
+        InlineKeyboardButton(text="✏️ Заголовок", callback_data=f"{SLIDE_TITLE_PREFIX}{number}"),
+        InlineKeyboardButton(text="✏️ Содержание", callback_data=f"{SLIDE_CONTENT_PREFIX}{number}"),
+        InlineKeyboardButton(text="Тип ▾", callback_data=f"{SLIDE_TYPE_PREFIX}{number}"),
+    ]]
     if deletable:  # not the title slide
-        rows[0].append(InlineKeyboardButton(text="✖️ Удалить слайд", callback_data=f"{SLIDE_DELETE_PREFIX}{number}"))
+        rows.append([InlineKeyboardButton(text="✖️ Удалить слайд", callback_data=f"{SLIDE_DELETE_PREFIX}{number}")])
     if has_image:
         rows.append(
             [
@@ -967,6 +1028,37 @@ async def receive_slide_picture_number(message: Message, db: Database, session_i
         await update_slide_card(message, db, session_id, left)
     moved = f" (со слайда {left})" if left is not None else ""
     await message.answer(f"На слайде {number} — изображение {chosen[0]}{moved}.")
+
+
+async def receive_slide_field(message: Message, db: Database, session_id: int, number: int, prefix: str) -> None:
+    """The new title or content of slide N: only that field changes, the slide's message is redrawn
+    in place; the request and the user's text go. Empty text is refused, the slide stays."""
+    await chat_feed.note_user(message, "slide_prompt")
+    plan = await db.get_artifact(session_id, PLAN.kind)
+    old = plan_slides(plan).get(number)
+    if old is None:
+        await db.set_waiting_for(session_id, None)
+        await message.answer("Этого слайда уже нет в плане.")
+        return
+    fields = slide_fields(old)
+    value = message.text.strip()
+    title, content = (value, fields.content) if prefix == SLIDE_TITLE_PREFIX else (fields.title, value)
+    try:
+        text = compose_slide(title, fields.type, content, number)
+    except SlideFormatError as e:
+        name = FIELD_NAMES[prefix][1]
+        reason = f"{name} не может быть пустым." if not value else f"Не получилось сохранить слайд {number}: {e}"
+        with chat_feed.group("slide_prompt"):
+            await message.answer(f"{reason} Пришлите текст ещё раз или нажмите «Отмена».",
+                                 reply_markup=slide_cancel_keyboard)
+        return
+    await db.save_artifact(session_id, PLAN.kind, replace_slide(plan, number, text), model="user")
+    await db.set_waiting_for(session_id, None)
+    await update_slide_card(message, db, session_id, number)
+    if chat_feed.installed():  # the slide changed in place: the request and the answer go
+        await chat_feed.drop(message.bot, message.chat.id, "slide_prompt")
+    else:
+        await message.answer(f"Слайд {number} обновлён.")
 
 
 async def receive_slide_edit(message: Message, db: Database, session_id: int, number: int) -> None:
@@ -1213,7 +1305,8 @@ async def on_new_presentation(callback: CallbackQuery, db: Database, bank: Quest
 
 @router.callback_query(F.data == RETRY_STEP)
 async def on_retry_step(
-    callback: CallbackQuery, db: Database, bank: QuestionBank, pipeline: Pipeline, files_dir: Path
+    callback: CallbackQuery, db: Database, bank: QuestionBank, pipeline: Pipeline, files_dir: Path,
+    presets: PresetStore,
 ) -> None:
     await ack(callback)
     session_id = await db.get_active_session(callback.from_user.id)
@@ -1232,7 +1325,7 @@ async def on_retry_step(
     elif background_stage(artifacts, await db.get_waiting_for(session_id)) == BG_PENDING:
         await run_background_change(callback.message, db, pipeline, files_dir, session_id)
     elif STYLE_REF not in artifacts and await db.get_waiting_for(session_id) is None:
-        await run_pipeline(callback.message, db, bank, pipeline, session_id)
+        await run_pipeline(callback.message, db, bank, pipeline, session_id, files_dir, presets)
     else:
         await callback.message.answer("Повторять нечего — продолжайте с последнего сообщения бота.")
 
@@ -1246,20 +1339,23 @@ async def session_with_summary(callback: CallbackQuery, db: Database) -> int | N
     return session_id
 
 
-@router.callback_query(F.data == SURVEY_CONFIRM)
+@router.callback_query(F.data.in_({SURVEY_CONFIRM, SURVEY_AUTOPILOT}))
 async def on_survey_confirm(
-    callback: CallbackQuery, db: Database, bank: QuestionBank, pipeline: Pipeline
+    callback: CallbackQuery, db: Database, bank: QuestionBank, pipeline: Pipeline, files_dir: Path,
+    presets: PresetStore,
 ) -> None:
     await ack(callback)
     session_id = await session_with_summary(callback, db)
     if session_id is None:
         return
     await callback.message.edit_reply_markup(reply_markup=None)
+    if callback.data == SURVEY_AUTOPILOT:
+        await db.save_artifact(session_id, AUTOPILOT, "", model="user")
     await db.save_artifact(session_id, SURVEY_CONFIRMED, "", model="user")
     await db.set_waiting_for(session_id, None)
     await chat_feed.keep(callback.message, "brief")
     await chat_feed.sweep(callback.message)  # questions, short answers, the files step: the brief says it all
-    await run_pipeline(callback.message, db, bank, pipeline, session_id)
+    await run_pipeline(callback.message, db, bank, pipeline, session_id, files_dir, presets)
 
 
 @router.callback_query(F.data == SURVEY_EDIT)
@@ -1376,6 +1472,7 @@ async def on_skip_question(callback: CallbackQuery, db: Database, bank: Question
         return
     await callback.message.edit_reply_markup(reply_markup=None)
     await db.save_answer(session_id, key, current[1].text, SKIPPED_ANSWER)
+    await show_answer(callback.message, db, bank, session_id, current, SKIPPED_ANSWER)
     await ask_next_question(callback.message, db, bank, session_id)
 
 
@@ -1394,7 +1491,9 @@ async def on_usage(callback: CallbackQuery, db: Database, bank: QuestionBank) ->
     await callback.message.edit_reply_markup(reply_markup=None)
     choice = USAGE_CHOICES[int(value)]
     await db.save_answer(session_id, USAGE_KEY, current[1].text, choice)
-    await callback.message.answer(f"Использование: {choice}.")
+    await show_answer(callback.message, db, bank, session_id, current, choice)
+    if not chat_feed.installed():
+        await callback.message.answer(f"Использование: {choice}.")
     await ask_next_question(callback.message, db, bank, session_id)
 
 
@@ -1418,7 +1517,9 @@ async def on_volume(callback: CallbackQuery, db: Database, bank: QuestionBank) -
     await callback.message.edit_reply_markup(reply_markup=None)
     choice = VOLUME_CHOICES[int(value)]
     await db.save_answer(session_id, VOLUME_KEY, current[1].text, choice)
-    await callback.message.answer(f"Объём: {choice}.")
+    await show_answer(callback.message, db, bank, session_id, current, choice)
+    if not chat_feed.installed():
+        await callback.message.answer(f"Объём: {choice}.")
     await ask_next_question(callback.message, db, bank, session_id)
 
 
@@ -1496,6 +1597,81 @@ async def on_slide_edit(callback: CallbackQuery, db: Database) -> None:
         f"<pre>{escape(text)}</pre>",
         reply_markup=slide_cancel_keyboard,
     )
+
+
+@router.callback_query(F.data.startswith(SLIDE_TITLE_PREFIX) | F.data.startswith(SLIDE_CONTENT_PREFIX))
+async def on_slide_field(callback: CallbackQuery, db: Database) -> None:
+    """«Заголовок» / «Содержание»: the current text to copy, the new one is awaited."""
+    await ack(callback)
+    prefix = SLIDE_TITLE_PREFIX if callback.data.startswith(SLIDE_TITLE_PREFIX) else SLIDE_CONTENT_PREFIX
+    found = await plan_slide(callback, db, prefix)
+    if found is None:
+        return
+    session_id, number, text = found
+    fields = slide_fields(text)
+    current = fields.title if prefix == SLIDE_TITLE_PREFIX else fields.content
+    name = FIELD_NAMES[prefix][0]
+    await db.set_waiting_for(session_id, f"{prefix}{number}")
+    rows = []
+    request = f"Пришлите новый {name} слайда {number}."
+    if current and len(current) <= COPY_TEXT_MAX:
+        rows.append([InlineKeyboardButton(text="📋 Скопировать текущий",
+                                          copy_text=CopyTextButton(text=current))])
+    elif current:
+        request += f" Нажмите на текст ниже, чтобы скопировать его и исправить.\n\n<pre>{escape(current)}</pre>"
+    rows.append([InlineKeyboardButton(text="Отмена", callback_data=SLIDE_ACTION_CANCEL)])
+    async with chat_feed.fresh(callback.message, "slide_prompt"):
+        await callback.message.answer(request, reply_markup=InlineKeyboardMarkup(inline_keyboard=rows))
+
+
+@router.callback_query(F.data.startswith(SLIDE_TYPE_PREFIX))
+async def on_slide_type(callback: CallbackQuery, db: Database) -> None:
+    """«Тип ▾»: the slide's buttons become the list of types, the current one marked."""
+    await ack(callback)
+    found = await plan_slide(callback, db, SLIDE_TYPE_PREFIX)
+    if found is None:
+        return
+    _, number, text = found
+    current = slide_fields(text).type
+    buttons = [InlineKeyboardButton(text=("✓ " if kind == current else "") + kind,
+                                    callback_data=f"{SLIDE_SET_TYPE_PREFIX}{number}:{i}")
+               for i, kind in enumerate(SLIDE_TYPES)]
+    rows = [buttons[i:i + 2] for i in range(0, len(buttons), 2)]
+    rows.append([InlineKeyboardButton(text="← Назад", callback_data=f"{SLIDE_TYPE_BACK_PREFIX}{number}")])
+    with suppress(TelegramBadRequest):
+        await callback.message.edit_reply_markup(reply_markup=InlineKeyboardMarkup(inline_keyboard=rows))
+
+
+@router.callback_query(F.data.startswith(SLIDE_SET_TYPE_PREFIX))
+async def on_slide_set_type(callback: CallbackQuery, db: Database) -> None:
+    """A type from the list: the slide's message shows it, its buttons come back."""
+    await ack(callback)
+    session_id = await session_with_plan(callback, db)
+    if session_id is None:
+        return
+    number, index = (int(x) for x in callback.data.removeprefix(SLIDE_SET_TYPE_PREFIX).split(":"))
+    plan = await db.get_artifact(session_id, PLAN.kind)
+    text = plan_slides(plan).get(number)
+    if text is None or not 0 <= index < len(SLIDE_TYPES):
+        await callback.message.answer("Этого слайда уже нет в плане.")
+        return
+    fields = slide_fields(text)
+    try:
+        new = compose_slide(fields.title, SLIDE_TYPES[index], fields.content, number)
+    except SlideFormatError as e:  # a slide the model wrote without a title: the title first
+        await callback.message.answer(f"Не получилось сменить тип слайда {number}: {e} "
+                                      "Сначала исправьте заголовок или содержание.")
+        return
+    await db.save_artifact(session_id, PLAN.kind, replace_slide(plan, number, new), model="user")
+    await update_slide_card(callback.message, db, session_id, number)
+
+
+@router.callback_query(F.data.startswith(SLIDE_TYPE_BACK_PREFIX))
+async def on_slide_type_back(callback: CallbackQuery, db: Database) -> None:
+    await ack(callback)
+    session_id = await session_with_plan(callback, db)
+    if session_id is not None:
+        await update_slide_card(callback.message, db, session_id, int(callback.data.removeprefix(SLIDE_TYPE_BACK_PREFIX)))
 
 
 @router.callback_query(F.data.startswith(SLIDE_IMAGE_PREFIX))
@@ -1614,10 +1790,13 @@ async def on_slide_action_cancel(callback: CallbackQuery, db: Database) -> None:
     await ack(callback)
     session_id = await plan_session(db, callback.from_user.id)
     waiting_for = await db.get_waiting_for(session_id) if session_id is not None else None
-    if not (waiting_for and waiting_for.startswith((SLIDE_EDIT_PREFIX, WAIT_SLIDE_PHOTO_PREFIX))):
+    if not (waiting_for and waiting_for.startswith((*TEXT_EDIT_PREFIXES, WAIT_SLIDE_PHOTO_PREFIX))):
         await callback.message.answer("Эта кнопка уже неактуальна.")
         return
     await db.set_waiting_for(session_id, None)
+    if waiting_for.startswith(tuple(FIELD_NAMES)) and chat_feed.installed():
+        await chat_feed.drop(callback.bot, callback.message.chat.id, "slide_prompt")
+        return
     await callback.message.edit_reply_markup(reply_markup=None)
     await callback.message.answer(f"Отменено. {PLAN_REMINDER}")
 
@@ -1808,7 +1987,7 @@ async def on_photo(message: Message, db: Database, pipeline: Pipeline, files_dir
             "Пришлите подпись текстом или нажмите «Продолжить без подписи».", reply_markup=caption_keyboard
         )
         return
-    edit_for = waiting_number(waiting_for, SLIDE_EDIT_PREFIX)
+    edit_for = next((n for prefix in TEXT_EDIT_PREFIXES if (n := waiting_number(waiting_for, prefix)) is not None), None)
     if edit_for is not None:
         await message.answer(
             f"Сейчас я жду исправленный текст слайда {edit_for}. Чтобы добавить фото, нажмите «Отмена», "
@@ -1885,6 +2064,11 @@ async def on_answer(
     if edit_for is not None:
         await receive_slide_edit(message, db, session_id, edit_for)
         return
+    for prefix in FIELD_NAMES:
+        field_for = waiting_number(waiting_for, prefix)
+        if field_for is not None:
+            await receive_slide_field(message, db, session_id, field_for, prefix)
+            return
     if waiting_for == WAIT_STYLE_REF:
         if presets.load():
             text = "Выберите стиль кнопкой под картинкой выше, пришлите картинку-референс или нажмите «Пропустить»."
@@ -1978,7 +2162,7 @@ async def on_answer(
     stage = await survey_stage(db, survey, session_id)
     if stage == STAGE_DONE:
         # Answers confirmed but the pipeline hasn't finished (e.g. the model failed earlier).
-        await run_pipeline(message, db, bank, pipeline, session_id)
+        await run_pipeline(message, db, bank, pipeline, session_id, files_dir, presets)
         return
     current = await current_question(db, survey, session_id) if stage == STAGE_QUESTION else None
     if current is None:
@@ -2002,6 +2186,10 @@ async def on_answer(
             return
         answer = choice
     await db.save_answer(session_id, q.key, q.text, answer)
+    await show_answer(message, db, bank, session_id, current, answer)
+    if chat_feed.installed():  # the answer is under the question now
+        with suppress(TelegramBadRequest):
+            await message.delete()
     await ask_next_question(message, db, bank, session_id)
 
 

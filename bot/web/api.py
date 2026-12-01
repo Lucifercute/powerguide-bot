@@ -19,7 +19,7 @@ from pydantic import BaseModel, Field
 
 from bot.db import Database
 from bot.pipeline import (
-    DESCRIPTION, MAX_SLIDES, SOURCES_NOTE, SURVEY_CONFIRMED, PLAN, STYLE, STYLE_REF, STYLE_PRESET,
+    AUTOPILOT, DESCRIPTION, MAX_SLIDES, SOURCES_NOTE, SURVEY_CONFIRMED, PLAN, STYLE, STYLE_REF, STYLE_PRESET,
     BACKGROUND, BACKGROUND_ALT, BACKGROUND_ACCEPTED, BACKGROUND_CHOICE,
     BACKGROUND_ATTEMPT, BACKGROUND_COMMENT, RATIO_ANSWER_KEY, SKIPPED_ANSWER,
     user_image_kind, slide_kind, VOLUME_CHOICES, VOLUME_KEY, VOLUME_PRO, volume_choice,
@@ -77,6 +77,7 @@ class Command(BaseModel):
     source_comments: dict[int, Annotated[str, Field(max_length=2000)]] = Field(default_factory=dict, max_length=10)
     ratio: Literal['16:9', '4:3'] = '16:9'
     answers: dict[str, str] = Field(default_factory=dict, max_length=50)
+    autopilot: bool = False  # confirm_survey: «Сделать презентацию без вопросов»
     number: int = Field(default=1, ge=1, le=10)
     text: str = Field(default='', max_length=20000)
     # Slide form (edit_slide): field names are not editable, only their values.
@@ -440,6 +441,8 @@ def create_app(settings: WebSettings | None = None):
                     for q in questions:
                         answer = volume if q.key == VOLUME_KEY else usage if q.key == USAGE_KEY else body.answers.get(q.key,'').strip() or SKIPPED_ANSWER
                         await db.save_answer(sid, q.key, q.text, answer)
+                    if body.autopilot:
+                        await db.save_artifact(sid, AUTOPILOT, '', 'user')
                     await db.save_artifact(sid, SURVEY_CONFIRMED, '', 'user')
                     await queue('plan')
                 elif action == 'edit_slide' and stage == 'plan':

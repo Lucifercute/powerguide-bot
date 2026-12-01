@@ -496,3 +496,41 @@ async def remove_photo_slide(db, sid, number: int) -> None:
     if (image and before in moved and slide_fields(slides[before]).type != PHOTO_TYPE
             and await db.get_artifact(sid, user_image_kind(moved[before])) is None):
         await db.save_artifact(sid, user_image_kind(moved[before]), image, 'user')
+
+
+async def autopilot_design(db, pipeline, presets, files_dir, sid):
+    """«Сделать презентацию без вопросов»: after the plan the bot takes the choices itself — the plan
+    as it is, the prepared style closest to the materials by colour and meaning (the model picks
+    by the previews; it fails — the first style), its background, the editable mode when it is on.
+    Returns the preset, or None when there are no prepared styles (the steps are then asked)."""
+    from bot.pipeline import STYLE_PRESET, BACKGROUND_ACCEPTED
+    styles = presets.load()
+    if not styles:
+        return None
+    artifacts = await db.get_artifacts(sid)
+    preset = styles[0]
+    choose = getattr(pipeline, 'choose_style', None)  # absent in some test stand-ins
+    if choose and len(styles) > 1:
+        answers = [a for a in (await db.get_answers(sid)).values() if a and a.strip() and a != 'Не указано']
+        about = '\n'.join(filter(None, [(artifacts.get(DESCRIPTION) or '').strip(),
+                                        (artifacts.get(SOURCES_NOTE) or '').strip(), *answers]))
+        pictures = [Path(p.path) for p in pool(artifacts) if Path(p.path).is_file()][:4]
+        try:
+            number = await choose(about, [(s.number, s.preview) for s in styles], pictures)
+            preset = next((s for s in styles if s.number == number), preset)
+        except (LLMError, OSError) as e:
+            logging.getLogger(__name__).warning('Style not chosen by the model in session %s: %s', sid, e)
+    path = save_image(files_dir, sid, 'Фон', load_image(str(preset.background)))
+    await db.save_artifact(sid, 'slide_images_done', '', 'auto')
+    await db.save_artifact(sid, STYLE, preset.style, f'preset:{preset.number}')
+    await db.save_artifact(sid, BACKGROUND, str(path), f'preset:{preset.number}')
+    await db.save_artifact(sid, STYLE_REF, '', 'auto')
+    await db.save_artifact(sid, STYLE_PRESET, str(preset.number), 'auto')
+    await db.save_artifact(sid, 'generation_mode', 'editable' if getattr(pipeline, 'editable_enabled', False) else 'standard', 'auto')
+    await db.save_artifact(sid, BACKGROUND_ACCEPTED, '', 'auto')
+    return preset
+
+
+async def is_autopilot(db, sid) -> bool:
+    from bot.pipeline import AUTOPILOT
+    return await db.get_artifact(sid, AUTOPILOT) is not None

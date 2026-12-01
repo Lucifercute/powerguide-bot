@@ -357,7 +357,7 @@ function Survey({project,command,volume,usage,proMessage}: Props & {volume: {cho
     const choice = question.key === volumeKey ? {options: volume.choices} : question.key === usageKey ? {options: usage} : choices[question.key];
     return [question.key, choice ? normalizeSurveyChoice(question.key, raw, choice.options) : raw === 'Не указано' ? '' : raw];
   })));
-  const confirm = () => void command('confirm_survey', {answers});
+  const confirm = (autopilot: boolean) => void command('confirm_survey', {answers, autopilot});
   return <section className="card form-card">
     <span className="eyebrow">ШАГ 2 / БРИФ</span><h2>Проверьте бриф на презентацию</h2>
     <p>Мы собрали бриф из вашего описания и материалов. Дополните или исправьте его. Поля можно оставить пустыми — кроме объёма.</p>
@@ -395,7 +395,7 @@ function Survey({project,command,volume,usage,proMessage}: Props & {volume: {cho
         {choice && !value && raw && raw.toLowerCase() !== 'не указано' && <p className="hint survey-previous-answer">Ранее найденный ответ: {raw}</p>}
       </div>;
     })}</div>
-    <div className="form-actions"><button className="primary" disabled={!answers[volumeKey]} title={answers[volumeKey] ? undefined : 'Выберите объём'} onClick={confirm}>Всё верно — подготовить план →</button></div>
+    <div className="form-actions"><button className="secondary" disabled={!answers[volumeKey]} title={answers[volumeKey] ? undefined : 'Выберите объём'} onClick={() => confirm(false)}>Согласовывать ход работы</button><button className="primary" disabled={!answers[volumeKey]} title={answers[volumeKey] ? undefined : 'Выберите объём'} onClick={() => confirm(true)}>Сделать презентацию без вопросов →</button></div>
   </section>;
 }
 type SlideDraft = { title: string; type: string; content: string };

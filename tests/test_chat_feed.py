@@ -13,7 +13,7 @@ from types import SimpleNamespace
 from aiogram import Bot
 from aiogram.client.session.base import BaseSession
 from aiogram.methods import (
-    CopyMessage, CopyMessages, DeleteMessages, EditMessageReplyMarkup, EditMessageText, SendMediaGroup,
+    CopyMessage, CopyMessages, DeleteMessage, DeleteMessages, EditMessageReplyMarkup, EditMessageText, SendMediaGroup,
     SendMessage, SendPhoto,
 )
 from aiogram.types import Chat, InlineKeyboardButton, InlineKeyboardMarkup, Message, MessageId
@@ -66,6 +66,9 @@ class FakeSession(BaseSession):
             return True
         if isinstance(method, EditMessageText):
             self.chat[method.message_id] = [method.text, buttons]
+            return True
+        if isinstance(method, DeleteMessage):
+            self.chat.pop(method.message_id, None)
             return True
         if isinstance(method, DeleteMessages):
             for n in method.message_ids:

@@ -41,12 +41,28 @@ class Worker:
                 await h.ask_next_question(message, db, self.bank, sid)
             elif p['stage'] == 'plan':
                 await h.show_plan(message, db, sid)
+            elif p['stage'] == 'generating' and await self.autopilot_next(db, sid):
+                # «Без вопросов»: the plan and the style for information, then the wait for the slides
+                from bot import chat_feed
+                from bot.presets import PresetStore
+                from bot.pipeline import STYLE_PRESET
+                preset = PresetStore(self.settings.presets_dir).get(int(a.get(STYLE_PRESET) or 0))
+                await h.show_autopilot(message, db, sid, preset)
+                await chat_feed.start_wait(self.bot, p['user_id'], db, sid, 'generate')
             elif p['stage'] == 'background':
                 from bot.pipeline import BACKGROUND_ALT, BACKGROUND_ATTEMPT
                 if BACKGROUND_ALT in a:
                     await h.show_background_choice(message, *h.background_pair(a), a[BACKGROUND_ATTEMPT])
                 else:
                     await h.show_background_offer(message, a)
+
+    async def autopilot_next(self, db, sid) -> bool:
+        """«Без вопросов»: the plan is done and the style chosen, the slides are not queued yet."""
+        from bot import presentation
+        p = await project(db, sid)
+        return bool(p and p['status'] == 'in_progress' and p['stage'] == 'generating'
+                    and await presentation.is_autopilot(db, sid)
+                    and not await row(db, "SELECT id FROM presentation_jobs WHERE session_id=? AND action='generate'", (sid,)))
 
     async def _send_results(self, db, sid, message, a):
         from aiogram.types import FSInputFile
@@ -92,12 +108,17 @@ class Worker:
             if job['action'] == 'deliver':
                 await self.deliver(db, sid)
             else:
-                await PresentationEngine(db, self.pipeline, self.bank, self.settings.files_dir).run(sid, job['action'], progress)
+                from bot.presets import PresetStore
+                await PresentationEngine(db, self.pipeline, self.bank, self.settings.files_dir,
+                                         PresetStore(self.settings.presets_dir)).run(sid, job['action'], progress)
             async with db.transaction():
                 await db.conn.execute("UPDATE presentation_jobs SET status='succeeded',progress='Готово',updated_at=datetime('now') WHERE id=? AND status='running'", (jid,))
                 p = await project(db, sid)
+                autopilot = await self.autopilot_next(db, sid)  # «без вопросов»: the slides go next by themselves
                 if p and job['action'] != 'deliver' and (p['origin'] == 'chat' or p['status'] == 'completed'):
                     await enqueue(db, sid, 'deliver', self.settings.daily_limit)
+                elif autopilot and (job['action'] == 'deliver' or p['origin'] != 'chat'):
+                    await enqueue(db, sid, 'generate', self.settings.daily_limit)
         except asyncio.CancelledError:
             await db.conn.execute("UPDATE presentation_jobs SET status='interrupted',progress='Прервано. Нажмите «Продолжить»',updated_at=datetime('now') WHERE id=? AND status='running'", (jid,))
             await db.commit()

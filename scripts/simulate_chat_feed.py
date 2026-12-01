@@ -2,7 +2,8 @@
 
 No Telegram, no models: the fake session of tests/test_chat_feed.py keeps the chat in memory.
 Prints the chat after every step and writes it as JSON (argument: output path).
-Run: .venv/Scripts/python.exe scripts/simulate_chat_feed.py out.json
+Run: .venv/Scripts/python.exe scripts/simulate_chat_feed.py out.json [--autopilot]
+--autopilot: «Сделать презентацию без вопросов» under the brief (two prepared styles, the model stand-in picks 2).
 """
 from pathlib import Path
 import asyncio
@@ -21,7 +22,7 @@ sys.path.insert(0, str(ROOT / 'tests'))
 os.chdir(ROOT)
 
 
-async def main(out: Path) -> None:
+async def main(out: Path, autopilot: bool = False) -> None:
     from aiogram import Bot, Dispatcher
     from aiogram.client.default import DefaultBotProperties
     from aiogram.enums import ParseMode
@@ -68,6 +69,14 @@ async def main(out: Path) -> None:
         pipeline.editable_service.generate = AsyncMock(side_effect=generate)
         pipeline.editable_enabled = True
 
+        if autopilot:
+            for n, color in ((1, 'white'), (2, 'navy')):
+                folder = root / 'presets' / str(n)
+                folder.mkdir(parents=True)
+                PILImage.new('RGB', (64, 36), color).save(folder / 'preview.jpg')
+                PILImage.new('RGB', (64, 36), color).save(folder / 'background.png')
+                (folder / 'style.md').write_text(f'стиль {n}', encoding='utf-8')
+            pipeline.choose_style = AsyncMock(return_value=2)
         db = Database(root / 'bot.db')
         await db.connect()
         session = Session()
@@ -133,10 +142,28 @@ async def main(out: Path) -> None:
             else:
                 await say('Ответ на вопрос')
         step('Бриф показан')
+        if autopilot:
+            await press('survey_autopilot')
+            step('«Сделать презентацию без вопросов» → файлы')
+            out.write_text(json.dumps(steps, ensure_ascii=False, indent=1), encoding='utf-8')
+            await db.close()
+            await bot.session.close()
+            return
         await press('survey_confirm')
         step('Бриф подтверждён → план')
         await say('а можно побыстрее?')
         step('Текст во время плана (напоминание)')
+        await press('slide_title:2')
+        step('«Заголовок» под слайдом 2')
+        await say('Новый заголовок слайда 2')
+        step('Заголовок прислан → слайд 2 исправлен на месте')
+        await press('slide_type:2')
+        step('«Тип ▾» → список типов')
+        await press('slide_set_type:2:3')
+        step('Выбран тип «диаграмма»')
+        await press('slide_content:1')
+        await press('slide_action_cancel')
+        step('«Содержание», затем «Отмена»')
         await press('plan_accept')
         step('План принят → стиль')
         await press('style_ref_skip')
@@ -152,4 +179,5 @@ async def main(out: Path) -> None:
 
 
 if __name__ == '__main__':
-    asyncio.run(main(Path(sys.argv[1]) if len(sys.argv) > 1 else Path('chat_feed_simulation.json')))
+    args = [a for a in sys.argv[1:] if a != '--autopilot']
+    asyncio.run(main(Path(args[0]) if args else Path('chat_feed_simulation.json'), '--autopilot' in sys.argv))
