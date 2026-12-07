@@ -3,6 +3,8 @@ import { createRoot } from 'react-dom/client';
 import { api, ApiError, statusLabel, type Project, type Summary, type Config, type Me, type Preset, type Picture } from './api';
 import { bindBack, initData, inTelegram, openTelegramChat, setupPlatform, telegramDownload } from './platform';
 import './style.css';
+import brandIcon from './assets/pg-ai-service-v2-dark.svg';
+import brandIconLight from './assets/pg-ai-service-v2-light.svg';
 
 const stepNames = ['Материалы', 'Бриф', 'План', 'Дизайн', 'Результат'];
 const stepIndex: Record<string, number> = { sources: 0, survey: 1, plan: 2, style: 3, background: 3, mode: 3, generating: 4, complete: 4 };
@@ -134,31 +136,31 @@ function App() {
   const active = projects.find(p => p.status === 'in_progress');
   return <div className="app-shell">
     <aside className="sidebar">
-      <button className="brand" onClick={home}><span className="brand-icon">P<span>↗</span></span><span>PowerGuide<small>ПРЕЗЕНТАЦИИ С ИИ</small></span></button>
-      <div className="side-content"><span className="eyebrow">ВАШЕ РАБОЧЕЕ ПРОСТРАНСТВО</span>
-        <h2>От мысли<br/>к убедительным<br/>слайдам.</h2><p>Соберите материалы,<br/>согласуйте план —<br/>остальное подготовит ИИ.</p>
+      <button className="brand" onClick={home}><img className="brand-logo" src={brandIcon} alt=""/><span className="brand-text"><b>Презентац<span className="ii">ИИ</span>я</b><small className="brand-by">технология PowerGuide</small><small className="brand-tag">презентации с ИИ</small></span></button>
+      <div className="side-content"><span className="eyebrow">РАБОЧЕЕ ПРОСТРАНСТВО</span>
+        <h2>От замысла<br/>к убедительным<br/>слайдам.</h2><p>Соберите материалы,<br/>согласуйте план —<br/>остальное сделает ИИ.</p>
         <div className="side-deck" aria-hidden="true"><div className="deck-back"/><div className="deck-front"><span>POWERGUIDE</span><strong>Идеи, которые<br/>видно.</strong><div className="deck-circle"/><div className="deck-lines"/></div></div>
       </div>
       <div className="pilot"><span className="dot"/> Закрытый пилот <span className="version">v0.1</span></div>
     </aside>
     <main>
-      <header className="topbar"><div><span className="mobile-brand">PowerGuide</span><span className="desktop-breadcrumb">Рабочее пространство <span>/</span> {project ? 'Презентация' : 'Мои презентации'}</span></div>
+      <header className="topbar"><div><span className="mobile-brand"><img className="brand-logo logo-light" src={brandIconLight} alt=""/><img className="brand-logo logo-dark" src={brandIcon} alt=""/><span><b>Презентац<span className="ii">ИИ</span>я</b><small>технология PowerGuide</small></span></span><span className="desktop-breadcrumb">Рабочее пространство <span>/</span> {project ? 'Презентация' : 'Мои презентации'}</span></div>
         {me && <div className="account"><span className="avatar">{me.is_dev ? 'Л' : me.is_guest ? 'Т' : 'П'}</span><span>{me.is_dev ? 'Локальный просмотр' : me.is_guest ? me.name || 'Тестовый аккаунт' : 'Участник пилота'}<small>{me.used_today} из {me.daily_limit} запусков сегодня</small></span></div>}
       </header>
       <div className="content">
         {error && <div className="alert error" role="alert">{error}<button aria-label="Закрыть сообщение" onClick={() => setError('')}>×</button></div>}
         {loading ? <div className="empty"><span className="spinner"/><h2>Открываем PowerGuide…</h2></div> : !me ?
-          <section className="welcome"><span className="eyebrow">ВАША СЛЕДУЮЩАЯ ПРЕЗЕНТАЦИЯ</span><h1>Начните с идеи.</h1><p className="lead">Превратим описание и материалы в готовую презентацию — шаг за шагом, с вашим участием.</p>
+          <section className="welcome"><span className="eyebrow">ВАША ПРЕЗЕНТАЦИЯ</span><h1>Начните с идеи.</h1><p className="lead">Превратим описание и материалы в готовую презентацию — шаг за шагом.</p>
             <div className="card login"><h2>Добро пожаловать</h2><p>Откройте персональную ссылку-приглашение или запустите приложение из Telegram-бота.</p>
               {config?.dev_login && <button className="primary" disabled={working} onClick={() => void execute(async () => {
                 await api('/auth/dev', { method: 'POST' }); await refreshList(); setPresets(await api<Preset[]>('/presets'));
               })}>Открыть локальную версию <span>↗</span></button>}
             </div>
           </section> : !project ? <>
-          <section className="page-heading"><div><span className="eyebrow">ИДЕЯ → ПЛАН → СЛАЙДЫ</span><h1>Мои презентации</h1><p>Здесь начинается ваша следующая история.</p></div><button className="primary" disabled={working} onClick={() => void create()}>＋ Новая презентация</button></section>
+          <section className="page-heading"><div><span className="eyebrow">ИДЕЯ → ПЛАН → СЛАЙДЫ</span><h1>Мои презентации</h1></div><button className="primary" disabled={working} onClick={() => void create()}>＋ Новая презентация</button></section>
           {active && <button className="active-banner" onClick={() => void open(active.id)}><span className="active-symbol">◷</span><span><small>ПРОДОЛЖИТЬ РАБОТУ</small><strong>{active.title}</strong></span><span>Открыть →</span></button>}
           <div className="section-label"><h2>Все презентации</h2><span>{projects.length}</span></div>
-          {!projects.length ? <section className="card empty"><div className="empty-icon">▤</div><h2>Пока чистый лист</h2><p>Расскажите, что хотите донести до аудитории.<br/>Поможем собрать это в презентацию.</p><button className="secondary" onClick={() => void create()}>Создать первую презентацию →</button><div className="feature-row"><span>До 10 слайдов</span><span>Ваши материалы</span><span>Редактируемый PowerPoint</span></div></section> :
+          {!projects.length ? <section className="card empty"><div className="empty-icon">▤</div><h2>Пока тут пусто</h2><p>Расскажите, что хотите донести до аудитории.<br/>Мы сделаем из этого PowerPoint-презентацию.</p><div className="feature-row"><span>До 6 слайдов</span><span>Редактируемый PowerPoint</span></div></section> :
             <div className="project-grid">{projects.map(p => <button className="card project-card" key={p.id} onClick={() => void open(p.id)}>
               <div className={'project-cover cover-'+p.status}><span>POWERGUIDE</span><strong>{p.title}</strong><span className="cover-arrow">↗</span></div>
               <div className="project-info"><span className={'badge '+p.status}>{statusLabel(p.status)}</span><small>{new Date(p.created_at.replace(' ', 'T')+'Z').toLocaleDateString('ru-RU')}</small></div><h3>{p.title}</h3><p>{p.origin === 'chat' ? 'Создана в чате' : 'Создана в приложении'} <span>→</span></p>
@@ -178,22 +180,19 @@ function App() {
                 {project.stage === 'sources' && <Sources key={project.id} project={project} command={command} upload={upload}/>}
                 {project.stage === 'survey' && <Survey key={project.id+':survey'} project={project} command={command} volume={{choices: config?.volume_choices ?? VOLUME_CHOICES, pro: config?.volume_pro ?? 'Больше 6 — Pro-версия'}} usage={config?.usage_choices ?? USAGE_CHOICES} proMessage={config?.pro_message ?? PRO_MESSAGE}/>}
                 {project.stage === 'plan' && <Plan project={project} command={command} upload={upload} slideTypes={config?.slide_types ?? []} limits={{slides: config?.max_slides ?? 6, photos: config?.max_photo_slides ?? 2, photoMin: config?.photo_min ?? [1280, 720]}} proMessage={config?.pro_message ?? PRO_MESSAGE}/>}
-                {project.stage === 'style' && <section className="card form-card"><span className="eyebrow">ШАГ 4 / ДИЗАЙН</span><h2>Выберите настроение</h2><p>{project.standard_only ? 'Выберите готовый стиль — он задаст оформление всех слайдов.' : 'Готовый стиль задаст оформление всех слайдов. Или загрузите свой референс.'}</p>
+                {project.stage === 'style' && <section className="card form-card"><span className="eyebrow">ШАГ 4 / ДИЗАЙН</span><h2>Выберите оформление</h2><p>{project.standard_only ? 'Выберите готовый стиль — он задаст оформление всех слайдов.' : 'Загрузите свой референс или используйте готовый стиль.'}</p>
                   <div className="preset-grid">{presets.map(p => <button key={p.number} className="preset" onClick={() => void command('select_style',{preset:p.number})}><img src={p.preview} alt={`Пример оформления стиля ${p.number}`}/><span>Стиль {p.number} →</span></button>)}</div>
                   {!project.standard_only && <><label className="upload-box">＋ Загрузить референс <small>Картинка (JPG, PNG, WebP) до 10 МБ или файл PDF / PowerPoint (.pptx) до 20 МБ</small><input type="file" accept="image/jpeg,image/png,image/webp,application/pdf,.pdf,.pptx,application/vnd.openxmlformats-officedocument.presentationml.presentation" onChange={e => { void upload('reference',e.currentTarget.files); e.currentTarget.value=''; }}/></label>
                   {project.reference && (project.reference_kind === 'image' ? <img className="reference" src={project.reference} alt="Ваш референс"/> : <p className="hint">Ваш референс: {project.reference_name || 'файл'}</p>)}
                   <div className="form-actions"><button className="primary" onClick={() => void command('select_style')}>{project.reference ? 'Создать фон по референсу' : 'Подобрать дизайн автоматически'} →</button></div></>}
                 </section>}
                 {project.stage === 'background' && <Background project={project} command={command} proMessage={config?.pro_message ?? PRO_MESSAGE}/>}
-                {project.stage === 'mode' && <section className="card form-card"><span className="eyebrow">ВСЁ ГОТОВО К ГЕНЕРАЦИИ</span><h2>В каком формате создадим?</h2><p>План согласован, оформление выбрано. Осталось подготовить слайды.</p><div className="mode-grid">
-                  {config?.modes.includes('standard') && <div className="mode-card"><span className="mode-icon">▧</span><h3>Стандартная презентация</h3><p>Слайды-изображения и PDF с художественным оформлением. Дополнительно — простой PPTX для правки текста.</p><button className="primary" onClick={() => void command('generate',{mode:'standard'})}>Создать презентацию →</button></div>}
-                  {config?.modes.includes('editable') && <div className="mode-card"><span className="badge experimental">Экспериментальный</span><h3>Редактируемый PowerPoint</h3><p>Текст, фигуры и схемы можно менять в PowerPoint. Фон и иллюстрации остаются изображениями. В комплекте HTML.</p><button className="secondary" onClick={() => void command('generate',{mode:'editable'})}>Создать редактируемую →</button></div>}
-                </div><p className="hint">Новые презентации расходуют доступные запуски. Повтор незавершённого этапа использует сохранённый прогресс.</p></section>}
-                {project.stage === 'complete' && <section className="card form-card"><span className="eyebrow success-text">ГОТОВО К ВАШИМ ПРАВКАМ И ПОКАЗУ</span><h2>Ваша презентация готова</h2><p>Скачайте результат или просмотрите слайды ниже.</p><Downloads project={project}/>
+                {project.stage === 'mode' && <section className="card form-card"><div className="form-actions"><button className="primary" onClick={() => void command('generate',{mode: config?.modes.includes('editable') ? 'editable' : 'standard'})}>Создать презентацию →</button></div></section>}
+                {project.stage === 'complete' && <section className="card form-card"><h2>Ваша презентация готова</h2><p>Скачайте результат, слайды показаны ниже.</p><Downloads project={project}/>
                   {!!project.previews.length && <div className="slide-previews">{project.previews.map(s => <figure key={s.number}><img src={s.url} alt={`Слайд ${s.number}`} loading="lazy"/><figcaption>Слайд {s.number}</figcaption></figure>)}</div>}
                   {project.text_report && <details><summary>Результат проверки текста</summary><p className="pre-wrap">{project.text_report.replace(/<[^>]*>/g,'')}</p></details>}
                 </section>}
-                {project.stage === 'cancelled' && <section className="card empty"><h2>Презентация отменена</h2><p>Можно начать новую с другой идеей.</p><button className="primary" onClick={() => void create()}>Новая презентация</button></section>}
+                {project.stage === 'cancelled' && <section className="card empty"><h2>Презентация отменена</h2><p>Но можно сделать новую.</p><button className="primary" onClick={() => void create()}>Новая презентация</button></section>}
               </>}
             </fieldset>
             <div className="project-tools">{project.status === 'in_progress' && project.origin === 'miniapp' && <button className="text-button" disabled={working} onClick={() => setConfirmation('cancel')}>Отменить презентацию</button>}<button className="text-button danger" disabled={working} onClick={() => setConfirmation('delete')}>Удалить проект и файлы</button></div>
@@ -202,7 +201,7 @@ function App() {
       </div>
     </main>
     {working && <div className="working" role="status"><span className="spinner"/> Сохраняем…</div>}
-    {confirmation && <div className="modal-overlay"><section className="card modal" role="dialog" aria-modal="true" aria-labelledby="modal-title"><h2 id="modal-title">{confirmation === 'replace' ? 'Начать новую презентацию?' : confirmation === 'delete' ? 'Удалить презентацию?' : 'Остановить работу?'}</h2><p>{confirmation === 'replace' ? 'Текущая незавершённая презентация будет отменена. Её генерация остановится.' : confirmation === 'delete' ? 'Проект, исходные материалы и готовые файлы будут удалены. Это действие нельзя отменить.' : 'Дальнейшая генерация остановится. Уже отправленный запрос к модели может быть обработан провайдером.'}</p><div className="form-actions"><button className="secondary" onClick={() => setConfirmation(null)}>Назад</button><button className="primary" onClick={() => void confirm()}>{confirmation === 'delete' ? 'Удалить' : confirmation === 'replace' ? 'Создать новую' : 'Остановить'}</button></div></section></div>}
+    {confirmation && <div className="modal-overlay"><section className="card modal" role="dialog" aria-modal="true" aria-labelledby="modal-title"><h2 id="modal-title">{confirmation === 'replace' ? 'Начать новую презентацию?' : confirmation === 'delete' ? 'Удалить презентацию?' : 'Остановить работу?'}</h2><p>{confirmation === 'replace' ? 'Текущая незавершённая презентация будет отменена. Её генерация остановится.' : confirmation === 'delete' ? 'Проект, исходные материалы и готовые файлы будут удалены. Это действие нельзя отменить.' : 'Работа над презентацией будет прервана, продолжить её будет нельзя.'}</p><div className="form-actions"><button className="secondary" onClick={() => setConfirmation(null)}>Назад</button><button className="primary" onClick={() => void confirm()}>{confirmation === 'delete' ? 'Удалить' : confirmation === 'replace' ? 'Создать новую' : 'Остановить'}</button></div></section></div>}
   </div>;
 }
 
@@ -239,13 +238,13 @@ function Sources({project,command,upload}: Props & Upload) {
       aria-label={`Удалить файл ${file.position} — ${file.name}`}
       onClick={() => void removeSource(file.position)}>Удалить</button>
   );
-  return <section className="card form-card"><span className="eyebrow">ШАГ 1 / ИСХОДНЫЕ МАТЕРИАЛЫ</span><h2>О чём расскажем?</h2><p>Опишите идею своими словами. Можно без готового плана — разберёмся вместе.</p>
+  return <section className="card form-card"><span className="eyebrow">ШАГ 1 / ИСХОДНЫЕ МАТЕРИАЛЫ</span><h2>О чём презентация?</h2><p>Изложите идею презентации так, как вам удобно. Например, без готового плана — разберёмся.</p>
     <label>Описание презентации <span className="required">*</span><textarea value={description} maxLength={20000} onChange={e=>setDescription(e.target.value)} placeholder="Например: презентация новой услуги для руководителей малого бизнеса. Нужно объяснить пользу и пригласить на консультацию…" rows={5}/></label>
     <label>Формат слайдов<select value={ratio} onChange={e=>setRatio(e.target.value)}><option value="16:9">16:9 — широкоформатный</option><option value="4:3">4:3 — классический</option></select></label>
-    <label className="upload-box">＋ Добавить исходные файлы<small>PDF, Word, Excel, PowerPoint, TXT, CSV и изображения<br/>До 10 файлов, каждый до 20 МБ</small><input type="file" multiple accept=".pdf,.doc,.docx,.ppt,.pptx,.xlsx,.txt,.csv,.jpg,.jpeg,.png,.webp" onChange={e=>{void upload('source',e.currentTarget.files);e.currentTarget.value='';}}/></label>
+    <label className="upload-box">＋ Добавить исходные данные<small>PDF, Word, Excel, PowerPoint, TXT, CSV, изображения<br/>До 10 файлов, каждый до 20 МБ</small><input type="file" multiple accept=".pdf,.doc,.docx,.ppt,.pptx,.xlsx,.txt,.csv,.jpg,.jpeg,.png,.webp" onChange={e=>{void upload('source',e.currentTarget.files);e.currentTarget.value='';}}/></label>
     {!!project.sources.length && (confirmed ? (
       <table className="source-comments" aria-label="Комментарии к исходным файлам">
-        <caption>Укажите, что использовать из каждого файла. Комментарии необязательны.</caption>
+        <caption>Если нужно — укажите, что использовать из каждого файла.</caption>
         <colgroup><col className="source-name-column"/><col/></colgroup>
         <thead><tr><th scope="col">Файл</th><th scope="col">Комментарий</th></tr></thead>
         <tbody>{project.sources.map(file => (
@@ -265,20 +264,20 @@ function Sources({project,command,upload}: Props & Upload) {
       </div>
     ))}
     <p className="hint">Ссылки на документы пока не читаются. Прикрепите сами файлы.</p>
-    <Pictures project={project} command={command} upload={upload}/>
+    <Pictures project={project} command={command} upload={upload} confirmed={!project.sources.length || confirmed}/>
     <div className="form-actions"><button className="secondary" disabled={!description.trim()} onClick={()=>void command('save_sources',values)}>Сохранить черновик</button><button className="primary" disabled={analyzeDisabled} onClick={()=>void command('analyze',values)}>Изучить материалы →</button></div>
   </section>;
 }
 // Step 1: the user's own pictures; the ones found in the files are only counted here. Up to 6
 // that fit the topic are chosen by the model on «Изучить материалы»; in the plan the user may
 // put any found picture on a slide instead.
-function Pictures({project,command,upload}: Props & Upload) {
+function Pictures({project,command,upload,confirmed}: Props & Upload & {confirmed: boolean}) {
   const found = project.pictures.filter(p => !p.own);
   const own = project.pictures.filter(p => p.own);
   const total = found.length + project.pictures_hidden.over - project.pictures.filter(p => !p.own && !p.use).length;
   return <section className="pictures" aria-labelledby="pictures-title">
     <div className="section-sub"><h3 id="pictures-title">Изображения для слайдов</h3></div>
-    {found.length ? <p className="hint">В материалах найдено изображений: {Math.max(total, found.length)}. Подходящие по теме (до 6) подберём, когда нажмёте «Изучить материалы». Куда какое — предложим в плане, там можно поменять.</p>
+    {!confirmed ? null : found.length ? <p className="hint">В материалах найдено изображений: {Math.max(total, found.length)}. Подходящие по теме (до 6) подберём, когда нажмёте «Изучить материалы». Куда какое — предложим в плане, там можно поменять.</p>
       : !!project.sources.length && <p className="hint">В материалах не нашлось изображений, подходящих для слайдов.</p>}
     {!!own.length && <div className="pool">{own.map(p => <figure key={p.key} className="tile">
       <img src={p.url} alt={p.source} loading="lazy"/>
@@ -359,7 +358,7 @@ function Survey({project,command,volume,usage,proMessage}: Props & {volume: {cho
   const confirm = (autopilot: boolean) => void command('confirm_survey', {answers, autopilot});
   return <section className="card form-card">
     <span className="eyebrow">ШАГ 2 / БРИФ</span><h2>Проверьте бриф на презентацию</h2>
-    <p>Мы собрали бриф из вашего описания и материалов. Дополните или исправьте его. Поля можно оставить пустыми — кроме объёма.</p>
+    <p>Дополните или исправьте его. Если нет идей — поля можно оставить пустыми. Укажите только число слайдов в презентации.</p>
     <div className="survey-grid">{project.questions.map(question => {
       const choice = choices[question.key];
       const value = answers[question.key] || '';
@@ -370,7 +369,7 @@ function Survey({project,command,volume,usage,proMessage}: Props & {volume: {cho
         <div className="opts" role="group" aria-label={question.text}>
           {usage.map(option => <button type="button" key={option} className={'chip' + (value === option ? ' on' : '')} aria-pressed={value === option} onClick={() => change(value === option ? '' : option)}>{option}</button>)}
         </div>
-        <p className="hint">Для рассылки слайды получат второй, мелкий уровень текста — детали для чтения на компьютере. Не выбрано — как для выступления.</p>
+        <p className="hint">В презентации для рассылки слайды получат дополнительные пояснения, необходимые для понимания слайдов без участия спикера.</p>
         {!value && raw && raw.toLowerCase() !== 'не указано' && <p className="hint survey-previous-answer">Ранее найденный ответ: {raw}</p>}
       </div>;
       if (question.key === volumeKey) return <div key={question.key}>
@@ -620,9 +619,9 @@ function Background({project,command,proMessage}: Props & {proMessage: string}) 
   const [comment,setComment] = useState('');
   const [pro,setPro] = useState(false);
   const changed = project.backgrounds.length > 1;
-  return <section className="card form-card"><span className="eyebrow">ШАГ 4 / СОГЛАСОВАНИЕ ФОНА</span><h2>Основа для ваших слайдов</h2><p>Фон для ваших слайдов. Содержание появится на нём на следующем этапе.</p><div className="background-grid">{project.backgrounds.map(bg=><div key={bg.choice}><img src={bg.url} alt={`Вариант фона ${bg.choice}`}/><button className="primary" onClick={()=>void command('accept_background',{choice:bg.choice})}>Принять {project.backgrounds.length>1?`вариант ${bg.choice}`:'фон'} →</button></div>)}</div>
-    {project.can_change_background&&!changed&&<details><summary>Доработать по комментарию</summary><p>Можно подготовить один дополнительный вариант.</p><label>Что изменить?<textarea rows={3} maxLength={20000} value={comment} onChange={e=>setComment(e.target.value)} placeholder="Опишите, что понравилось и что нужно доработать"/></label><div className="form-actions"><button className="secondary" disabled={!comment.trim()} onClick={()=>void command('change_background',{change:'edit',text:comment})}>Доработать по комментарию</button></div></details>}
-    <div className="form-actions">{changed&&<button className="secondary" onClick={()=>setPro(true)}>Нарисовать заново</button>}<button className="secondary" onClick={()=>void command('standard_background')}>Выбрать стандартный</button></div>
+  return <section className="card form-card"><span className="eyebrow">ШАГ 4 / СОГЛАСОВАНИЕ ФОНА</span><h2>Оформление ваших слайдов</h2><p>Фон для ваших слайдов. Контент будет добавлен на следующем этапе.</p><div className="background-grid">{project.backgrounds.map(bg=><div key={bg.choice}><img src={bg.url} alt={`Вариант фона ${bg.choice}`}/><button className="primary" onClick={()=>void command('accept_background',{choice:bg.choice})}>Принять {project.backgrounds.length>1?`вариант ${bg.choice}`:'фон'} →</button></div>)}</div>
+    {project.can_change_background&&!changed&&<details><summary>Доработать по комментарию</summary><p>Можно подготовить один дополнительный вариант.</p><label>Что изменить?<textarea rows={3} maxLength={20000} value={comment} onChange={e=>setComment(e.target.value)} placeholder="Опишите: что понравилось, а что нужно доработать"/></label><div className="form-actions"><button className="secondary" disabled={!comment.trim()} onClick={()=>void command('change_background',{change:'edit',text:comment})}>Доработать по комментарию</button></div></details>}
+    <div className="form-actions">{changed&&<button className="secondary" onClick={()=>setPro(true)}>Нарисовать заново</button>}<button className="secondary" onClick={()=>void command('standard_background')}>Выбрать типовое оформление</button></div>
     {pro&&<div className="note"><ProNote message={proMessage}/></div>}
   </section>;
 }
