@@ -69,10 +69,15 @@ def download_claims(token: str, settings, now: float | None = None) -> dict:
         raise HTTPException(404, 'Ссылка на файл устарела. Нажмите «Скачать» ещё раз') from None
 
 
-def issue_session(uid, settings, *, dev=False, invitation=None):
+CODE_SESSION = 30*86400  # a site login by an invite code: the code is not asked again for a month
+
+
+def issue_session(uid, settings, *, dev=False, invitation=None, code=None):
     data = {'uid': uid, 'exp': int(time.time())+43200, 'dev': dev}
     if invitation:
         data.update(invite=invitation['id'], exp=min(data['exp'], invitation['expires_at']))
+    if code:  # the account is looked up by the code on each request: it may move to Telegram
+        data.update(code=code, exp=int(time.time())+CODE_SESSION)
     payload = base64.urlsafe_b64encode(json.dumps(data).encode()).decode().rstrip('=')
     sig = hmac.new(settings.secret.encode(), payload.encode(), hashlib.sha256).hexdigest()
     return payload + '.' + sig
@@ -90,7 +95,21 @@ async def current_user(request: Request):
         if data['exp'] < time.time():
             raise ValueError()
         uid = int(data['uid'])
-        if data.get('invite'):
+        if data.get('code'):
+            if data.get('dev') or data.get('invite'):
+                raise ValueError()
+            from bot.db import Database
+            from bot.web.access import code_account
+            db = Database(settings.db_path)
+            await db.connect(migrate=False)
+            try:
+                account = await code_account(db, data['code'])
+            finally:
+                await db.close()
+            if account is None:
+                raise HTTPException(401, 'Этот код больше не действует. Попросите новый у того, кто его прислал.')
+            data['uid'] = account
+        elif data.get('invite'):
             if not settings.invites_enabled or uid >= 0 or data.get('dev'):
                 raise ValueError()
             from bot.db import Database
@@ -117,7 +136,7 @@ async def current_user(request: Request):
             finally:
                 await db.close()
             if not allowed:
-                raise HTTPException(403, 'Сервис работает по приглашениям — откройте бот и пришлите инвайт-код.')
+                raise HTTPException(403, 'Для доступа к ПрезентацИИ нужен инвайт-код.')
         return data
     except (ValueError, KeyError, TypeError, binascii.Error):
-        raise HTTPException(401, 'Откройте приложение из Telegram или войдите локально') from None
+        raise HTTPException(401, 'Войдите по инвайт-коду') from None

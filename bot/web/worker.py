@@ -8,6 +8,7 @@ from bot.filelock import lock as file_lock
 import logging
 from pathlib import Path
 
+from bot import costs
 from bot.db import Database
 from bot.web.engine import PresentationEngine
 from bot.web.storage import row, rows, project, enqueue, update_project
@@ -26,7 +27,8 @@ class Worker:
         from aiogram.types import Message, Chat
         from datetime import datetime, timezone
         p = await project(db, sid)
-        if not p or not self.bot or await db.get_artifact(sid, 'notification_disabled') is not None:
+        if (not p or not self.bot or p['user_id'] <= 0  # a site account: no Telegram chat
+                or await db.get_artifact(sid, 'notification_disabled') is not None):
             return
         message = Message(message_id=1, date=datetime.now(timezone.utc), chat=Chat(id=p['user_id'], type='private')).as_(self.bot)
         a = await db.get_artifacts(sid)
@@ -109,25 +111,43 @@ class Worker:
 
         # The chat's wait (sent when the job was queued): the delay note past the estimate, gone at the end.
         watcher = asyncio.create_task(chat_feed.watch(self.bot, chat)) if chat is not None else None
+        account = None
         try:
             if job['action'] == 'deliver':
                 await self.deliver(db, sid)
             else:
                 from bot.presets import PresetStore
-                await PresentationEngine(db, self.pipeline, self.bank, self.settings.files_dir,
-                                         PresetStore(self.settings.presets_dir)).run(sid, job['action'], progress)
+                from bot.web.access import limits
+                found = await limits(db, self.settings, start['user_id']) if start else {'code': None, 'budget': None}
+                account = costs.Context(self.settings.db_path, sid, start['user_id'] if start else None, jid,
+                                        found['code'], found['budget'])
+                with costs.bind(account):
+                    await costs.record(kind='mark', stage_name=None)  # the start of the job
+                    await PresentationEngine(db, self.pipeline, self.bank, self.settings.files_dir,
+                                             PresetStore(self.settings.presets_dir)).run(sid, job['action'], progress)
             async with db.transaction():
                 await db.conn.execute("UPDATE presentation_jobs SET status='succeeded',progress='Готово',updated_at=datetime('now') WHERE id=? AND status='running'", (jid,))
                 p = await project(db, sid)
                 if await self.autopilot_next(db, sid):  # «без вопросов»: the slides go next, nothing is shown
-                    await enqueue(db, sid, 'generate', self.settings.daily_limit)
+                    await enqueue(db, sid, 'generate', self.settings)
                     going_on = True
                 elif p and job['action'] != 'deliver' and (p['origin'] == 'chat' or p['status'] == 'completed'):
-                    await enqueue(db, sid, 'deliver', self.settings.daily_limit)
+                    await enqueue(db, sid, 'deliver', self.settings)
         except asyncio.CancelledError:
             await db.conn.execute("UPDATE presentation_jobs SET status='interrupted',progress='Прервано. Нажмите «Продолжить»',updated_at=datetime('now') WHERE id=? AND status='running'", (jid,))
             await db.commit()
             raise
+        except costs.BudgetExceeded as error:  # the code's hidden budget: no more paid steps, no «Повторить»
+            log.warning('Presentation job %s stopped: %s', jid, error)
+            from bot.web.access import OUT_OF_GENERATIONS
+            await db.conn.execute("UPDATE presentation_jobs SET status='failed',error=?,progress=?,updated_at=datetime('now') WHERE id=? AND status='running'",
+                                  (OUT_OF_GENERATIONS, OUT_OF_GENERATIONS, jid))
+            await db.commit()
+            if chat is not None:
+                try:
+                    await self.bot.send_message(chat, OUT_OF_GENERATIONS)
+                except Exception:
+                    log.warning('Could not notify chat for job %s', jid)
         except Exception:
             log.exception('Presentation job %s failed', jid)
             await db.conn.execute("UPDATE presentation_jobs SET status='failed',error=?,progress='Не удалось завершить шаг',updated_at=datetime('now') WHERE id=? AND status='running'", ('Прогресс сохранён. Можно повторить незавершённый шаг.', jid))
@@ -146,6 +166,8 @@ class Worker:
                 except Exception:
                     log.warning('Could not notify chat for job %s', jid)
         finally:
+            if account is not None:
+                costs.record_end(account)  # the end of the job: the stages' time is counted up to here
             if watcher is not None:
                 watcher.cancel()
                 await asyncio.gather(watcher, return_exceptions=True)

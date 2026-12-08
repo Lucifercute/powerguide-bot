@@ -14,6 +14,8 @@ def create_pipeline(config):
         prompts_dir=config.prompts_dir, max_queries=config.search_max_queries,
     )
     pipeline.editable_enabled = config.editable_pptx_enabled
+    if config.title_models:
+        pipeline.title_llm = TextLLM(config.gemini_api_key, [], config.vertex_api_key, list(config.title_models))
     editable_llm = pipeline.llm
     if config.editable_text_models:
         # Layout quality depends on the model most: allow a stronger one only for these stages.

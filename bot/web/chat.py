@@ -10,7 +10,7 @@ from bot.web.storage import project, latest_job, enqueue, Conflict, QuotaExceede
 
 INVITE_REPLIES = {
     'invalid': 'Код не подошёл. Проверьте его и пришлите ещё раз.',
-    'used': 'Этот код уже использован. Попросите новый у того, кто его прислал.',
+    'used': 'Этот код уже используется другим аккаунтом.',
     'revoked': 'Этот код больше не действует. Попросите новый у того, кто его прислал.',
     'limited': 'Слишком много неверных кодов. Попробуйте через час.',
 }
@@ -93,7 +93,7 @@ class PilotMiddleware(BaseMiddleware):
                     await chat_feed.start_wait(message.bot, message.chat.id, db, active, job['action'])
                     try:
                         async with db.transaction():
-                            await enqueue(db, active, job['action'], self.settings.daily_limit)
+                            await enqueue(db, active, job['action'], self.settings)
                         if not chat_feed.installed():
                             await message.answer('Продолжаю с сохранённого этапа…')
                     except (Conflict, QuotaExceeded) as error:

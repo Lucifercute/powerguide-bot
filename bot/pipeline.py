@@ -41,6 +41,9 @@ SOURCES_NOTE = "sources_note"  # what the user wrote about the source data inste
 ASKED_QUESTIONS = "asked_questions"
 SURVEY_CONFIRMED = "survey_confirmed"  # marker: answers confirmed (or nothing had to be asked)
 SURVEY_ANALYSIS_PROMPT = "00_survey_analysis"
+TITLE_PROMPT = "00a_title"  # the presentation's name from the author's idea
+NEW_TITLE = "Новая презентация"  # shown until the name is made
+MAX_TITLE = 80
 SKIPPED_ANSWER = "Не указано"  # saved when the user presses «Пропустить / Не знаю»
 
 # Web search results for DATA, saved so a retry doesn't spend search credits again.
@@ -275,6 +278,15 @@ def _urls(text: str) -> set[str]:
     return {u.rstrip(".,;:") for u in _URL.findall(text)}
 
 
+def clean_title(text: str) -> str:
+    """The model's name as one line: no quotes, no full stop; cut by a word past MAX_TITLE."""
+    line = next((l for l in (text or '').splitlines() if l.strip()), '')
+    line = ' '.join(line.split()).strip(' "«»\'*#').rstrip('.').strip()
+    if len(line) > MAX_TITLE:
+        line = line[:MAX_TITLE].rsplit(' ', 1)[0].rstrip(',;:—-') + '…'
+    return line
+
+
 def build_prompt(
     step: Step,
     template: str,
@@ -505,6 +517,13 @@ class Pipeline:
         self.max_queries = max_queries
         self.editable_enabled = False
         self.editable_service = None
+        self.title_llm: TextLLM | None = None  # a cheap model for the name; None — self.llm
+
+    async def title(self, description: str) -> str:
+        """A short name of the presentation from the author's idea. Raises LLMError; "" — nothing usable."""
+        text, _ = await (self.title_llm or self.llm).generate(
+            f"{load_prompt(self.prompts_dir, TITLE_PROMPT)}\n\nИДЕЯ ПРЕЗЕНТАЦИИ ОТ АВТОРА\n\n{description[:4000]}")
+        return clean_title(text)
 
     async def run_step(
         self,

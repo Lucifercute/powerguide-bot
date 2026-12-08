@@ -149,14 +149,35 @@ class Database:
             (user_id,),
         )
         cur = await self.conn.execute("INSERT INTO sessions (user_id) VALUES (?)", (user_id,))
+        sid = cur.lastrowid
+        try:  # its own number in the account: deleting a presentation does not shift the others
+            await self.conn.execute(
+                "INSERT INTO account_numbers(user_id, last) VALUES (?, 1) "
+                "ON CONFLICT(user_id) DO UPDATE SET last = last + 1", (user_id,))
+            await self.conn.execute(
+                "UPDATE sessions SET number = (SELECT last FROM account_numbers WHERE user_id = ?) WHERE id = ?",
+                (user_id, sid))
+        except aiosqlite.OperationalError:  # a database without the web tables (old tests)
+            pass
         await self.commit()
-        return cur.lastrowid
+        return sid
 
     async def finish_session(self, session_id: int, status: str = "completed") -> None:
-        await self.conn.execute(
+        cur = await self.conn.execute(
             "UPDATE sessions SET status = ?, finished_at = datetime('now') WHERE id = ? AND status = 'in_progress'",
             (status, session_id),
         )
+        if status == "completed" and cur.rowcount:
+            # A finished presentation uses up one of the invite code's generations (bot.web.access).
+            try:
+                await self.conn.execute(
+                    "INSERT OR IGNORE INTO generations_done(session_id, user_id, code_hash) "
+                    "SELECT s.id, s.user_id, COALESCE("
+                    " (SELECT code_hash FROM allowed_users WHERE user_id = s.user_id AND revoked = 0),"
+                    " (SELECT code_hash FROM invite_codes WHERE account_id = s.user_id)) "
+                    "FROM sessions s WHERE s.id = ?", (session_id,))
+            except aiosqlite.OperationalError:  # a database without the web tables (old tests)
+                pass
         await self.commit()
 
     async def is_active(self, session_id: int) -> bool:

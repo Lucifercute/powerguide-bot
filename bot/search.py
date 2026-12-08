@@ -1,8 +1,11 @@
 import asyncio
 import logging
+import time
 from dataclasses import dataclass
 
 from tavily import AsyncTavilyClient
+
+from bot import costs
 
 log = logging.getLogger(__name__)
 
@@ -22,11 +25,16 @@ class WebSearch:
         self.results_per_query = results_per_query
 
     async def _search_one(self, query: str) -> list[SearchResult]:
+        started, wall = time.monotonic(), time.time()
         try:
             response = await self.client.search(query, max_results=self.results_per_query, timeout=30)
         except Exception as e:  # the SDK raises a zoo of exception types; none of them should break the step
             log.warning("Tavily search failed for %r: %r", query, e)
+            await costs.record(kind='search', model='tavily', ok=False, started=wall, seconds=time.monotonic() - started)
             return []
+        # One paid query (bot.costs): «input» holds the number of queries.
+        await costs.record(kind='search', model='tavily', usage={'input': 1}, started=wall,
+                           seconds=time.monotonic() - started, cost=costs.search_cost(1))
         return [
             SearchResult(url=r["url"], title=r.get("title") or "", content=r.get("content") or "")
             for r in response.get("results", [])

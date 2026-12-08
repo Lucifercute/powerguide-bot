@@ -1,11 +1,13 @@
 """Invite codes for the service (bot.web.access): run where the bot's database is.
 
-  python scripts/invite_codes.py create --count 20 --note "Конференция 05.12" --bot powerguide_bot --output codes.md
+  python scripts/invite_codes.py create --count 20 --note "Конференция 05.12" [--generations 5] --bot powerguide_bot --output codes.md
   python scripts/invite_codes.py list [--note "Конференция 05.12"]
   python scripts/invite_codes.py revoke --note "Конференция 05.12"   (or --code PG-XXXX-XXXX)
 
-A person opens the link t.me/<bot>?start=<code> (or sends the code to the bot) once and is let in for good.
-The codes are shown only once, at create: the database keeps a digest and the last 4 characters.
+A code is the personal key of an account: typed on the site or sent to the bot (t.me/<bot>?start=<code>),
+it opens the same account; the first Telegram account it is used with is bound to it. It gives --generations
+finished presentations (5 by default). The codes are shown only once, at create: the database keeps a digest
+and the last 4 characters.
 """
 import argparse
 import asyncio
@@ -28,6 +30,8 @@ async def main():
     create = commands.add_parser('create', help='выпустить пачку кодов')
     create.add_argument('--count', type=int, default=10)
     create.add_argument('--note', default='', help='пометка пачки: кому и когда раздаётся')
+    create.add_argument('--generations', type=int, default=access.GENERATIONS, help='презентаций на код')
+    create.add_argument('--site', default=os.getenv('MINIAPP_URL', ''), help='адрес сайта — для памятки')
     create.add_argument('--bot', default=os.getenv('BOT_USERNAME', ''), help='имя бота без @ — для ссылок')
     create.add_argument('--output', type=Path, help='сохранить коды и ссылки в файл (Markdown)')
     listing = commands.add_parser('list', help='какие коды свободны и кто вошёл')
@@ -40,10 +44,12 @@ async def main():
     await db.connect()
     try:
         if args.command == 'create':
-            codes = await access.create_codes(db, args.count, args.note)
+            codes = await access.create_codes(db, args.count, args.note, args.generations)
             bot = args.bot.lstrip('@')
             lines = [f'# Инвайт-коды{" — " + args.note if args.note else ""}', '',
-                     'Один код — один человек. Человек открывает ссылку и нажимает «Старт» — доступ открыт.', '']
+                     f'Один код — один человек, {args.generations} презентаций. Код — личный ключ: '
+                     + (f'введите его на сайте {args.site} или ' if args.site else '')
+                     + 'откройте ссылку в Telegram и нажмите «Старт».', '']
             lines += [f'- {code}' + (f' — https://t.me/{bot}?start={code}' if bot else '') for code in codes]
             text = '\n'.join(lines) + '\n'
             if args.output:
@@ -54,9 +60,11 @@ async def main():
         elif args.command == 'list':
             found = await access.list_codes(db, args.note)
             for c in found:
-                state = 'отозван' if c['revoked'] else f'вошёл {c["used_name"]} {c["used_at"]}' if c['used_by'] else 'свободен'
-                print(f'PG-…-{c["hint"]}  {c["note"] or "—"}  {state}')
-            free = sum(1 for c in found if not c['used_by'] and not c['revoked'])
+                state = ('отозван' if c['revoked'] else f'Telegram: {c["used_name"]} {c["used_at"]}' if c['used_by']
+                         else 'вход на сайте' if c['account_id'] is not None else 'свободен')
+                print(f'PG-…-{c["hint"]}  {c["note"] or "—"}  {state}  презентаций {c["done"]} из {c["generations"]}, '
+                      f'${c["spent"]:.2f}')
+            free = sum(1 for c in found if c['account_id'] is None and not c['used_by'] and not c['revoked'])
             print(f'Всего {len(found)}, свободно {free}')
         else:
             print(f'Отозвано кодов: {await access.revoke(db, code=args.code, note=args.note)}')

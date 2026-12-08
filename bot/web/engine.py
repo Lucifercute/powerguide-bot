@@ -1,10 +1,12 @@
 """Run durable actions using the bot's existing model pipeline and exporters."""
+import asyncio
 import json
+import logging
 from pathlib import Path
 
-from bot import presentation
+from bot import costs, presentation
 from bot.generation import generate_standard
-from bot.pipeline import ASKED_QUESTIONS, MAX_SLIDES, PLAN, SURVEY_CONFIRMED, BACKGROUND_ACCEPTED
+from bot.pipeline import DESCRIPTION, ASKED_QUESTIONS, MAX_SLIDES, PLAN, SURVEY_CONFIRMED, BACKGROUND_ACCEPTED
 from bot.web.storage import project, update_project
 
 
@@ -20,8 +22,15 @@ class PresentationEngine:
             return
         if action == 'analyze':
             await progress('Изучаю описание и исходные материалы…')
-            await presentation.choose_source_pictures(db, pipeline, sid)  # by the topic, before the plan
-            found, model = await presentation.analyze_survey(db, self.bank, pipeline, sid)
+            async with costs.stage('materials'):
+                naming = asyncio.create_task(self._title(sid))  # alongside the analysis: no extra wait
+                try:
+                    await presentation.choose_source_pictures(db, pipeline, sid)  # by the topic, before the plan
+                    found, model = await presentation.analyze_survey(db, self.bank, pipeline, sid)
+                finally:
+                    title = await naming
+                if title:
+                    await update_project(db, sid, title=title)
             questions = self.bank.load().questions
             for q in questions:
                 if q.key in found:
@@ -37,15 +46,16 @@ class PresentationEngine:
                 await db.delete_artifact(sid, PLAN.kind)
                 raise ValueError(f'План должен содержать от 1 до {MAX_SLIDES} последовательно пронумерованных слайдов')
             if (self.presets is not None and await presentation.is_autopilot(db, sid)
-                    and await presentation.autopilot_design(db, pipeline, self.presets, self.files_dir, sid)):
+                    and await self._autopilot_design(sid)):
                 # «Без вопросов»: the worker queues the slides (in the chat — after showing the plan)
                 await update_project(db, sid, stage='generating', waiting_for=None)
             else:
                 await update_project(db, sid, stage='plan', waiting_for=None)
         elif action in ('background', 'background_change'):
             await progress('Рисую фон для слайдов…')
-            await presentation.draw_background(db, pipeline, self.files_dir, sid, change=action == 'background_change',
-                                               progress=progress)
+            async with costs.stage('design'):
+                await presentation.draw_background(db, pipeline, self.files_dir, sid, change=action == 'background_change',
+                                                   progress=progress)
             await update_project(db, sid, stage='background', waiting_for=None)
         elif action == 'generate':
             if await db.get_artifact(sid, BACKGROUND_ACCEPTED) is None:
@@ -53,13 +63,16 @@ class PresentationEngine:
             await update_project(db, sid, stage='generating', waiting_for=None)
             mode = await db.get_artifact(sid, 'generation_mode')
             if mode == 'editable':
-                await pipeline.editable_service.generate(db, sid, self.files_dir, progress)
+                async with costs.stage('layout'):
+                    await pipeline.editable_service.generate(db, sid, self.files_dir, progress)
                 from bot.results import prepare_editable
-                await prepare_editable(db, sid)  # pictures of the slides and the PDF; the HTML stays inside
+                async with costs.stage('files'):
+                    await prepare_editable(db, sid)  # pictures of the slides and the PDF; the HTML stays inside
             elif mode == 'standard':
                 a = await db.get_artifacts(sid)
                 if not all(a.get(k) and Path(a[k]).is_file() for k in ('result_pdf', 'result_pptx')):
-                    await generate_standard(db, pipeline, self.files_dir, sid, progress)
+                    async with costs.stage('layout'):
+                        await generate_standard(db, pipeline, self.files_dir, sid, progress)
             else:
                 raise ValueError('Режим генерации не выбран')
             if await db.is_active(sid):
@@ -67,3 +80,19 @@ class PresentationEngine:
                 await db.finish_session(sid)
         else:
             raise ValueError('Неизвестное действие')
+
+    async def _title(self, sid) -> str:
+        """The name by the author's idea, once; a failure leaves «Новая презентация»."""
+        p = await project(self.db, sid)
+        description = await self.db.get_artifact(sid, DESCRIPTION)
+        if not p or p['title'] or not (description or '').strip() or not hasattr(self.pipeline, 'title'):
+            return ''
+        try:
+            return await self.pipeline.title(description)
+        except Exception as e:  # the name is a nicety: the analysis goes on without it
+            logging.getLogger(__name__).warning('Title not made for session %s: %r', sid, e)
+            return ''
+
+    async def _autopilot_design(self, sid):
+        async with costs.stage('design'):
+            return await presentation.autopilot_design(self.db, self.pipeline, self.presets, self.files_dir, sid)

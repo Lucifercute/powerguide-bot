@@ -24,7 +24,7 @@ from bot.pipeline import (
     STYLE_PASSPORT, STYLE_PASSPORT_ALT, STYLE_SAMPLE, STYLE_SAMPLE_ALT,
     STYLE, BACKGROUND_CHOICE, STANDARD_ONLY,
 )
-from bot import background_spec
+from bot import background_spec, costs
 from bot.llm import Image
 from bot.runtime import load_image, save_image, session_ratio
 from bot.editable.reference import prepare, refit_background, pdf_page_png
@@ -53,19 +53,24 @@ def volume_found(found: dict[str, str]) -> dict[str, str]:
     return found
 
 
+PLAN_STAGES = {TZ.kind: 'materials', DATA.kind: 'search', PLAN.kind: 'plan'}  # for the cost report
+
+
 async def prepare_plan(db, bank, pipeline, sid, progress):
     answers = await db.get_answers(sid)
     for step in STEPS:
         if await db.get_artifact(sid, step.kind) is not None:
             continue
         await progress(f'Готовлю: {step.title.lower()}…')
-        if step is DATA and await db.get_artifact(sid, SOURCES) is None:
-            sources = '' if search_declined(answers.get(RESEARCH_ANSWER_KEY)) else await pipeline.find_sources(await db.get_artifact(sid, TZ.kind))
-            await db.save_artifact(sid, SOURCES, sources)
-        artifacts = await db.get_artifacts(sid)
-        result, model = await pipeline.run_step(step, bank.load(), answers, artifacts, await db.get_source_files(sid))
-        await db.save_artifact(sid, step.kind, result, model)
-    await place_source_pictures(db, pipeline, sid, progress)
+        async with costs.stage(PLAN_STAGES[step.kind]):
+            if step is DATA and await db.get_artifact(sid, SOURCES) is None:
+                sources = '' if search_declined(answers.get(RESEARCH_ANSWER_KEY)) else await pipeline.find_sources(await db.get_artifact(sid, TZ.kind))
+                await db.save_artifact(sid, SOURCES, sources)
+            artifacts = await db.get_artifacts(sid)
+            result, model = await pipeline.run_step(step, bank.load(), answers, artifacts, await db.get_source_files(sid))
+            await db.save_artifact(sid, step.kind, result, model)
+    async with costs.stage('plan'):
+        await place_source_pictures(db, pipeline, sid, progress)
 
 
 def load_pictures(text: str | None) -> list[SourcePicture]:

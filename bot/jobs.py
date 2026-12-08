@@ -65,7 +65,7 @@ class SessionJobs:
                 await chat_feed.start_wait(message.bot, message.chat.id, db, session_id, action)
                 try:
                     async with db.transaction():
-                        await enqueue(db, session_id, action, settings.daily_limit)
+                        await enqueue(db, session_id, action, settings)
                     if not chat_feed.installed():
                         await message.answer('Задание принято. Можно закрыть Telegram — результат придёт в этот чат.')
                 except (Conflict, QuotaExceeded) as error:
@@ -83,13 +83,23 @@ class SessionJobs:
             if owner:
                 self.add(session_id)
             watcher = None
+            from bot import costs
+            from contextlib import nullcontext
+            # The bot without the queue: its own cost records, no budget; a nested stage keeps the outer one.
+            chat = getattr(getattr(message, 'chat', None), 'id', None)
+            path = getattr(db, 'path', None)
+            account = (costs.Context(path, session_id, chat if isinstance(chat, int) else None)
+                       if path is not None and costs.current() is None else None)
             try:
                 if not await db.is_active(session_id):
                     return
                 if action:
                     await chat_feed.start_wait(message.bot, message.chat.id, db, session_id, action)
                     watcher = asyncio.create_task(chat_feed.watch(message.bot, message.chat.id))
-                return await function(*args, **kwargs)
+                with costs.bind(account) if account else nullcontext():
+                    if account:
+                        await costs.record(kind='mark', stage_name=None)  # the start of the job
+                    return await function(*args, **kwargs)
             except asyncio.CancelledError:
                 if await db.is_active(session_id):
                     raise  # preserve process shutdown cancellation
@@ -104,6 +114,8 @@ class SessionJobs:
                     ]]),
                 )
             finally:
+                if account is not None:
+                    costs.record_end(account)
                 if watcher is not None:
                     watcher.cancel()
                     await asyncio.gather(watcher, return_exceptions=True)

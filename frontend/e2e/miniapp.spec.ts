@@ -16,8 +16,8 @@ for (const viewport of [{ width: 1440, height: 1000 }, { width: 390, height: 844
     await page.getByRole('button', { name: '＋ Новая презентация', exact: true }).click();
     await page.getByLabel(/Описание презентации/).fill('Презентация для проверки интерфейса');
     await expect(page.getByLabel('Что ещё нужно учесть?')).toHaveCount(0);
-    await page.getByRole('button', { name: 'Сохранить черновик' }).click();
-    await expect(page.getByRole('heading', { name: 'Презентация для проверки интерфейса' })).toBeVisible();
+    await Promise.all([page.waitForResponse(r => r.url().includes('/commands') && r.ok()), page.getByRole('button', { name: 'Сохранить черновик' }).click()]);
+    await expect(page.getByRole('heading', { name: 'Новая презентация', exact: true })).toBeVisible();  // the name comes with the analysis
     await page.locator('input[type=file]:not([accept^="image/"])').setInputFiles({ name: 'facts.txt', mimeType: 'text/plain', buffer: Buffer.from('Материалы теста интерфейса') });
     await expect(page.getByText('facts.txt')).toBeVisible();
     await page.locator('input[type=file]:not([accept^="image/"])').setInputFiles({ name: 'remove.txt', mimeType: 'text/plain', buffer: Buffer.from('Лишний файл') });
@@ -31,7 +31,7 @@ for (const viewport of [{ width: 1440, height: 1000 }, { width: 390, height: 844
     await page.getByRole('button', { name: 'Готово, все файлы добавлены' }).click();
     await expect(page.getByRole('textbox', { name: 'Комментарий к файлу 1 — facts.txt' })).toHaveValue('Взять факты из первого раздела');
     await expect(page.getByRole('textbox', { name: 'Комментарий к файлу 2 — facts.txt' })).toHaveValue('');
-    await page.getByRole('button', { name: 'Сохранить черновик' }).click();
+    await Promise.all([page.waitForResponse(r => r.url().includes('/commands') && r.ok()), page.getByRole('button', { name: 'Сохранить черновик' }).click()]);
     await expect(page.getByRole('status').filter({ hasText: 'Сохраняем' })).toHaveCount(0);
     await page.reload();
     await expect(page.getByRole('heading', { name: 'Мои презентации' })).toBeVisible();
@@ -66,6 +66,7 @@ test('complete creation through real API and worker with TEST model responses', 
   await page.getByLabel(/Описание презентации/).fill('ТЕСТ: сквозная проверка приложения');
   await page.getByRole('button', { name: /Изучить материалы/ }).click();
   await expect(page.getByRole('heading', { name: 'Проверьте бриф на презентацию' })).toBeVisible({ timeout: 15000 });
+  await expect(page.getByRole('heading', { name: 'ТЕСТ: название презентации' })).toBeVisible();  // made by the TEST model
   const agree = page.getByRole('button', { name: 'Согласовывать ход работы' });
   await expect(agree).toBeDisabled();
   await page.getByRole('button', { name: 'Только выступление' }).click();
@@ -112,11 +113,29 @@ test('personal invitation logs in automatically, hides token and survives reload
   await expect(page.getByRole('button', { name: /Открыть локальную версию/ })).toHaveCount(0);
   await page.getByRole('button', { name: '＋ Новая презентация', exact: true }).click();
   await page.getByLabel(/Описание презентации/).fill('Личный черновик тестировщика');
-  await page.getByRole('button', { name: 'Сохранить черновик' }).click();
-  await expect(page.getByRole('heading', { name: 'Личный черновик тестировщика' })).toBeVisible();
+  await Promise.all([page.waitForResponse(r => r.url().includes('/commands') && r.ok()), page.getByRole('button', { name: 'Сохранить черновик' }).click()]);
+  await expect(page.getByRole('heading', { name: 'Новая презентация', exact: true })).toBeVisible();  // the name comes with the analysis
   await page.reload();
   await expect(page.getByRole('heading', { name: 'Мои презентации' })).toBeVisible();
   await expect(page.getByRole('button', { name: /ПРОДОЛЖИТЬ РАБОТУ/ })).toBeVisible();
+});
+
+test('invite code opens the account on the site: limits shown, wrong code refused, same account after reload', async ({ page }) => {
+  await page.route('https://telegram.org/**', route => route.abort());
+  const { code } = await (await page.request.get('/_test/code')).json();
+  await page.goto('/');
+  await expect(page.getByText('Для доступа к ПрезентацИИ нужен инвайт-код')).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Запросить' })).toHaveAttribute('href', 'https://t.me/PowerGuide_ru');
+  const field = page.getByLabel('Инвайт-код');
+  await field.fill('PG-AAAA-BBBB');
+  await page.getByRole('button', { name: 'Войти' }).click();
+  await expect(page.getByRole('alert')).toContainText('Код не подошёл');
+  await field.fill(code.toLowerCase());
+  await page.getByRole('button', { name: 'Войти' }).click();
+  await expect(page.getByRole('heading', { name: 'Мои презентации' })).toBeVisible();
+  await expect(page.getByText('Осталось 5 из 5')).toBeVisible();
+  await page.reload();
+  await expect(page.getByText('Осталось 5 из 5')).toBeVisible();
 });
 
 test('slide form keeps the field names fixed, offers known types and unlocks the plan after saves', async ({ page }) => {

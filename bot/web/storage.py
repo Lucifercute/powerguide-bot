@@ -60,6 +60,41 @@ async def migrate(conn):
         from bot.web.access import SCHEMA
         await conn.executescript(SCHEMA)
         await conn.execute('INSERT OR IGNORE INTO schema_migrations VALUES (3)')
+    if 4 not in versions:  # cost records, codes as account keys with limits (08.12.2026)
+        from bot.costs import SCHEMA as COSTS
+        from bot.web.access import GENERATIONS
+        await conn.executescript(COSTS)
+        async with conn.execute('PRAGMA table_info(invite_codes)') as cur:
+            columns = {r[1] for r in await cur.fetchall()}
+        if 'account_id' not in columns:
+            await conn.execute('ALTER TABLE invite_codes ADD COLUMN account_id INTEGER')
+        if 'generations' not in columns:
+            await conn.execute(f'ALTER TABLE invite_codes ADD COLUMN generations INTEGER NOT NULL DEFAULT {GENERATIONS}')
+        await conn.execute('UPDATE invite_codes SET account_id=used_by WHERE account_id IS NULL AND used_by IS NOT NULL')
+        await conn.executescript('''
+            CREATE INDEX IF NOT EXISTS invite_code_account ON invite_codes(account_id);
+            -- Finished presentations of code accounts: kept when a presentation is deleted.
+            CREATE TABLE IF NOT EXISTS generations_done (
+                session_id INTEGER PRIMARY KEY,
+                user_id INTEGER NOT NULL,
+                code_hash TEXT,
+                finished_at TEXT NOT NULL DEFAULT (datetime('now'))
+            );
+            CREATE INDEX IF NOT EXISTS generations_done_code ON generations_done(code_hash);
+        ''')
+        await conn.execute('INSERT OR IGNORE INTO schema_migrations VALUES (4)')
+    if 5 not in versions:  # the presentation's own number in its account: «Презентация 1, 2, 3…» (08.12.2026)
+        async with conn.execute('PRAGMA table_info(sessions)') as cur:
+            columns = {r[1] for r in await cur.fetchall()}
+        if 'number' not in columns:
+            await conn.execute('ALTER TABLE sessions ADD COLUMN number INTEGER')
+        await conn.executescript('''
+            CREATE TABLE IF NOT EXISTS account_numbers (user_id INTEGER PRIMARY KEY, last INTEGER NOT NULL);
+            UPDATE sessions SET number=(SELECT count(*) FROM sessions o WHERE o.user_id=sessions.user_id AND o.id<=sessions.id)
+                WHERE number IS NULL;
+            INSERT OR REPLACE INTO account_numbers(user_id,last) SELECT user_id, max(number) FROM sessions GROUP BY user_id;
+        ''')
+        await conn.execute('INSERT OR IGNORE INTO schema_migrations VALUES (5)')
 
 
 class Conflict(ValueError):
@@ -96,8 +131,9 @@ async def update_project(db, sid, **values):
     await db.commit()
 
 
-async def enqueue(db, sid, action, daily_limit=3):
-    """Caller holds BEGIN IMMEDIATE, including all prerequisite state changes."""
+async def enqueue(db, sid, action, settings=None):
+    """Caller holds BEGIN IMMEDIATE, including all prerequisite state changes.
+    The first paid job of a presentation checks the account's limits (bot.web.access); settings None — no check."""
     p = await project(db, sid)
     if not p or (p['status'] != 'in_progress' and action != 'deliver'):
         raise Conflict('Презентация уже завершена или отменена')
@@ -105,10 +141,9 @@ async def enqueue(db, sid, action, daily_limit=3):
     if job and job['status'] in ('queued', 'running'):
         raise Conflict('Работа уже идёт')
     if action != 'deliver' and not await row(db, 'SELECT session_id FROM generation_usage WHERE session_id=?', (sid,)):
-        usage = await row(db, "SELECT count FROM pilot_usage WHERE user_id=? AND day=date('now')", (p['user_id'],))
-        if usage and usage['count'] >= daily_limit:
-            raise QuotaExceeded('Достигнут суточный лимит новых генераций. Продолжите завтра (UTC).')
-        await db.conn.execute("INSERT INTO pilot_usage(user_id,day,count) VALUES (?,date('now'),1) ON CONFLICT(user_id,day) DO UPDATE SET count=count+1", (p['user_id'],))
+        from bot.web.access import can_start, OUT_OF_GENERATIONS
+        if settings is not None and not await can_start(db, settings, p['user_id']):
+            raise QuotaExceeded(OUT_OF_GENERATIONS)
         await db.conn.execute('INSERT INTO generation_usage(session_id,user_id) VALUES (?,?)', (sid, p['user_id']))
     cur = await db.conn.execute('INSERT INTO presentation_jobs(session_id,action) VALUES (?,?)', (sid, action))
     return cur.lastrowid

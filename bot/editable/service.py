@@ -16,6 +16,7 @@ from pathlib import Path
 from google.genai import types
 from PIL import Image as PILImage
 
+from bot import costs
 from bot.pipeline import (PLAN, TZ, DATA, STYLE, STYLE_PRESET, MAX_SLIDES, UNIVERSAL_DIR, for_reading,
                           STYLE_PASSPORT, STYLE_PASSPORT_ALT, BACKGROUND_CHOICE)
 from .passport import Passport
@@ -408,18 +409,21 @@ class EditableService:
         result = None
         for round_ in range(2):
             deck = assemble(plan, markups, context.get('style_description', ''))
-            assets = await self._illustrations(folder, deck, instructions, context, background, status)
+            async with costs.stage('pictures'):
+                assets = await self._illustrations(folder, deck, instructions, context, background, status)
             write(final_html, anchor_svg_layers(await asyncio.to_thread(package, deck, plan, assets, user_assets, background,
                                                      width, height, session_id, context.get('font_policy'),
                                                      {n for n, v in pictures.items() if v.fit == 'whole' and n not in photos},
                                                      (context.get('title_field') or [None])[0])))
             await status('Собираю PowerPoint и проверяю вёрстку…')
-            result = await render(final_html, final_pptx, len(numbers), width, height, previews=True)
+            async with costs.stage('files'):
+                result = await render(final_html, final_pptx, len(numbers), width, height, previews=True)
             # A photo slide is the code's: nothing there for the model to repair.
             issues = {int(k): list(v) for k, v in result['issues'].items() if int(k) not in photos}
             # First round: every slide; second: only the redone ones (the rest did not change).
-            review = await self._review(folder, plan, sorted(repaired) if round_ else [n for n in numbers if n not in photos],
-                                        instructions, round_)
+            async with costs.stage('review'):
+                review = await self._review(folder, plan, sorted(repaired) if round_ else [n for n in numbers if n not in photos],
+                                            instructions, round_)
             for n, problems in review.items():
                 issues.setdefault(n, []).extend('Визуальная проверка: ' + p for p in problems)
             result['review'], result['issues'] = review, issues
@@ -439,8 +443,9 @@ class EditableService:
             def render_of(n):
                 return [('Image 2: current render of this slide.',
                          (folder / f'preview-slide-{n}.png').read_bytes(), 'image/png')]
-            redone = await self._slides(folder, plan, repaired, repair_prompt, pictures,
-                                        background, suffix='-repair', extra_for=render_of, simplify=False)
+            async with costs.stage('review'):
+                redone = await self._slides(folder, plan, repaired, repair_prompt, pictures,
+                                            background, suffix='-repair', extra_for=render_of, simplify=False)
             # A layout repair keeps the illustration: same prompt, so the cached picture is reused
             # (only its box on the slide may change).
             for n, markup in redone.items():

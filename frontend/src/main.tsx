@@ -15,6 +15,15 @@ const invitationToken = new URLSearchParams(window.location.hash.slice(1)).get('
 if (invitationToken) window.history.replaceState(null, '', window.location.pathname + window.location.search);
 let invitationExchange: Promise<unknown> | undefined;
 
+function CodeLogin({ working, submit }: { working: boolean; submit: (code: string) => Promise<void> }) {
+  const [code, setCode] = useState('');
+  return <form className="code-login" onSubmit={e => { e.preventDefault(); if (code.trim()) void submit(code.trim()); }}>
+    <input aria-label="Инвайт-код" placeholder="PG-XXXX-XXXX" autoComplete="one-time-code" autoCapitalize="characters" spellCheck={false}
+      maxLength={40} value={code} onChange={e => setCode(e.target.value)}/>
+    <button className="primary" type="submit" disabled={working || !code.trim()}>Войти</button>
+  </form>;
+}
+
 function App() {
   const [config, setConfig] = useState<Config | null>(null);
   const [me, setMe] = useState<Me | null>(null);
@@ -51,7 +60,11 @@ function App() {
         if (invitationToken) {
           invitationExchange ??= api('/auth/invite', { method: 'POST', body: JSON.stringify({ token: invitationToken }) });
           await invitationExchange;
-        } else if (initData()) await api('/auth/telegram', { method: 'POST', body: JSON.stringify({ init_data: initData() }) });
+        } else if (initData()) {
+          // Not let in yet (no code for this Telegram account): the code form, without an error.
+          try { await api('/auth/telegram', { method: 'POST', body: JSON.stringify({ init_data: initData() }) }); }
+          catch (e) { if (!(e instanceof ApiError && e.status === 403)) throw e; }
+        }
         try { await refreshList(); setPresets(await api<Preset[]>('/presets')); }
         catch (e) { if (!(e instanceof ApiError && e.status === 401)) throw e; }
       } catch (e) { showError(e); }
@@ -137,21 +150,26 @@ function App() {
   return <div className="app-shell">
     <aside className="sidebar">
       <button className="brand" onClick={home}><img className="brand-logo" src={brandIcon} alt=""/><span className="brand-text"><b>Презентац<span className="ii">ИИ</span>я</b><small className="brand-by">технология PowerGuide</small><small className="brand-tag">презентации с ИИ</small></span></button>
-      <div className="side-content"><span className="eyebrow">РАБОЧЕЕ ПРОСТРАНСТВО</span>
+      <div className="side-content">
         <h2>От замысла<br/>к убедительным<br/>слайдам.</h2><p>Соберите материалы,<br/>согласуйте план —<br/>остальное сделает ИИ.</p>
         <div className="side-deck" aria-hidden="true"><div className="deck-back"/><div className="deck-front"><span>POWERGUIDE</span><strong>Идеи, которые<br/>видно.</strong><div className="deck-circle"/><div className="deck-lines"/></div></div>
       </div>
       <div className="pilot"><span className="dot"/> Закрытый пилот <span className="version">v0.1</span></div>
     </aside>
     <main>
-      <header className="topbar"><div><span className="mobile-brand"><img className="brand-logo logo-light" src={brandIconLight} alt=""/><img className="brand-logo logo-dark" src={brandIcon} alt=""/><span><b>Презентац<span className="ii">ИИ</span>я</b><small>технология PowerGuide</small></span></span><span className="desktop-breadcrumb">Рабочее пространство <span>/</span> {project ? 'Презентация' : 'Мои презентации'}</span></div>
-        {me && <div className="account"><span className="avatar">{me.is_dev ? 'Л' : me.is_guest ? 'Т' : 'П'}</span><span>{me.is_dev ? 'Локальный просмотр' : me.is_guest ? me.name || 'Тестовый аккаунт' : 'Участник пилота'}<small>{me.used_today} из {me.daily_limit} запусков сегодня</small></span></div>}
+      <header className="topbar"><div><span className="mobile-brand"><img className="brand-logo logo-light" src={brandIconLight} alt=""/><img className="brand-logo logo-dark" src={brandIcon} alt=""/><span><b>Презентац<span className="ii">ИИ</span>я</b><small>технология PowerGuide</small></span></span><span className="desktop-breadcrumb">{project ? <>Мои презентации <span>/</span> Презентация {project.number}</> : 'Мои презентации'}</span></div>
+        {me && <div className="account"><span className="avatar">{me.is_dev ? 'Л' : me.is_guest ? 'Т' : 'П'}</span><span>{me.is_dev ? 'Локальный просмотр' : me.is_guest ? me.name || 'Тестовый аккаунт' : me.generations_limit != null ? 'Презентации' : 'Участник пилота'}{me.generations_limit != null && <small>Осталось {me.generations_left} из {me.generations_limit}</small>}</span></div>}
       </header>
       <div className="content">
         {error && <div className="alert error" role="alert">{error}<button aria-label="Закрыть сообщение" onClick={() => setError('')}>×</button></div>}
         {loading ? <div className="empty"><span className="spinner"/><h2>Открываем PowerGuide…</h2></div> : !me ?
           <section className="welcome"><span className="eyebrow">ВАША ПРЕЗЕНТАЦИЯ</span><h1>Начните с идеи.</h1><p className="lead">Превратим описание и материалы в готовую презентацию — шаг за шагом.</p>
-            <div className="card login"><h2>Добро пожаловать</h2><p>Откройте персональную ссылку-приглашение или запустите приложение из Telegram-бота.</p>
+            <div className="card login"><h2>Добро пожаловать</h2><p>Для доступа к ПрезентацИИ нужен инвайт-код.</p>
+              <CodeLogin working={working} submit={code => execute(async () => {
+                await api('/auth/code', { method: 'POST', body: JSON.stringify({ code, init_data: initData() }) });
+                await refreshList(); setPresets(await api<Preset[]>('/presets'));
+              })}/>
+              <p className="hint">Нет кода? <a href={config?.request_code_url ?? 'https://t.me/PowerGuide_ru'} target="_blank" rel="noopener noreferrer">Запросить</a></p>
               {config?.dev_login && <button className="primary" disabled={working} onClick={() => void execute(async () => {
                 await api('/auth/dev', { method: 'POST' }); await refreshList(); setPresets(await api<Preset[]>('/presets'));
               })}>Открыть локальную версию <span>↗</span></button>}
@@ -167,9 +185,9 @@ function App() {
             </button>)}</div>}
           </> : <>
             <button className="back-link" onClick={home}>← Все презентации</button>
-            <section className="project-heading"><div><span className="eyebrow">ПРЕЗЕНТАЦИЯ #{project.id}</span><h1>{project.title}</h1></div><span className={'badge '+project.status}>{statusLabel(project.status)}</span></section>
+            <section className="project-heading"><div><span className="eyebrow">ПРЕЗЕНТАЦИЯ {project.number}</span><h1>{project.title}</h1></div><span className={'badge '+project.status}>{statusLabel(project.status)}</span></section>
             {project.origin === 'miniapp' && <ol className="stepper">{stepNames.map((name, i) => <li key={name} className={i === stepIndex[project.stage] ? 'current' : i < stepIndex[project.stage] ? 'done' : ''}><span>{i < stepIndex[project.stage] ? '✓' : i+1}</span><small>{name}</small></li>)}</ol>}
-            {project.busy && <section className="card progress" aria-live="polite"><span className="spinner"/><div><h2>{project.job?.progress || 'Готовим презентацию…'}</h2>{project.job?.estimate && <p className="estimate">{project.job.estimate}.</p>}{project.job?.overdue && <p className="estimate">{project.job.overdue}.</p>}<p>Можно закрыть приложение и вернуться позже. Прогресс сохраняется.</p></div></section>}
+            {project.busy && <section className="card progress" aria-live="polite"><span className="spinner"/><div><h2>{project.job?.progress || 'Готовим презентацию…'}</h2>{project.job?.estimate && <p className="estimate">{project.job.estimate}.</p>}{project.job?.overdue && <p className="estimate">{project.job.overdue}.</p>}<p>Можно закрыть страницу — работа не остановится. Готовая презентация появится здесь{me?.telegram ? ' и придёт в Telegram' : ''}.</p></div></section>}
             {!project.busy && project.job && ['failed','interrupted'].includes(project.job.status) && <div className="alert warning"><div><strong>{project.job.status === 'interrupted' ? 'Работа была прервана' : project.job.action === 'deliver' ? 'Не удалось отправить результат в чат' : 'Не удалось завершить шаг'}</strong><p>{project.job.error || 'Сохранённые этапы будут использованы повторно.'}</p></div>
               {project.actions.includes('retry') && <button className="secondary" disabled={working} onClick={() => void command('retry')}>Продолжить</button>}
               {project.actions.includes('deliver') && !me.is_dev && !me.is_guest && <button className="secondary" disabled={working} onClick={() => void command('deliver')}>Отправить ещё раз</button>}

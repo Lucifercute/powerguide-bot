@@ -26,7 +26,7 @@ from bot.pipeline import (
     user_image_kind, slide_kind, VOLUME_CHOICES, VOLUME_KEY, VOLUME_PRO, volume_choice,
     USAGE_CHOICES, USAGE_KEY, usage_choice,
     SOURCE_PICTURES, SOURCE_PICTURES_HIDDEN, SOURCE_PICTURES_OFF, OWN_PICTURES, MAX_OWN_PICTURES,
-    STYLE_SAMPLE, STYLE_SAMPLE_ALT, STANDARD_ONLY,
+    STYLE_SAMPLE, STYLE_SAMPLE_ALT, STANDARD_ONLY, NEW_TITLE,
 )
 from bot.source_images import for_slide
 from bot.editable.reference import kind_of as reference_kind
@@ -50,6 +50,20 @@ from bot.web.uploads import source_file, inspect_image, reference_document
 
 class Login(BaseModel):
     init_data: str = Field(max_length=16000)
+
+
+class CodeLogin(BaseModel):
+    code: str = Field(min_length=1, max_length=40)
+    init_data: str = Field(default='', max_length=16000)  # inside Telegram: the code is bound to this account
+
+
+CODE_REPLIES = {  # the site: why a code did not open the account
+    'invalid': (401, 'Код не подошёл. Проверьте его и введите ещё раз.'),
+    'used': (403, 'Этот код уже используется другим аккаунтом.'),
+    'revoked': (403, 'Этот код больше не действует. Попросите новый у того, кто его прислал.'),
+    'limited': (429, 'Слишком много неверных кодов. Попробуйте через час.'),
+}
+REQUEST_CODE_URL = 'https://t.me/PowerGuide_ru'
 
 
 class InvitationLogin(BaseModel):
@@ -169,11 +183,31 @@ def create_app(settings: WebSettings | None = None):
         if not settings.dev_auth or not is_loopback(request):
             raise HTTPException(403, 'Локальный вход здесь недоступен')
 
-    def session_response(uid, *, dev=False, invitation=None):
+    def session_response(uid, *, dev=False, invitation=None, code=None, request=None):
+        from bot.web.auth import CODE_SESSION
         response = JSONResponse({'user_id': uid, 'is_dev': dev})
-        response.set_cookie('powerguide_session', issue_session(uid, settings, dev=dev, invitation=invitation),
-                            httponly=True, secure=not dev, samesite='lax', max_age=43200, path='/api')
+        response.set_cookie('powerguide_session', issue_session(uid, settings, dev=dev, invitation=invitation, code=code),
+                            httponly=True, secure=not dev and not (request is not None and is_loopback(request)), samesite='lax', max_age=CODE_SESSION if code else 43200, path='/api')
         return response
+
+    @app.post('/api/v1/auth/code')
+    async def code_login(body: CodeLogin, request: Request, db=Depends(database)):
+        """The invite code is the account's key: on the site, in any browser, or inside Telegram."""
+        from bot.web import access
+        address = request.client.host if request.client else 'unknown'
+        if body.init_data:  # the Mini App: the code goes to this Telegram account, as in the bot
+            try:
+                uid = telegram_user(body.init_data, settings.bot_token)
+            except (ValueError, KeyError, TypeError):
+                raise HTTPException(401, 'Не удалось проверить вход. Откройте приложение заново из Telegram') from None
+            result = await access.redeem(db, uid, '', body.code)
+            if result != 'ok':
+                raise HTTPException(*CODE_REPLIES[result])
+            return session_response(uid, request=request)
+        result, code = await access.web_login(db, address, body.code)
+        if code is None:
+            raise HTTPException(*CODE_REPLIES[result])
+        return session_response(code['account_id'], code=code['code_hash'], request=request)
 
     @app.post('/api/v1/auth/invite')
     async def invitation_login(body: InvitationLogin, request: Request, db=Depends(database)):
@@ -199,7 +233,7 @@ def create_app(settings: WebSettings | None = None):
     async def config(request: Request):
         return {'dev_login': settings.dev_auth and is_loopback(request),
                 'modes': [m for m, enabled in [('standard', settings.standard_enabled), ('editable', settings.editable_enabled)] if enabled],
-                'max_slides': MAX_SLIDES, 'max_photo_slides': MAX_PHOTO_SLIDES, 'photo_min': [PHOTO_MIN_WIDTH, PHOTO_MIN_HEIGHT], 'daily_limit': settings.daily_limit, 'slide_types': list(SLIDE_TYPES),
+                'max_slides': MAX_SLIDES, 'max_photo_slides': MAX_PHOTO_SLIDES, 'photo_min': [PHOTO_MIN_WIDTH, PHOTO_MIN_HEIGHT], 'request_code_url': REQUEST_CODE_URL, 'slide_types': list(SLIDE_TYPES),
                 'pro_message': PRO_STUB, 'volume_choices': list(VOLUME_CHOICES), 'volume_pro': VOLUME_PRO, 'usage_choices': list(USAGE_CHOICES)}
 
     @app.post('/api/v1/auth/telegram')
@@ -218,7 +252,7 @@ def create_app(settings: WebSettings | None = None):
             raise HTTPException(401, 'Не удалось проверить вход. Откройте приложение заново из Telegram') from None
         from bot.web.access import is_allowed
         if not await is_allowed(db, settings, uid):
-            raise HTTPException(403, 'Сервис работает по приглашениям — откройте бот и пришлите инвайт-код.')
+            raise HTTPException(403, 'Для доступа к ПрезентацИИ нужен инвайт-код.')
         return session_response(uid)
 
     @app.post('/api/v1/auth/dev')
@@ -234,9 +268,11 @@ def create_app(settings: WebSettings | None = None):
 
     @app.get('/api/v1/me')
     async def me(user=Depends(current_user), db=Depends(database)):
-        usage = await row(db, "SELECT count FROM pilot_usage WHERE user_id=? AND day=date('now')", (user['uid'],))
+        from bot.web.access import limits
+        found = await limits(db, settings, user['uid'])
         return {'user_id': user['uid'], 'is_dev': user.get('dev', False), 'is_guest': bool(user.get('invite')),
-                'name': user.get('name', ''), 'used_today': usage['count'] if usage else 0, 'daily_limit': settings.daily_limit}
+                'name': user.get('name', ''), 'telegram': user['uid'] > 0 and not user.get('dev'),
+                'generations_left': found['left'], 'generations_limit': found['limit']}
 
     async def view(db, p):
         sid = p['id']
@@ -264,6 +300,9 @@ def create_app(settings: WebSettings | None = None):
                     actions += ['accept_background', 'standard_background']
                 if job['action'] == 'generate' and a.get('generation_mode') == 'editable' and settings.standard_enabled:
                     actions.append('generate')
+            from bot.web.access import OUT_OF_GENERATIONS
+            if job['error'] == OUT_OF_GENERATIONS:  # the code's budget is spent: nothing to repeat
+                actions = []
         previews = []
         for n in slides:  # pictures of the finished slides: the editable mode's or the standard one's
             kind = next((k for k in (editable_slide_kind(n), slide_kind(n)) if a.get(k)), None)
@@ -298,7 +337,7 @@ def create_app(settings: WebSettings | None = None):
                     'fit': image.fit, 'reason': image.reason, 'picture': by_path.get(image.path),
                     'width': image.width, 'height': image.height}
         return {
-            'id': sid, 'title': p['title'] or a.get(DESCRIPTION, '')[:80] or f'Презентация {sid}',
+            'id': sid, 'number': p.get('number') or sid, 'title': p['title'] or NEW_TITLE,
             'origin': p['origin'], 'status': p['status'], 'stage': stage, 'revision': p['revision'],
             'created_at': p['created_at'], 'description': a.get(DESCRIPTION, ''), 'note': a.get(SOURCES_NOTE, ''),
             'answers': await db.get_answers(sid), 'questions': [{'key': q.key, 'text': q.text, 'brief': q.label} for q in QuestionBank(settings.questions_path).load().questions],
@@ -325,7 +364,7 @@ def create_app(settings: WebSettings | None = None):
     @app.get('/api/v1/projects')
     async def projects(user=Depends(current_user), db=Depends(database)):
         ps = await rows(db, "SELECT * FROM sessions WHERE user_id=? AND NOT EXISTS (SELECT 1 FROM artifacts WHERE session_id=sessions.id AND kind='delete_requested') ORDER BY id DESC", (user['uid'],))
-        return [{'id': p['id'], 'title': p['title'] or f'Презентация {p["id"]}', 'status': p['status'], 'origin': p['origin'], 'created_at': p['created_at']} for p in ps]
+        return [{'id': p['id'], 'number': p.get('number') or p['id'], 'title': p['title'] or NEW_TITLE, 'status': p['status'], 'origin': p['origin'], 'created_at': p['created_at']} for p in ps]
 
     @app.post('/api/v1/projects', status_code=201)
     async def create(body: CreateProject, user=Depends(current_user), db=Depends(database)):
@@ -335,9 +374,12 @@ def create_app(settings: WebSettings | None = None):
                 if not body.replace_active:
                     raise Conflict('Есть активная презентация. Подтвердите её отмену перед созданием новой.')
                 await cancel(db, previous)
+            from bot.web.access import can_start, OUT_OF_GENERATIONS
+            if not await can_start(db, settings, user['uid']):
+                raise QuotaExceeded(OUT_OF_GENERATIONS)
             sid = await db.start_session(user['uid'])
             await update_project(db, sid, origin='miniapp', stage='sources', waiting_for='source_files')
-            if user.get('dev') or user.get('invite'):
+            if user.get('dev') or user.get('invite') or user['uid'] < 0:  # no Telegram chat to send to
                 await db.save_artifact(sid, 'notification_disabled', '1')
         return await view(db, await project(db, sid))
 
@@ -366,9 +408,9 @@ def create_app(settings: WebSettings | None = None):
                     raise Conflict('Отмените эту презентацию в чате или при создании новой')
                 await cancel(db, sid)
             elif body.action == 'deliver':
-                if p['status'] != 'completed' or user.get('dev') or user.get('invite'):
+                if p['status'] != 'completed' or user.get('dev') or user.get('invite') or user['uid'] < 0:
                     raise Conflict('Отправка доступна для готовой презентации участника Telegram')
-                await enqueue(db, sid, 'deliver', settings.daily_limit)
+                await enqueue(db, sid, 'deliver', settings)
             else:
                 await editable(db, p, body.revision)
                 a = await db.get_artifacts(sid)
@@ -378,7 +420,7 @@ def create_app(settings: WebSettings | None = None):
                 if failed and action not in ('retry','generate','accept_background','standard_background'):
                     raise Conflict('Сначала продолжите прерванный шаг')
                 async def queue(name):
-                    await enqueue(db, sid, name, settings.daily_limit)
+                    await enqueue(db, sid, name, settings)
 
                 async def background_accepted():
                     # With one enabled mode there is nothing to choose: generation starts now.
@@ -406,7 +448,6 @@ def create_app(settings: WebSettings | None = None):
                     if body.note is not None:
                         await db.save_artifact(sid, SOURCES_NOTE, body.note.strip(), 'user')
                     await db.save_answer(sid, RATIO_ANSWER_KEY, 'Формат слайдов', body.ratio)
-                    await update_project(db, sid, title=body.description.strip()[:80])
                     if action == 'analyze':
                         await queue('analyze')
                 elif action == 'delete_source' and stage == 'sources':

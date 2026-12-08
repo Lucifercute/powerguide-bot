@@ -45,6 +45,7 @@ FAKE_PASSPORT = Passport('# ПЕРСОНАЛЬНЫЙ СТИЛЬ', {'heading': 'I
 def fake_pipeline(image):
     return SimpleNamespace(
         analyze_survey=AsyncMock(return_value=({'about.type':'Компания'},'fake')),
+        title=AsyncMock(return_value='ТЕСТ: название презентации'),
         run_step=AsyncMock(side_effect=lambda step,*a: (PLAN_TEXT if step.kind=='plan' else 'Тестовые данные','fake')),
         find_sources=AsyncMock(return_value=''),
         place_pictures=AsyncMock(return_value=[]),  # pictures of step 1: none placed unless a test says so
@@ -232,7 +233,7 @@ class MiniAppTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.pipeline.slide.await_count,2)
         await self.work()  # independent notification job, disabled for local identity
         self.assertEqual(self.pipeline.slide.await_count,2)
-        self.assertEqual((await self.client.get('/api/v1/me')).json()['used_today'],1)
+        self.assertEqual((await row(self.db,'SELECT count(*) AS n FROM generation_usage'))['n'],1)  # a retry is not a new start
 
     async def test_only_editable_mode_starts_generation_with_the_background(self):
         self.settings.standard_enabled = False
@@ -430,7 +431,7 @@ class MiniAppTests(unittest.IsolatedAsyncioTestCase):
         p=await self.command(p,'retry');await self.work();p=await self.get(p)
         self.assertEqual(p['status'],'completed')
         self.assertEqual(self.pipeline.descriptions.await_count,1)
-        self.assertEqual((await self.client.get('/api/v1/me')).json()['used_today'],1)
+        self.assertEqual((await row(self.db,'SELECT count(*) AS n FROM generation_usage'))['n'],1)  # a retry is not a new start
 
     async def test_accept_original_background_after_failed_change(self):
         p=await self.to_plan();p=await self.command(p,'accept_plan');p=await self.command(p,'select_style')
@@ -505,19 +506,43 @@ class MiniAppTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(r.status_code,200)
 
     async def test_single_active_confirmation_quota_and_deletion(self):
-        self.settings.daily_limit=1
+        from bot.web import access
+        code=(await access.create_codes(self.db,1,generations=1))[0]
+        self.client.cookies.clear()
+        r=await self.client.post('/api/v1/auth/code',json={'code':code});self.assertEqual(r.status_code,200,r.text)
+        me=(await self.client.get('/api/v1/me')).json()
+        self.assertEqual((me['generations_left'],me['generations_limit'],me['telegram']),(1,1,False))
         p=await self.create();p=await self.command(p,'analyze',description='Первая')
         r=await self.client.post('/api/v1/projects',json={});self.assertEqual(r.status_code,409)
         r=await self.client.post('/api/v1/projects',json={'replace_active':True});self.assertEqual(r.status_code,201)
         new=r.json();self.assertEqual((await project(self.db,p['id']))['status'],'cancelled')
         self.assertEqual((await latest_job(self.db,p['id']))['status'],'cancelled')
-        r=await self.client.post(f'/api/v1/projects/{new["id"]}/commands',json={'action':'analyze','revision':new['revision'],'description':'Вторая'})
-        self.assertEqual(r.status_code,429)
-        folder=self.settings.files_dir/str(p['id']);folder.mkdir(parents=True);(folder/'source.txt').write_text('private')
-        r=await self.client.delete(f'/api/v1/projects/{p["id"]}');self.assertEqual(r.status_code,204)
-        self.assertFalse(folder.exists());self.assertIsNone(await project(self.db,p['id']))
-        # Deleting a project must not reset the user's daily spending allowance.
-        self.assertEqual((await self.client.get('/api/v1/me')).json()['used_today'],1)
+        # An abandoned presentation does not use a generation up; a finished one does.
+        self.assertEqual((await self.client.get('/api/v1/me')).json()['generations_left'],1)
+        await self.db.finish_session(new['id'])
+        self.assertEqual((await self.client.get('/api/v1/me')).json()['generations_left'],0)
+        r=await self.client.post('/api/v1/projects',json={});self.assertEqual(r.status_code,429)
+        self.assertIn('t.me/PowerGuide_ru',r.json()['detail'])
+        folder=self.settings.files_dir/str(new['id']);folder.mkdir(parents=True);(folder/'source.txt').write_text('private')
+        r=await self.client.delete(f'/api/v1/projects/{new["id"]}');self.assertEqual(r.status_code,204)
+        self.assertFalse(folder.exists());self.assertIsNone(await project(self.db,new['id']))
+        # Deleting a presentation does not give the generation back.
+        self.assertEqual((await self.client.get('/api/v1/me')).json()['generations_left'],0)
+
+    async def test_the_name_appears_after_the_analysis_and_stays(self):
+        p=await self.create();self.assertEqual(p['title'],'Новая презентация')
+        p=await self.command(p,'save_sources',description='Я ищу инвесторов для глэмпинга на речке Песь. Есть только идея')
+        self.assertEqual(p['title'],'Новая презентация')  # no cut description in the meantime
+        p=await self.command(p,'analyze',description=p['description']);await self.work();p=await self.get(p)
+        self.assertEqual(p['title'],'ТЕСТ: название презентации')
+        self.pipeline.title.assert_awaited_once()
+        self.assertEqual((await self.client.get('/api/v1/projects')).json()[0]['title'],'ТЕСТ: название презентации')
+
+    async def test_a_failed_name_leaves_the_placeholder(self):
+        from bot.llm import LLMError
+        self.pipeline.title.side_effect=LLMError('busy',quota_exceeded=True)
+        p=await self.create();p=await self.command(p,'analyze',description='Идея');await self.work();p=await self.get(p)
+        self.assertEqual((p['title'],p['stage']),('Новая презентация','survey'))
 
     async def test_duplicate_claims_and_job_rejection(self):
         p=await self.create();await self.command(p,'analyze',description='Test')
@@ -668,7 +693,7 @@ class MiniAppTests(unittest.IsolatedAsyncioTestCase):
         connections=[Database(path) for _ in range(3)]
         try:
             await asyncio.gather(*(db.connect() for db in connections))
-            self.assertEqual((await row(connections[0],'SELECT count(*) AS n FROM schema_migrations'))['n'],3)  # 3: invite codes
+            self.assertEqual((await row(connections[0],'SELECT count(*) AS n FROM schema_migrations'))['n'],5)  # 3: invite codes, 4: costs and code limits, 5: numbers in the account
             sid=await connections[0].start_session(42)
         finally:
             for db in connections:await db.close()

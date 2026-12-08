@@ -12,6 +12,8 @@ import httpx
 from google import genai
 from google.genai import errors, types
 
+from bot import costs
+
 log = logging.getLogger(__name__)
 
 RETRY_DELAYS = (3, 10)  # seconds before 2nd and 3rd attempt on the same model
@@ -124,7 +126,7 @@ class ImageLLM:
             image_config=types.ImageConfig(aspect_ratio=aspect_ratio),
         )
         return await _generate_with_fallback(
-            self.targets, contents, config, _first_image, retry_delays=IMAGE_RETRY_DELAYS, usage=usage
+            self.targets, contents, config, _first_image, retry_delays=IMAGE_RETRY_DELAYS, usage=usage, image=True
         )
 
 
@@ -136,15 +138,23 @@ async def _generate_with_fallback(
     retry_delays: tuple[int, ...] = RETRY_DELAYS,
     usage: dict | None = None,
     retry_empty: bool = False,
+    image: bool = False,
 ) -> tuple[T, str]:
     """Try each model in order with retries; return (extract(response), model name).
 
     A response that extract() turns into None (empty text, no image, blocked by
-    safety filters) is not retried on the same model: the next model is tried."""
+    safety filters) is not retried on the same model: the next model is tried.
+    Every attempt is recorded for the cost report (bot.costs); a failed one with its wait before the next."""
     last_error: Exception | None = None
     for target in targets:
         for attempt in range(len(retry_delays) + 1):
-            started = time.monotonic()
+            started, wall = time.monotonic(), time.time()
+
+            async def lost(wait: float = 0, response=None):
+                spent = _usage_dict(response) if response is not None else {}
+                await costs.record(kind='call', model=target.name, ok=False, usage=spent, started=wall,
+                                   seconds=time.monotonic() - started + wait,
+                                   cost=costs.call_cost(target.name, spent, image) if spent else 0.0)
             try:
                 response = await target.client.aio.models.generate_content(
                     model=target.model, contents=contents, config=config
@@ -153,30 +163,39 @@ async def _generate_with_fallback(
                 last_error = e
                 log.warning("Gemini %s attempt %d failed: %s %s", target.name, attempt + 1, e.code, _first_line(e))
                 if e.code not in RETRYABLE_CODES or attempt == len(retry_delays) or _is_long_quota(e):
+                    await lost()
                     break  # give up on this model, try the next one
+                await lost(retry_delays[attempt])
                 await asyncio.sleep(retry_delays[attempt])
                 continue
             except NETWORK_ERRORS as e:  # network errors and timeouts
                 last_error = e
                 log.warning("Gemini %s attempt %d network error: %r", target.name, attempt + 1, e)
                 if attempt == len(retry_delays):
+                    await lost()
                     break
+                await lost(retry_delays[attempt])
                 await asyncio.sleep(retry_delays[attempt])
                 continue
             result = extract(response)
             if result is not None:
                 log.info("Gemini %s ok on attempt %d, %s", target.name, attempt + 1, _usage(response))
+                spent = _usage_dict(response)
+                seconds = time.monotonic() - started
                 if usage is not None:
-                    usage.update(_usage_dict(response), model=target.name,
-                                 seconds=round(time.monotonic() - started, 1))
+                    usage.update(spent, model=target.name, seconds=round(seconds, 1))
+                await costs.record(kind='call', model=target.name, usage=spent, images=int(image), started=wall,
+                                   seconds=seconds, cost=costs.call_cost(target.name, spent, image))
                 return result, target.name
             reason = _finish_reason(response)
             log.warning("Gemini %s returned an empty result (finish reason: %s)", target.name, reason)
             # A text model sometimes answers nothing with a normal STOP: the same request usually works next time.
             # Safety blocks and empty images are not retried on the same model.
             if retry_empty and reason and reason.endswith('STOP') and attempt < len(retry_delays):
+                await lost(retry_delays[attempt], response)
                 await asyncio.sleep(retry_delays[attempt])
                 continue
+            await lost(response=response)
             break
     raise LLMError(
         f"all models failed, last error: {last_error}",
@@ -211,7 +230,7 @@ def _usage(response: types.GenerateContentResponse) -> str:
 
 
 def _usage_dict(response: types.GenerateContentResponse) -> dict:
-    usage = response.usage_metadata
+    usage = getattr(response, 'usage_metadata', None)
     if usage is None:
         return {}
     return {"input": usage.prompt_token_count or 0, "output": usage.candidates_token_count or 0,

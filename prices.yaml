@@ -1,0 +1,17 @@
+# Цены для учёта расходов (bot/costs.py). Новые цены — новой датой: стоимость считается в момент
+# обращения и сохраняется с этой датой, прошлые записи не пересчитываются.
+date: 2026-11-19
+source: Vertex AI, проект бота (проверено 19.11.2026); Tavily — тариф pay-as-you-go
+# $ за 1 млн токенов. «Мышление» оплачивается как выход.
+text:
+  gemini-3.1-pro-preview: {input: 2.0, output: 12.0}
+  gemini-3.6-flash: {input: 1.5, output: 7.5}
+  gemini-3.5-flash: {input: 1.5, output: 9.0}
+  gemini-3.5-flash-lite: {input: 0.3, output: 2.5}
+# Картинка: $ за штуку (оценка по счёту Google Cloud) + вход по цене за 1 млн токенов.
+images:
+  gemini-nano-banana-2.1: {image: 0.07, input: 0.5}
+  gemini-3-pro-image: {image: 0.134, input: 2.0}
+# Один поисковый запрос (basic = 1 кредит).
+search:
+  tavily: 0.008

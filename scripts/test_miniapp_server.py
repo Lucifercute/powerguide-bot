@@ -63,13 +63,22 @@ if __name__ == '__main__':
             return app.state.browser_invitation
         app.router.routes.insert(0, app.router.routes.pop())  # before the SPA static mount
 
+        @app.get('/_test/code')
+        async def test_code():
+            return {'code': app.state.browser_code}
+        app.router.routes.insert(0, app.router.routes.pop())
+
         @asynccontextmanager
         async def lifespan(app):
             async with original_lifespan(app):
                 from bot.db import Database
                 from bot.web.invitations import create_invitation
                 db=Database(settings.db_path);await db.connect(migrate=False)
-                try:app.state.browser_invitation=await create_invitation(db,'Друг — тест')
+                from bot.web.access import create_codes
+                try:
+                    app.state.browser_invitation=await create_invitation(db,'Друг — тест')
+                    app.state.browser_code=(await create_codes(db,1,'Тестовый стенд'))[0]
+                    print('Инвайт-код стенда:', app.state.browser_code, flush=True)
                 finally:await db.close()
                 worker=Worker(settings,pipeline,QuestionBank(settings.questions_path))
                 task=asyncio.create_task(worker.run())
