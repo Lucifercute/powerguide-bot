@@ -693,7 +693,7 @@ class MiniAppTests(unittest.IsolatedAsyncioTestCase):
         connections=[Database(path) for _ in range(3)]
         try:
             await asyncio.gather(*(db.connect() for db in connections))
-            self.assertEqual((await row(connections[0],'SELECT count(*) AS n FROM schema_migrations'))['n'],5)  # 3: invite codes, 4: costs and code limits, 5: numbers in the account
+            self.assertEqual((await row(connections[0],'SELECT count(*) AS n FROM schema_migrations'))['n'],6)  # 3: invite codes, 4: costs and code limits, 5: numbers in the account, 6: job times
             sid=await connections[0].start_session(42)
         finally:
             for db in connections:await db.close()

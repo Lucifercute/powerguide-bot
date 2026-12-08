@@ -95,6 +95,14 @@ async def migrate(conn):
             INSERT OR REPLACE INTO account_numbers(user_id,last) SELECT user_id, max(number) FROM sessions GROUP BY user_id;
         ''')
         await conn.execute('INSERT OR IGNORE INTO schema_migrations VALUES (5)')
+    if 6 not in versions:  # when a job left the queue and when it ended: the queue informer and the estimates
+        async with conn.execute('PRAGMA table_info(presentation_jobs)') as cur:
+            columns = {r[1] for r in await cur.fetchall()}
+        for name in ('started_at', 'finished_at'):
+            if name not in columns:
+                await conn.execute(f'ALTER TABLE presentation_jobs ADD COLUMN {name} TEXT')
+        await conn.execute('CREATE INDEX IF NOT EXISTS jobs_by_status ON presentation_jobs(status, id)')
+        await conn.execute('INSERT OR IGNORE INTO schema_migrations VALUES (6)')
 
 
 class Conflict(ValueError):

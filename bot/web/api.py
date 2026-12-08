@@ -322,8 +322,10 @@ def create_app(settings: WebSettings | None = None):
         job_view = {k: job[k] for k in ('id','action','status','progress','error')} if job else None
         if busy:  # «Это займёт 2–5 мин», past the upper bound — the delay line
             from bot import chat_feed
-            job_view.update(chat_feed.job_estimate(job['action'], job['created_at'],
-                                                   await chat_feed.estimate(db, sid, job['action'])))
+            queue = (await chat_feed.queue_wait(db, settings.concurrency, job['id'])
+                     if job['status'] == 'queued' and job['action'] != 'deliver' else None)
+            job_view.update(chat_feed.job_estimate(job['action'], job.get('started_at') or job['created_at'],
+                                                   await chat_feed.estimate(db, sid, job['action']), queue))
 
         def slide_image(n):
             if user_image_kind(n) not in a:

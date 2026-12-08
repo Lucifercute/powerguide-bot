@@ -110,6 +110,8 @@ class Worker:
                 await chat_feed.wait_progress(self.bot, chat, text)
 
         # The chat's wait (sent when the job was queued): the delay note past the estimate, gone at the end.
+        if chat is not None:
+            await chat_feed.job_started(self.bot, chat)  # out of the queue: the usual line, the delay from now
         watcher = asyncio.create_task(chat_feed.watch(self.bot, chat)) if chat is not None else None
         account = None
         try:
@@ -168,6 +170,11 @@ class Worker:
         finally:
             if account is not None:
                 costs.record_end(account)  # the end of the job: the stages' time is counted up to here
+            try:  # the work time of the job: the estimates are taken from it (chat_feed.history)
+                await db.conn.execute("UPDATE presentation_jobs SET finished_at=datetime('now') WHERE id=? AND finished_at IS NULL", (jid,))
+                await db.commit()
+            except Exception:
+                log.warning('Finish time of job %s not saved', jid)
             if watcher is not None:
                 watcher.cancel()
                 await asyncio.gather(watcher, return_exceptions=True)
@@ -179,7 +186,7 @@ class Worker:
         async with db.transaction():
             job = await row(db, "SELECT j.* FROM presentation_jobs j JOIN sessions s ON s.id=j.session_id WHERE j.status='queued' AND (s.status='in_progress' OR (j.action='deliver' AND s.status='completed')) ORDER BY j.id LIMIT 1")
             if job:
-                await db.conn.execute("UPDATE presentation_jobs SET status='running',updated_at=datetime('now') WHERE id=? AND status='queued'", (job['id'],))
+                await db.conn.execute("UPDATE presentation_jobs SET status='running',updated_at=datetime('now'),started_at=datetime('now') WHERE id=? AND status='queued'", (job['id'],))
             return job
 
     async def run(self):

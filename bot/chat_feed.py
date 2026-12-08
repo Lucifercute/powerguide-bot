@@ -330,8 +330,41 @@ def delay_minutes(lo: int, hi: int) -> int:
     return max(1, math.ceil((hi - lo) / 2))
 
 
+HISTORY = 30  # the last finished jobs of an action the estimate is taken from
+HISTORY_MIN = 5  # fewer — the fixed ESTIMATES
+_history: dict[tuple[str, str], tuple[float, tuple[int, int] | None]] = {}
+
+
+async def history(db, action: str) -> tuple[int, int] | None:
+    """Minutes (from, to) by the last finished jobs of the action: the 25th and the 85th percentile
+    of their work time (queue wait not included). Cached for a minute."""
+    key = (str(getattr(db, 'path', '')), action)
+    cached = _history.get(key)
+    if cached and time.monotonic() - cached[0] < 60:
+        return cached[1]
+    found = None
+    with suppress(Exception):
+        async with db.conn.execute(
+                "SELECT (julianday(finished_at)-julianday(started_at))*1440 AS m FROM presentation_jobs "
+                "WHERE action=? AND status='succeeded' AND started_at IS NOT NULL AND finished_at IS NOT NULL "
+                "ORDER BY id DESC LIMIT ?", (action, HISTORY)) as cur:
+            minutes = sorted(r[0] for r in await cur.fetchall() if r[0] is not None and r[0] >= 0)
+        if len(minutes) >= HISTORY_MIN:
+            def part(q):
+                return minutes[min(len(minutes) - 1, int(q * (len(minutes) - 1) + 0.5))]
+            lo = math.floor(part(0.25))
+            found = (lo, max(lo + 1, math.ceil(part(0.85))))
+    _history[key] = (time.monotonic(), found)
+    return found
+
+
+async def _usual(db, action: str) -> tuple[int, int]:
+    return await history(db, action) or ESTIMATES[action]
+
+
 async def estimate(db, session_id: int, action: str) -> tuple[int, int]:
-    """Minutes (from, to) for an action of this session."""
+    """Minutes (from, to) for an action of this session: by the history of finished jobs, while
+    there is little of it — the fixed ESTIMATES (and always for the brand book and short plans)."""
     from bot.pipeline import PLAN, STYLE_REF
     key = action
     if action == 'background':
@@ -346,9 +379,46 @@ async def estimate(db, session_id: int, action: str) -> tuple[int, int]:
             if len(plan_slides(await db.get_artifact(session_id, PLAN.kind) or '')) <= SHORT_PLAN:
                 key = 'generate_short'
     elif action == 'plan' and await autopilot(db, session_id):  # «без вопросов»: the plan and the slides
-        lo, hi = ESTIMATES['plan']
-        return lo + ESTIMATES['generate'][0], hi + ESTIMATES['generate'][1]
+        (lo, hi), (glo, ghi) = await _usual(db, 'plan'), await _usual(db, 'generate')
+        return lo + glo, hi + ghi
+    if key == action and key in ESTIMATES:
+        return await _usual(db, key)
     return ESTIMATES.get(key, ESTIMATES['generate'])
+
+
+def _elapsed(started_at: str | None) -> float:
+    """Minutes since a job started (SQLite UTC time); unknown — 0."""
+    from datetime import datetime, timezone
+    with suppress(Exception):
+        started = datetime.fromisoformat(started_at).replace(tzinfo=timezone.utc).timestamp()
+        return max(0.0, (time.time() - started) / 60)
+    return 0.0
+
+
+async def queue_wait(db, concurrency: int, job_id: int | None = None) -> tuple[int, int, int] | None:
+    """(place in the queue, minutes from, to) before the job starts; None — a slot is free.
+    job_id None — a job about to be queued (it goes last). Deliveries take no time and are not counted."""
+    import heapq
+    async with db.conn.execute("SELECT id,session_id,action,status,started_at FROM presentation_jobs "
+                               "WHERE status IN ('queued','running') AND action!='deliver' ORDER BY id") as cur:
+        jobs = [dict(r) for r in await cur.fetchall()]
+    running = [j for j in jobs if j['status'] == 'running']
+    ahead = [j for j in jobs if j['status'] == 'queued' and (job_id is None or j['id'] < job_id)]
+    if len(running) + len(ahead) < concurrency:
+        return None
+    times = {}
+    for j in running + ahead:
+        times[j['id']] = await estimate(db, j['session_id'], j['action'])
+    starts = []
+    for side in (0, 1):  # the earliest and the latest
+        slots = [max(0.0, times[j['id']][side] - _elapsed(j['started_at'])) for j in running]
+        slots += [0.0] * max(0, concurrency - len(slots))
+        heapq.heapify(slots)
+        for j in ahead:
+            heapq.heappush(slots, heapq.heappop(slots) + times[j['id']][side])
+        starts.append(slots[0])
+    lo = math.floor(starts[0])
+    return len(ahead) + 1, lo, max(lo + 1, math.ceil(starts[1]))
 
 
 async def autopilot(db, session_id: int) -> bool:
@@ -356,6 +426,14 @@ async def autopilot(db, session_id: int) -> bool:
     with suppress(Exception):
         return await db.get_artifact(session_id, AUTOPILOT) is not None
     return False
+
+
+def _queue_line(title: str, place: int, qlo: int, qhi: int, lo: int, hi: int, quiet: bool) -> str:
+    if quiet:
+        return (f'Презентация будет готова примерно через {interval(qlo + lo, qhi + hi)}: '
+                f'сейчас очередь, вы {place}-й.\nМожно закрыть Telegram — пришлю её сюда.')
+    return (f'{title}: вы {place}-й в очереди, начнём примерно через {interval(qlo, qhi)}, '
+            f'сама работа займёт {interval(lo, hi)}.\nМожно закрыть Telegram — результат придёт в этот чат.')
 
 
 def _line(title: str, lo: int, hi: int, quiet: bool = False) -> str:
@@ -373,13 +451,23 @@ async def start_wait(bot, chat_id: int, db, session_id: int, action: str) -> Non
     if quiet and action == 'generate' and 'line' in await _wait_rows(chat_id):
         return  # «без вопросов»: the wait of the whole presentation goes on
     lo, hi = await estimate(db, session_id, action)
+    settings = getattr(db, 'queue_settings', None)
+    queue = None
+    if settings is not None:  # all places busy: the place in the queue and when the work starts
+        with suppress(Exception):
+            queue = await queue_wait(db, settings.concurrency)
     await drop(bot, chat_id, WAIT)
     note = {'lo': lo, 'hi': hi, 'started': time.time(), 'title': TITLES[action], 'quiet': quiet}
+    text = _line(TITLES[action], lo, hi, quiet)
+    if queue:  # the delay line counts from now to the end of the work; the start of the job resets it
+        place, qlo, qhi = queue
+        note.update(lo=qlo + lo, hi=qhi + hi, queued=True, work=[lo, hi])
+        text = _queue_line(TITLES[action], place, qlo, qhi, lo, hi, quiet)
     try:
         with group(WAIT, note=json.dumps({'part': 'icon'})):
             await bot.send_message(chat_id, '⏳')
             _note.set(json.dumps({'part': 'line', **note}, ensure_ascii=False))
-            await bot.send_message(chat_id, _line(TITLES[action], lo, hi, quiet))
+            await bot.send_message(chat_id, text)
     except Exception:
         log.exception('Chat feed: wait not shown in chat %s', chat_id)
 
@@ -404,6 +492,23 @@ async def wait_progress(bot, chat_id: int, text: str) -> None:
             message_id, note = line
             await bot.edit_message_text(_line(text.rstrip('.…'), note['lo'], note['hi']),
                                         chat_id=chat_id, message_id=message_id)
+
+
+async def job_started(bot, chat_id: int) -> None:
+    """The job left the queue: «Делаю слайды. Это займёт…», the delay counts from now.
+    «Без вопросов» keeps its line: it already counts to the end of the presentation."""
+    if _path is None:
+        return
+    with suppress(Exception):
+        line = (await _wait_rows(chat_id)).get('line')
+        if not line or not line[1].get('queued') or line[1].get('quiet'):
+            return
+        message_id, note = line
+        lo, hi = note['work']
+        note.update(lo=lo, hi=hi, started=time.time(), queued=False)
+        await _exec('UPDATE chat_messages SET note=? WHERE chat_id=? AND message_id=?',
+                    (json.dumps({**note, 'part': 'line'}, ensure_ascii=False), int(chat_id), message_id))
+        await bot.edit_message_text(_line(note['title'], lo, hi), chat_id=chat_id, message_id=message_id)
 
 
 def reporter(message):
@@ -450,15 +555,18 @@ async def watch(bot, chat_id: int, tick: float = 10) -> None:
             log.exception('Chat feed: delay not shown in chat %s', chat_id)
 
 
-def job_estimate(action: str, created_at: str, lo_hi: tuple[int, int] | None) -> dict:
-    """For the Mini App: «Это займёт 2–5 мин» and, past the upper bound, the delay line."""
+def job_estimate(action: str, started_at: str | None, lo_hi: tuple[int, int] | None,
+                 queue: tuple[int, int, int] | None = None) -> dict:
+    """For the Mini App: «Это займёт 2–5 мин» and, past the upper bound, the delay line; a job waiting
+    for a free place — its place and when it starts (the delay is counted from the start)."""
     if action not in TITLES or not lo_hi:
         return {}
     lo, hi = lo_hi
+    if queue:
+        place, qlo, qhi = queue
+        return {'estimate': f'Вы {place}-й в очереди, начнём примерно через {interval(qlo, qhi)}, '
+                            f'сама работа займёт {interval(lo, hi)}'}
     out = {'estimate': f'Это займёт {interval(lo, hi)}'}
-    from datetime import datetime, timezone
-    with suppress(Exception):
-        started = datetime.fromisoformat(created_at).replace(tzinfo=timezone.utc).timestamp()
-        if time.time() > started + 60 * hi:
-            out['overdue'] = f'Занимает больше обычного — ещё примерно {delay_minutes(lo, hi)} мин'
+    if started_at and _elapsed(started_at) > hi:
+        out['overdue'] = f'Занимает больше обычного — ещё примерно {delay_minutes(lo, hi)} мин'
     return out
