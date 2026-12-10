@@ -3,6 +3,7 @@ import asyncio
 import io
 import json
 import logging
+import os
 import re
 from contextlib import suppress
 from html import escape
@@ -2044,6 +2045,26 @@ async def cmd_cancel(message: Message, db: Database) -> None:
             await db.finish_session(session_id, status="cancelled")
         await _running.cancel(session_id)
         await message.answer("Презентация отменена.", reply_markup=start_keyboard)
+
+
+@router.message(Command("codes", "codes_list"))
+async def cmd_codes(message: Message, db: Database) -> None:
+    """Invite codes from the chat: only for PILOT_CODE_ADMIN_IDS; anyone else's /codes is ordinary text."""
+    from aiogram.dispatcher.event.bases import SkipHandler
+    from bot.web import code_commands
+    if message.from_user.id not in code_commands.code_admin_ids():
+        raise SkipHandler
+    command, _, args = (message.text or '').partition(' ')
+    try:
+        if command.split('@')[0] == '/codes_list':
+            text = await code_commands.list_text(db, args.strip())
+        else:
+            me = await message.bot.me()
+            text = await code_commands.create_text(db, args, me.username, os.getenv('MINIAPP_URL', ''))
+    except ValueError as error:
+        text = str(error)
+    for start in range(0, len(text), 4000):
+        await message.answer(text[start:start + 4000], disable_web_page_preview=True)
 
 
 @router.message(F.text)

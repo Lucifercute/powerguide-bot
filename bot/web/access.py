@@ -24,6 +24,7 @@ ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'  # no 0/O, 1/I/L: easy to read out 
 PREFIX = 'PG'
 ATTEMPTS = 5  # wrong codes per hour per Telegram user or per address on the site
 GENERATIONS = 5  # finished presentations per code
+GENERATIONS_LARGE = 3  # presentations per code of up to 10 slides (10.12.2026)
 SLIDES = (MAX_SLIDES, MAX_SLIDES_LARGE)  # the slide limits a code can give; its mark: -6, -10
 WEB_ACCOUNTS = -1_000_000  # accounts of codes used on the site first: below the test invitations' IDs
 OUT_OF_GENERATIONS = ('Бесплатные генерации закончились. Чтобы сделать ещё презентации, напишите нам: '

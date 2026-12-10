@@ -1,0 +1,53 @@
+"""/codes and /codes_list in the bot (10.12.2026): only PILOT_CODE_ADMIN_IDS may issue codes."""
+import os
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from bot.db import Database
+from bot.web import access, code_commands as cc
+
+
+class CodeCommandTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.folder = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.db = Database(Path(self.folder.name) / 'bot.db')
+        await self.db.connect()
+
+    async def asyncTearDown(self):
+        await self.db.close()
+        self.folder.cleanup()
+
+    def test_admins_from_env(self):
+        with patch.dict(os.environ, {'PILOT_CODE_ADMIN_IDS': '176774489, 42'}):
+            self.assertEqual(cc.code_admin_ids(), {176774489, 42})
+        with patch.dict(os.environ, {'PILOT_CODE_ADMIN_IDS': ''}):
+            self.assertEqual(cc.code_admin_ids(), frozenset())
+
+    def test_command_recognized(self):
+        for text in ('/codes 5', '/codes', '/codes_list', '/codes@powerguide_ai_bot 3 -10 x'):
+            self.assertTrue(cc.is_code_command(text), text)
+        for text in ('/codesx', 'codes 5', None, '/start'):
+            self.assertFalse(cc.is_code_command(text), text)
+
+    def test_parse(self):
+        self.assertEqual(cc.parse('5 Конференция 05.12'), (5, 6, 'Конференция 05.12'))
+        self.assertEqual(cc.parse('3 -10 Пилот'), (3, 10, 'Пилот'))
+        self.assertEqual(cc.parse('2 10'), (2, 10, ''))
+        for bad in ('', 'пять', '0', '51'):
+            with self.assertRaises(ValueError):
+                cc.parse(bad)
+
+    async def test_create_and_list(self):
+        text = await cc.create_text(self.db, '2 -10 Пилот', 'powerguide_ai_bot', 'https://prez.beloff.pro')
+        self.assertIn('по 3 презентации до 10 слайдов', text)
+        self.assertEqual(text.count('https://t.me/powerguide_ai_bot?start=PG-'), 2)
+        found = await access.list_codes(self.db, 'Пилот')
+        self.assertEqual([(c['generations'], c['max_slides']) for c in found], [(3, 10), (3, 10)])
+        listing = await cc.list_text(self.db, '')
+        self.assertTrue(listing.startswith('Кодов 2, свободно 2'))
+
+
+if __name__ == '__main__':
+    unittest.main()

@@ -5,6 +5,7 @@ from aiogram.types import CallbackQuery, InlineKeyboardMarkup, InlineKeyboardBut
 from bot.db import Database
 from bot.jobs import session_locks
 from bot.web.access import is_allowed, looks_like_code, redeem
+from bot.web.code_commands import code_admin_ids, is_code_command
 from bot.web.storage import project, latest_job, enqueue, Conflict, QuotaExceeded
 
 
@@ -60,6 +61,8 @@ class PilotMiddleware(BaseMiddleware):
                     if event is None:
                         return
                     message = event
+                if not callback and is_code_command(getattr(message, 'text', None)) and user.id in code_admin_ids():
+                    return await handler(event, data)  # /codes: whatever the presentation is doing
                 active = await db.get_active_session(user.id)
                 p = await project(db, active) if active else None
                 code = event.data if callback else ''
