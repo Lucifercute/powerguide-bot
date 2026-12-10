@@ -29,8 +29,8 @@ from PIL import ImageOps, ImageStat
 
 log = logging.getLogger(__name__)
 
-MIN_SIDE = 300  # px: smaller is an icon or a thumbnail
-MIN_PIXELS = 150_000
+MIN_SIDE = 300  # px, the longer side: smaller is an icon or a thumbnail (10.12.2026: a 500×289 scheme is a picture)
+MIN_PIXELS = 100_000
 MAX_RATIO = 4.0  # longer side / shorter side: past it a line, a strip or a banner
 MIN_SPREAD = 12  # brightness standard deviation: below it a flat fill
 REPEATED_ON = 3  # the same picture on this many pages or slides is a logo or a page decoration
@@ -255,7 +255,7 @@ def _pdf(path: Path):
                     if shared:
                         taken[image.objgen] = None
                     picture = pikepdf.PdfImage(image)
-                    if picture.width * picture.height > MAX_PIXELS or min(picture.width, picture.height) < MIN_SIDE:
+                    if picture.width * picture.height > MAX_PIXELS or max(picture.width, picture.height) < MIN_SIDE:
                         continue  # too large to open, or an icon: not taken out at all
                     out = io.BytesIO()
                     picture.extract_to(stream=out)  # JPEG stays the original JPEG
@@ -292,7 +292,7 @@ def _large(data: bytes) -> bool:
             width, height = image.size
     except Exception:
         return False
-    return min(width, height) >= MIN_SIDE and width * height >= MIN_PIXELS and width * height <= MAX_PIXELS
+    return max(width, height) >= MIN_SIDE and width * height >= MIN_PIXELS and width * height <= MAX_PIXELS
 
 
 def _fingerprint(data: bytes) -> str | None:
@@ -315,7 +315,7 @@ def _usable(data: bytes) -> tuple[int, int] | None:
     """(width, height) of a picture worth a slide, or None."""
     with PILImage.open(io.BytesIO(data)) as image:
         width, height = image.size
-        if min(width, height) < MIN_SIDE or width * height < MIN_PIXELS:
+        if max(width, height) < MIN_SIDE or width * height < MIN_PIXELS:
             return None
         if max(width, height) / min(width, height) > MAX_RATIO:
             return None

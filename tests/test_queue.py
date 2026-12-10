@@ -65,11 +65,12 @@ class QueueTests(unittest.IsolatedAsyncioTestCase):
         from bot.pipeline import PLAN
         await self.db.save_artifact(sid, PLAN.kind, '\n'.join(f'СЛАЙД {n}\nЗаголовок: т' for n in range(1, 7)))
         self.assertEqual(await chat_feed.estimate(self.db, sid, 'generate'), chat_feed.ESTIMATES['generate'])
-        for minutes in (5, 6, 6, 7, 8, 9):
+        # Half minutes: whole ones sit right on the rounding border (julianday keeps them as 5.9999… or 6.0001…).
+        for minutes in (5.5, 6.5, 6.5, 7.5, 8.5, 9.5):
             await self.job(status='succeeded', started=ago(minutes + 1), finished=ago(1))
         chat_feed._history.clear()
         lo, hi = await chat_feed.estimate(self.db, sid, 'generate')
-        self.assertEqual((lo, hi), (5, 8))  # the 25th and the 85th percentile of 5, 6, 6, 7, 8, 9
+        self.assertEqual((lo, hi), (6, 9))  # the 25th and the 85th percentile: 6.5 down, 8.5 up
 
     def test_mini_app_lines(self):
         self.assertEqual(chat_feed.job_estimate('generate', None, (4, 11), (2, 3, 9)),

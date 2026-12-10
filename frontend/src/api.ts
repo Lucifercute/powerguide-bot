@@ -1,7 +1,7 @@
 export type Summary = { id: number; number: number; title: string; status: string; origin: string; created_at: string };
 export type Project = Summary & {
   revision: number; stage: string; description: string;
-  answers: Record<string, string>; questions: { key: string; text: string; brief?: string }[];
+  answers: Record<string, string>; max_slides?: number; questions: { key: string; text: string; brief?: string }[];
   sources: { position: number; name: string; comment: string }[]; sources_confirmed: boolean; notes: string[];
   pictures: Picture[]; pictures_hidden: {dropped: number; over: number; unread: number};
   slides: { number: number; text: string; title: string; type: string; content: string; missing: string[]; image: string | null; caption: string | null; source: string | null; fit: 'cover' | 'whole' | null; reason: string | null; picture: string | null; width: number | null; height: number | null }[];
@@ -15,7 +15,7 @@ export type Project = Summary & {
 // Pictures for the slides on step 1: taken out of the source files (own=false) or added by the user.
 export type Picture = { key: string; url: string; source: string; width: number; height: number; own: boolean; use: boolean };
 export type Config = { dev_login: boolean; modes: string[]; max_slides: number; max_photo_slides: number; photo_min?: [number, number]; request_code_url?: string; slide_types: string[]; pro_message?: string; volume_choices?: string[]; volume_pro?: string; usage_choices?: string[] };
-export type Me = { user_id: number; is_dev: boolean; is_guest?: boolean; name?: string; telegram?: boolean; generations_left?: number | null; generations_limit?: number | null };
+export type Me = { user_id: number; is_dev: boolean; is_guest?: boolean; name?: string; telegram?: boolean; generations_left?: number | null; generations_limit?: number | null; slide_limit?: number; volume_choices?: string[]; volume_pro?: string };
 export type Preset = { number: number; preview: string };
 export class ApiError extends Error {
   constructor(public status: number, message: string) { super(message); }

@@ -193,3 +193,25 @@ test('slide form keeps the field names fixed, offers known types and unlocks the
   await page.getByRole('button', { name: 'Удалить', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Мои презентации' })).toBeVisible();
 });
+
+test('a code marked -10 offers 7–10 slides, a usual one only up to 6; both show the Pro label', async ({ page }) => {
+  await page.route('https://telegram.org/**', route => route.abort());
+  const { code, code_large } = await (await page.request.get('/_test/code')).json();
+  const shots = process.env.SHOTS;
+  for (const [typed, left, extra, pro] of [[code_large, 'Осталось 3 из 3', true, '10+ слайдов в Pro-версии'],
+                                           [code, 'Осталось 5 из 5', false, '6+ слайдов в Pro-версии']] as const) {
+    await page.context().clearCookies();
+    await page.goto('/');
+    await page.getByLabel('Инвайт-код').fill(typed);
+    await page.getByRole('button', { name: 'Войти' }).click();
+    await expect(page.getByText(left)).toBeVisible();
+    await page.getByRole('button', { name: '＋ Новая презентация', exact: true }).click();
+    await page.getByLabel(/Описание презентации/).fill('ТЕСТ: объём презентации');
+    await page.getByRole('button', { name: /Изучить материалы/ }).click();
+    await expect(page.getByRole('heading', { name: 'Проверьте бриф на презентацию' })).toBeVisible({ timeout: 15000 });
+    await expect(page.getByRole('button', { name: '7–10 слайдов' })).toHaveCount(extra ? 1 : 0);
+    await expect(page.getByRole('button', { name: pro })).toBeVisible();
+    if (shots) await page.getByRole('group', { name: /слайд|объём/i }).first().locator('..').screenshot({ path: `${shots}/volume-${extra ? 10 : 6}.png` });
+    if (extra) await page.getByRole('button', { name: '7–10 слайдов' }).click();
+  }
+});

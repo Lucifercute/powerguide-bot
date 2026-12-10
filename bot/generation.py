@@ -11,7 +11,7 @@ from aiogram.types import Message, BufferedInputFile, InputMediaPhoto, InlineKey
 from bot.db import Database
 from bot.export import build_pdf, build_editable_pptx
 from bot.llm import Image, LLMError
-from bot.pipeline import (Pipeline, STYLE, DESCRIPTIONS, PLAN, MAX_SLIDES,
+from bot.pipeline import (Pipeline, STYLE, DESCRIPTIONS, PLAN, slide_ceiling,
                          slide_kind, user_image_failed_kind, slide_prompt_kind, slide_marked_kind,
                          text_check_kind, validate_descriptions)
 from bot.runtime import _running, load_user_images, save_image, load_image, session_ratio, chosen_background
@@ -76,12 +76,13 @@ async def generate_standard(db, pipeline, files_dir, session_id, progress):
         await db.delete_artifact(session_id, DESCRIPTIONS)
         await notify(progress, "Описание слайдов неполное. Нажмите «Повторить», чтобы подготовить его заново.")
         raise LLMError("Не удалось завершить генерацию. Прогресс сохранён.")
-    if len(blocks) > MAX_SLIDES:
+    ceiling = slide_ceiling(await db.get_answers(session_id))
+    if len(blocks) > ceiling:
         await notify(progress,
-            f"В плане {len(blocks)} слайдов, а в демо-версии можно не больше {MAX_SLIDES}. "
-            f"Рисую первые {MAX_SLIDES}."
+            f"В плане {len(blocks)} слайдов, а в демо-версии можно не больше {ceiling}. "
+            f"Рисую первые {ceiling}."
         )
-        blocks = dict(list(blocks.items())[:MAX_SLIDES])
+        blocks = dict(list(blocks.items())[:ceiling])
 
     failed = await draw_slides(progress, db, pipeline, files_dir, session_id, blocks, ratio, background)
     if failed:

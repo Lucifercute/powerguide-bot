@@ -70,3 +70,4 @@
 [data-theme=dark] .mobile-brand .logo-dark{display:block}
 @media(max-width:1100px){.sidebar h2{font-size:23px}}
 .code-login{display:flex;flex-direction:column;gap:2px;margin-bottom:12px}.code-login input{font-size:16px;letter-spacing:1.5px;text-transform:uppercase}.code-login input::placeholder{letter-spacing:1.5px}.code-login .primary{width:100%}.login .hint a{color:var(--accent,#6654df);font-weight:600}
+.chip.pro-chip:not(.on){border-style:dashed;color:var(--muted);font-weight:500}

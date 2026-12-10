@@ -141,32 +141,55 @@ SLIDE_REFERENCE_PROMPT = "07a_slide_reference"
 USER_IMAGES_PROMPT = "06a_user_images"  # added to 06 when the user attached pictures
 USER_IMAGE_AREA_PROMPT = "07b_user_image_area"  # added to 07 for a slide with the user's picture
 NO_USER_IMAGE_PROMPT = "07c_no_user_image"  # added to 07 when the area didn't come out: draw without it
-MAX_SLIDES = 6  # standard version (26.11.2026); the extended version will allow more
+MAX_SLIDES = 6  # standard version (26.11.2026)
+MAX_SLIDES_LARGE = 10  # invite codes marked -10, admins and the local preview (10.12.2026)
 SLIDE_LIMIT_NOTE = (  # sessions without a volume button answer (older ones)
     f"\n\nОГРАНИЧЕНИЕ ОБЪЁМА: в плане не больше {MAX_SLIDES} слайдов, включая титульный и завершающий. "
     f"Если заказчик просит больше — уложи главное в {MAX_SLIDES} слайдов: объединяй близкие темы, второстепенное убирай."
 )
-# Volume is chosen by a button (27.11.2026): the plan gets the chosen range, MAX_SLIDES stays a ceiling.
-# More than MAX_SLIDES is the Pro version (prompts/pro: the same plan prompts without this note).
+# Volume is chosen by a button (27.11.2026): the plan gets the chosen range; the range's top is the
+# presentation's ceiling (slide_ceiling). «7–10 слайдов» is offered only to accounts whose limit is
+# MAX_SLIDES_LARGE; more than the account's limit is the Pro version (volume_pro).
 VOLUME_KEY = "audience.volume"
-VOLUME_CHOICES = ("3–4 слайда", "5–6 слайдов")
-VOLUME_PRO = f"Больше {MAX_SLIDES} — Pro-версия"
+VOLUME_CHOICES = ("3–4 слайда", "5–6 слайдов", "7–10 слайдов")
 
 
-def volume_choice(answer: str | None) -> str | None:
+def volume_choices(limit: int = MAX_SLIDES) -> tuple[str, ...]:
+    """The volume buttons of an account with this slide limit."""
+    return VOLUME_CHOICES if limit >= MAX_SLIDES_LARGE else VOLUME_CHOICES[:2]
+
+
+def volume_pro(limit: int = MAX_SLIDES) -> str:
+    """The Pro version's label next to the volume buttons: «6+ слайдов в Pro-версии»."""
+    return f"{MAX_SLIDES_LARGE if limit >= MAX_SLIDES_LARGE else MAX_SLIDES}+ слайдов в Pro-версии"
+
+
+VOLUME_PRO = volume_pro()
+
+
+def volume_choice(answer: str | None, limit: int = MAX_SLIDES) -> str | None:
     """The volume button an answer means: the button's own text, or a number of slides («5»,
-    «4-5 слайдов» — the largest number counts). None for minutes, no number or more than
-    MAX_SLIDES: then the user chooses by a button."""
+    «4-5 слайдов» — the largest number counts). None for minutes, no number or more than the
+    account's limit: then the user chooses by a button."""
+    choices = volume_choices(limit)
     text = (answer or "").strip().lower().replace("–", "-").replace("—", "-")
-    for choice in VOLUME_CHOICES:
+    for choice in choices:
         if text == choice.lower().replace("–", "-"):
             return choice
     if re.search(r"мин|час", text):
         return None
     numbers = [int(n) for n in re.findall(r"\d+", text) if int(n) <= 100]  # not a year
-    if not numbers or not 1 <= max(numbers) <= MAX_SLIDES:
+    top = max(numbers) if numbers else 0
+    if not 1 <= top <= (MAX_SLIDES_LARGE if len(choices) > 2 else MAX_SLIDES):
         return None
-    return VOLUME_CHOICES[0] if max(numbers) <= 4 else VOLUME_CHOICES[1]
+    return choices[0] if top <= 4 else choices[1] if top <= 6 else choices[2]
+
+
+def slide_ceiling(answers: dict[str, str] | None) -> int:
+    """The most slides the presentation may have: 10 when «7–10 слайдов» was chosen, otherwise 6.
+    The button is offered only to accounts allowed it, so the saved answer is enough."""
+    chosen = volume_choice((answers or {}).get(VOLUME_KEY), MAX_SLIDES_LARGE)
+    return MAX_SLIDES_LARGE if chosen == VOLUME_CHOICES[2] else MAX_SLIDES
 
 
 # How the presentation is used, chosen by a button (28.11.2026). «Рассылка» and «И выступление, и
@@ -213,11 +236,11 @@ def load_corridor_prompt(prompts_dir: Path, name: str, answers: dict[str, str] |
 
 def slide_limit_note(answers: dict[str, str]) -> str:
     """Volume for the plan prompts: the range the user chose, or the old ceiling note."""
-    choice = volume_choice(answers.get(VOLUME_KEY))
+    choice = volume_choice(answers.get(VOLUME_KEY), MAX_SLIDES_LARGE)  # saved answers: any offered button
     if choice is None:
         return SLIDE_LIMIT_NOTE
     return (f"\n\nОБЪЁМ: {choice}, включая титульный и завершающий — так выбрал заказчик; небольшое "
-            f"отклонение допустимо. Больше {MAX_SLIDES} слайдов нельзя: тогда объединяй близкие темы, "
+            f"отклонение допустимо. Больше {slide_ceiling(answers)} слайдов нельзя: тогда объединяй близкие темы, "
             "второстепенное убирай.")
 _DESCRIPTION_HEADER = re.compile(r"^[\s#*_«\"]*Изображение\s+(\d+)\b", re.MULTILINE)
 
@@ -547,7 +570,7 @@ class Pipeline:
             if invented:
                 log.warning("DATA result cites URLs that were not in search results: %s", sorted(invented))
         if step is PLAN:
-            result = await self.fit_plan(await self.check_plan(artifacts, strip_review_request(result), answers))
+            result = await self.fit_plan(await self.check_plan(artifacts, strip_review_request(result), answers), answers)
             result, fixes = normalize_plan(result)
             if fixes:  # how often the model breaks the plan format: the code fixes it, the log counts it
                 log.warning("Plan format fixed by the code (%d): %s", len(fixes), "; ".join(fixes))
@@ -620,25 +643,26 @@ class Pipeline:
         log.info("Style chosen by %s: %s of %s", model, number, [n for n, _ in styles])
         return number
 
-    async def fit_plan(self, plan: str) -> str:
-        """A plan over MAX_SLIDES is shortened by the model once; if it still is too long (or the
-        request fails), the slides past MAX_SLIDES are dropped by the code."""
-        if len(plan_slides(plan)) <= MAX_SLIDES:
+    async def fit_plan(self, plan: str, answers: dict[str, str] | None = None) -> str:
+        """A plan over the ceiling (slide_ceiling) is shortened by the model once; if it still is too
+        long (or the request fails), the slides past the ceiling are dropped by the code."""
+        ceiling = slide_ceiling(answers)
+        if len(plan_slides(plan)) <= ceiling:
             return plan
-        log.warning("Plan has %d slides, over the limit of %d", len(plan_slides(plan)), MAX_SLIDES)
+        log.warning("Plan has %d slides, over the limit of %d", len(plan_slides(plan)), ceiling)
         try:
             shorter, _ = await self.llm.generate(
-                f"Сократи послайдовый план до {MAX_SLIDES} слайдов, включая титульный и завершающий: объединяй "
+                f"Сократи послайдовый план до {ceiling} слайдов, включая титульный и завершающий: объединяй "
                 "близкие темы, второстепенное убирай. Формат плана не меняй: те же поля и разделы, слайды "
                 f"«СЛАЙД 1» … «СЛАЙД N» подряд. Верни только план целиком.\n\nПЛАН\n\n{plan}"
             )
             shorter = strip_review_request(shorter)
             slides = plan_slides(shorter)
-            if slides and len(slides) <= MAX_SLIDES and list(slides) == list(range(1, len(slides) + 1)):
+            if slides and len(slides) <= ceiling and list(slides) == list(range(1, len(slides) + 1)):
                 return shorter
         except LLMError as e:
             log.warning("Plan shortening failed: %s", e)
-        return keep_slides(plan, MAX_SLIDES)
+        return keep_slides(plan, ceiling)
 
     async def check_plan(self, artifacts: dict[str, str], plan: str, answers: dict[str, str] | None = None) -> str:
         """Prompt 03-2: the plan checked against the ТЗ and the data structure and corrected.

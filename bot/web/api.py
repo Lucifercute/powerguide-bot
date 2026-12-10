@@ -23,7 +23,8 @@ from bot.pipeline import (
     AUTOPILOT, DESCRIPTION, MAX_SLIDES, SOURCES_NOTE, SURVEY_CONFIRMED, PLAN, STYLE, STYLE_REF, STYLE_PRESET,
     BACKGROUND, BACKGROUND_ALT, BACKGROUND_ACCEPTED, BACKGROUND_CHOICE,
     BACKGROUND_ATTEMPT, BACKGROUND_COMMENT, RATIO_ANSWER_KEY, SKIPPED_ANSWER,
-    user_image_kind, slide_kind, VOLUME_CHOICES, VOLUME_KEY, VOLUME_PRO, volume_choice,
+    user_image_kind, slide_kind, VOLUME_CHOICES, VOLUME_KEY, VOLUME_PRO, volume_choice, volume_choices, volume_pro,
+    slide_ceiling,
     USAGE_CHOICES, USAGE_KEY, usage_choice,
     SOURCE_PICTURES, SOURCE_PICTURES_HIDDEN, SOURCE_PICTURES_OFF, OWN_PICTURES, MAX_OWN_PICTURES,
     STYLE_SAMPLE, STYLE_SAMPLE_ALT, STANDARD_ONLY, NEW_TITLE,
@@ -234,7 +235,7 @@ def create_app(settings: WebSettings | None = None):
         return {'dev_login': settings.dev_auth and is_loopback(request),
                 'modes': [m for m, enabled in [('standard', settings.standard_enabled), ('editable', settings.editable_enabled)] if enabled],
                 'max_slides': MAX_SLIDES, 'max_photo_slides': MAX_PHOTO_SLIDES, 'photo_min': [PHOTO_MIN_WIDTH, PHOTO_MIN_HEIGHT], 'request_code_url': REQUEST_CODE_URL, 'slide_types': list(SLIDE_TYPES),
-                'pro_message': PRO_STUB, 'volume_choices': list(VOLUME_CHOICES), 'volume_pro': VOLUME_PRO, 'usage_choices': list(USAGE_CHOICES)}
+                'pro_message': PRO_STUB, 'volume_choices': list(volume_choices()), 'volume_pro': VOLUME_PRO, 'usage_choices': list(USAGE_CHOICES)}
 
     @app.post('/api/v1/auth/telegram')
     async def login(body: Login, request: Request, db=Depends(database)):
@@ -268,11 +269,13 @@ def create_app(settings: WebSettings | None = None):
 
     @app.get('/api/v1/me')
     async def me(user=Depends(current_user), db=Depends(database)):
-        from bot.web.access import limits
+        from bot.web.access import limits, slide_limit
         found = await limits(db, settings, user['uid'])
+        slides = await slide_limit(db, settings, user['uid'])
         return {'user_id': user['uid'], 'is_dev': user.get('dev', False), 'is_guest': bool(user.get('invite')),
                 'name': user.get('name', ''), 'telegram': user['uid'] > 0 and not user.get('dev'),
-                'generations_left': found['left'], 'generations_limit': found['limit']}
+                'generations_left': found['left'], 'generations_limit': found['limit'],
+                'slide_limit': slides, 'volume_choices': list(volume_choices(slides)), 'volume_pro': volume_pro(slides)}
 
     async def view(db, p):
         sid = p['id']
@@ -342,7 +345,7 @@ def create_app(settings: WebSettings | None = None):
             'id': sid, 'number': p.get('number') or sid, 'title': p['title'] or NEW_TITLE,
             'origin': p['origin'], 'status': p['status'], 'stage': stage, 'revision': p['revision'],
             'created_at': p['created_at'], 'description': a.get(DESCRIPTION, ''), 'note': a.get(SOURCES_NOTE, ''),
-            'answers': await db.get_answers(sid), 'questions': [{'key': q.key, 'text': q.text, 'brief': q.label} for q in QuestionBank(settings.questions_path).load().questions],
+            'answers': (answers := await db.get_answers(sid)), 'max_slides': slide_ceiling(answers), 'questions': [{'key': q.key, 'text': q.text, 'brief': q.label} for q in QuestionBank(settings.questions_path).load().questions],
             'sources': [{'position': f.position, 'name': f.name, 'comment': f.comment} for f in sources],
             'sources_confirmed': a.get(SOURCES_CONFIRMED) == str(len(sources)),
             'pictures': pictures, 'pictures_hidden': hidden_pictures(a),
@@ -480,7 +483,8 @@ def create_app(settings: WebSettings | None = None):
                     valid = {q.key for q in questions}
                     if set(body.answers)-valid or any(len(v)>10000 for v in body.answers.values()):
                         raise ValueError('Неверные ответы опросника')
-                    volume = volume_choice(body.answers.get(VOLUME_KEY))
+                    from bot.web.access import slide_limit
+                    volume = volume_choice(body.answers.get(VOLUME_KEY), await slide_limit(db, settings, user['uid']))
                     if volume is None:
                         raise ValueError('Выберите объём презентации')
                     usage = usage_choice(body.answers.get(USAGE_KEY)) or USAGE_CHOICES[0]  # no answer: for a talk

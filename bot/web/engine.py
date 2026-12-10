@@ -6,7 +6,7 @@ from pathlib import Path
 
 from bot import costs, presentation
 from bot.generation import generate_standard
-from bot.pipeline import DESCRIPTION, ASKED_QUESTIONS, MAX_SLIDES, PLAN, SURVEY_CONFIRMED, BACKGROUND_ACCEPTED
+from bot.pipeline import DESCRIPTION, ASKED_QUESTIONS, slide_ceiling, PLAN, SURVEY_CONFIRMED, BACKGROUND_ACCEPTED
 from bot.web.storage import project, update_project
 
 
@@ -42,9 +42,10 @@ class PresentationEngine:
             await presentation.prepare_plan(db, self.bank, pipeline, sid, progress)
             from bot.plan import plan_slides
             slides = plan_slides(await db.get_artifact(sid, PLAN.kind))
-            if not slides or len(slides) > MAX_SLIDES or list(slides) != list(range(1, len(slides)+1)):
+            ceiling = slide_ceiling(await db.get_answers(sid))
+            if not slides or len(slides) > ceiling or list(slides) != list(range(1, len(slides)+1)):
                 await db.delete_artifact(sid, PLAN.kind)
-                raise ValueError(f'План должен содержать от 1 до {MAX_SLIDES} последовательно пронумерованных слайдов')
+                raise ValueError(f'План должен содержать от 1 до {ceiling} последовательно пронумерованных слайдов')
             if (self.presets is not None and await presentation.is_autopilot(db, sid)
                     and await self._autopilot_design(sid)):
                 # «Без вопросов»: the worker queues the slides (in the chat — after showing the plan)

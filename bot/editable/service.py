@@ -17,7 +17,7 @@ from google.genai import types
 from PIL import Image as PILImage
 
 from bot import costs
-from bot.pipeline import (PLAN, TZ, DATA, STYLE, STYLE_PRESET, MAX_SLIDES, UNIVERSAL_DIR, for_reading,
+from bot.pipeline import (PLAN, TZ, DATA, STYLE, STYLE_PRESET, slide_ceiling, UNIVERSAL_DIR, for_reading,
                           STYLE_PASSPORT, STYLE_PASSPORT_ALT, BACKGROUND_CHOICE)
 from .passport import Passport
 from .reference import add_slide_numbers
@@ -341,7 +341,7 @@ class EditableService:
             write(saved_prompts, vars(instructions))
         artifacts = await db.get_artifacts(session_id)
         numbers = list(plan_slides(artifacts[PLAN.kind]))
-        if not 1 <= len(numbers) <= MAX_SLIDES or numbers != list(range(1, len(numbers) + 1)):
+        if not 1 <= len(numbers) <= slide_ceiling(await db.get_answers(session_id)) or numbers != list(range(1, len(numbers) + 1)):
             raise ValueError('Неверные номера или количество слайдов согласованного плана')
         background = image_data(chosen_background(artifacts))
         context, pictures, user_assets = await self._context(db, session_id, folder, numbers, background)

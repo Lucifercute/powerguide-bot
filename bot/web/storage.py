@@ -103,6 +103,12 @@ async def migrate(conn):
                 await conn.execute(f'ALTER TABLE presentation_jobs ADD COLUMN {name} TEXT')
         await conn.execute('CREATE INDEX IF NOT EXISTS jobs_by_status ON presentation_jobs(status, id)')
         await conn.execute('INSERT OR IGNORE INTO schema_migrations VALUES (6)')
+    if 7 not in versions:  # the slide limit of a code: 6, or 10 for codes marked -10 (10.12.2026)
+        async with conn.execute('PRAGMA table_info(invite_codes)') as cur:
+            columns = {r[1] for r in await cur.fetchall()}
+        if 'max_slides' not in columns:
+            await conn.execute('ALTER TABLE invite_codes ADD COLUMN max_slides INTEGER NOT NULL DEFAULT 6')
+        await conn.execute('INSERT OR IGNORE INTO schema_migrations VALUES (7)')
 
 
 class Conflict(ValueError):

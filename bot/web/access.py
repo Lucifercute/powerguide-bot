@@ -7,18 +7,24 @@ Telegram account gets «used». A code used on the site first gets an account of
 binding Telegram later moves that account's presentations to the Telegram ID.
 
 Limits are the code's: GENERATIONS finished presentations (abandoned and failed ones do not count) and a
-hidden $ budget (bot.costs.BUDGET_USD), checked before each paid step. No daily limit."""
+hidden $ budget (bot.costs.BUDGET_USD), checked before each paid step. No daily limit.
+
+Slides (10.12.2026): a code gives presentations of up to 6 slides, or up to 10 if made with slides=10.
+The code is shown with its mark, PG-XXXX-XXXX-6 or -10; the mark is only a hint for people, the limit
+is kept in the database, and the code works typed with or without it."""
 import hashlib
 import secrets
 import time
 from collections import defaultdict, deque
 
+from bot.pipeline import MAX_SLIDES, MAX_SLIDES_LARGE
 from bot.web.storage import row, rows
 
 ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'  # no 0/O, 1/I/L: easy to read out and type
 PREFIX = 'PG'
 ATTEMPTS = 5  # wrong codes per hour per Telegram user or per address on the site
 GENERATIONS = 5  # finished presentations per code
+SLIDES = (MAX_SLIDES, MAX_SLIDES_LARGE)  # the slide limits a code can give; its mark: -6, -10
 WEB_ACCOUNTS = -1_000_000  # accounts of codes used on the site first: below the test invitations' IDs
 OUT_OF_GENERATIONS = ('Бесплатные генерации закончились. Чтобы сделать ещё презентации, напишите нам: '
                       'https://t.me/PowerGuide_ru')
@@ -45,40 +51,56 @@ CREATE TABLE IF NOT EXISTS allowed_users (
 '''
 
 
-def normalize(text: str) -> str:
-    """«pg-7k3m q9xd», «PG7K3MQ9XD», «7K3M-Q9XD» → «7K3MQ9XD»: case, dashes and spaces do not matter."""
+def candidates(text: str) -> list[str]:
+    """The 8 characters a typed code may stand for: case, dashes, spaces, the PG prefix and the slide
+    mark (-6, -10) do not matter. «pg-7k3m q9xd-10», «PG7K3MQ9XD», «7K3M-Q9XD» → «7K3MQ9XD». Usually
+    one; two only when the text can be read both ways."""
     plain = ''.join(ch for ch in (text or '').upper() if ch.isalnum())
-    if len(plain) == 10 and plain.startswith(PREFIX):
-        plain = plain[2:]
-    return plain
+    found = []
+    for body in (plain, plain[len(PREFIX):] if plain.startswith(PREFIX) else None):
+        if body is None:
+            continue
+        for mark in ('', *(str(n) for n in SLIDES)):
+            core = body[:-len(mark)] if mark and body.endswith(mark) else body if not mark else None
+            if core and len(core) == 8 and all(ch in ALPHABET for ch in core) and core not in found:
+                found.append(core)
+    return found
+
+
+def normalize(text: str) -> str:
+    """The code's 8 characters (see candidates); for a text that is not a code — its letters and digits."""
+    found = candidates(text)
+    return found[0] if found else ''.join(ch for ch in (text or '').upper() if ch.isalnum())
 
 
 def looks_like_code(text: str) -> bool:
-    plain = normalize(text)
-    return len(plain) == 8 and all(ch in ALPHABET for ch in plain)
+    return bool(candidates(text))
 
 
 def digest(plain: str) -> str:
     return hashlib.sha256(plain.encode()).hexdigest()
 
 
-def shown(plain: str) -> str:
-    return f'{PREFIX}-{plain[:4]}-{plain[4:]}'
+def shown(plain: str, slides: int | None = None) -> str:
+    return f'{PREFIX}-{plain[:4]}-{plain[4:]}' + (f'-{slides}' if slides else '')
 
 
-async def create_codes(db, count: int, note: str = '', generations: int = GENERATIONS) -> list[str]:
+async def create_codes(db, count: int, note: str = '', generations: int = GENERATIONS,
+                       slides: int = MAX_SLIDES) -> list[str]:
     if not 1 <= count <= 500:
         raise ValueError('Кодов за раз: от 1 до 500')
     if not 1 <= generations <= 1000:
         raise ValueError('Генераций на код: от 1 до 1000')
+    if slides not in SLIDES:
+        raise ValueError(f'Слайдов на презентацию: {" или ".join(map(str, SLIDES))}')
     codes = []
     async with db.transaction():
         while len(codes) < count:
             plain = ''.join(secrets.choice(ALPHABET) for _ in range(8))
-            cur = await db.conn.execute('INSERT OR IGNORE INTO invite_codes(code_hash,hint,note,generations) VALUES (?,?,?,?)',
-                                        (digest(plain), plain[4:], note.strip()[:100], generations))
+            cur = await db.conn.execute('INSERT OR IGNORE INTO invite_codes(code_hash,hint,note,generations,max_slides) '
+                                        'VALUES (?,?,?,?,?)', (digest(plain), plain[4:], note.strip()[:100], generations, slides))
             if cur.rowcount:
-                codes.append(shown(plain))
+                codes.append(shown(plain, slides))
     return codes
 
 
@@ -95,7 +117,11 @@ async def _find(db, key, text: str) -> tuple[str, dict | None]:
         tries.popleft()
     if len(tries) >= ATTEMPTS:
         return 'limited', None
-    code = await row(db, 'SELECT rowid AS number, * FROM invite_codes WHERE code_hash=?', (digest(normalize(text)),))
+    code = None
+    for plain in candidates(text):
+        code = await row(db, 'SELECT rowid AS number, * FROM invite_codes WHERE code_hash=?', (digest(plain),))
+        if code:
+            break
     if not code:
         tries.append(now)
         return 'invalid', None
@@ -179,6 +205,13 @@ async def limits(db, settings, uid: int) -> dict:
             'left': max(0, code['generations'] - found['n']), 'budget': BUDGET_USD}
 
 
+async def slide_limit(db, settings, uid: int) -> int:
+    """The most slides a presentation of this account may have: the code's (6 or 10); admins, the
+    local preview and test invitations — 10."""
+    code = None if uid in settings.allowed_ids else await code_of(db, uid)
+    return MAX_SLIDES_LARGE if code is None else code.get('max_slides') or MAX_SLIDES
+
+
 async def can_start(db, settings, uid: int) -> bool:
     """A new presentation: generations left and the hidden budget not spent."""
     found = await limits(db, settings, uid)
@@ -189,7 +222,7 @@ async def can_start(db, settings, uid: int) -> bool:
 
 
 async def list_codes(db, note: str | None = None) -> list[dict]:
-    sql = ('SELECT hint,note,created_at,used_by,used_name,used_at,revoked,account_id,generations,'
+    sql = ('SELECT hint,note,created_at,used_by,used_name,used_at,revoked,account_id,generations,max_slides,'
            '(SELECT count(*) FROM generations_done d WHERE d.code_hash=invite_codes.code_hash) AS done,'
            '(SELECT COALESCE(SUM(cost),0) FROM cost_events e WHERE e.code_hash=invite_codes.code_hash) AS spent '
            'FROM invite_codes')

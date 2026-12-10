@@ -29,10 +29,11 @@ class InviteTests(unittest.IsolatedAsyncioTestCase):
         codes = await access.create_codes(self.db, 20, 'Конференция 05.12')
         self.assertEqual(len(set(codes)), 20)
         for code in codes:
-            self.assertRegex(code, r'^PG-[A-Z2-9]{4}-[A-Z2-9]{4}$')
-            self.assertFalse(set(code[3:]) & set('01OIL'))
-        plain = codes[0][3:7] + codes[0][8:]
-        for typed in (codes[0], codes[0].lower(), 'PG' + plain, plain[:4] + ' ' + plain[4:]):
+            self.assertRegex(code, r'^PG-[A-Z2-9]{4}-[A-Z2-9]{4}-(6|10)$')
+            self.assertFalse(set(code[3:12]) & set('01OIL'))  # the mark -10 is not part of the code
+        plain = codes[0][3:7] + codes[0][8:12]
+        for typed in (codes[0], codes[0].lower(), 'PG' + plain, plain[:4] + ' ' + plain[4:], codes[0][:-2],
+                      plain + '6', 'PG-' + plain[:4] + '-' + plain[4:] + '-10'):
             self.assertEqual(access.normalize(typed), plain)
 
     async def test_one_code_lets_one_person_in_for_good(self):

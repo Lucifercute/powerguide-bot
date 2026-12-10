@@ -178,7 +178,7 @@ function App() {
           <section className="page-heading"><div><span className="eyebrow">ИДЕЯ → ПЛАН → СЛАЙДЫ</span><h1>Мои презентации</h1></div><button className="primary" disabled={working} onClick={() => void create()}>＋ Новая презентация</button></section>
           {active && <button className="active-banner" onClick={() => void open(active.id)}><span className="active-symbol">◷</span><span><small>ПРОДОЛЖИТЬ РАБОТУ</small><strong>{active.title}</strong></span><span>Открыть →</span></button>}
           <div className="section-label"><h2>Все презентации</h2><span>{projects.length}</span></div>
-          {!projects.length ? <section className="card empty"><div className="empty-icon">▤</div><h2>Пока тут пусто</h2><p>Расскажите, что хотите донести до аудитории.<br/>Мы сделаем из этого PowerPoint-презентацию.</p><div className="feature-row"><span>До 6 слайдов</span><span>Редактируемый PowerPoint</span></div></section> :
+          {!projects.length ? <section className="card empty"><div className="empty-icon">▤</div><h2>Пока тут пусто</h2><p>Расскажите, что хотите донести до аудитории.<br/>Мы сделаем из этого PowerPoint-презентацию.</p><div className="feature-row"><span>До {me?.slide_limit ?? 6} слайдов</span><span>Редактируемый PowerPoint</span></div></section> :
             <div className="project-grid">{projects.map(p => <button className="card project-card" key={p.id} onClick={() => void open(p.id)}>
               <div className={'project-cover cover-'+p.status}><span>POWERGUIDE</span><strong>{p.title}</strong><span className="cover-arrow">↗</span></div>
               <div className="project-info"><span className={'badge '+p.status}>{statusLabel(p.status)}</span><small>{new Date(p.created_at.replace(' ', 'T')+'Z').toLocaleDateString('ru-RU')}</small></div><h3>{p.title}</h3><p>{p.origin === 'chat' ? 'Создана в чате' : 'Создана в приложении'} <span>→</span></p>
@@ -196,8 +196,8 @@ function App() {
             <fieldset className="workspace" disabled={working || project.busy}>
               {project.origin === 'chat' && project.status === 'in_progress' ? <section className="card empty"><h2>Продолжите в чате бота</h2><p>Эта презентация начата в Telegram-чате. Здесь появятся её готовые результаты.</p><button className="secondary" onClick={() => void create()}>Создать новую в приложении</button></section> : <>
                 {project.stage === 'sources' && <Sources key={project.id} project={project} command={command} upload={upload}/>}
-                {project.stage === 'survey' && <Survey key={project.id+':survey'} project={project} command={command} volume={{choices: config?.volume_choices ?? VOLUME_CHOICES, pro: config?.volume_pro ?? 'Больше 6 — Pro-версия'}} usage={config?.usage_choices ?? USAGE_CHOICES} proMessage={config?.pro_message ?? PRO_MESSAGE}/>}
-                {project.stage === 'plan' && <Plan project={project} command={command} upload={upload} slideTypes={config?.slide_types ?? []} limits={{slides: config?.max_slides ?? 6, photos: config?.max_photo_slides ?? 2, photoMin: config?.photo_min ?? [1280, 720]}} proMessage={config?.pro_message ?? PRO_MESSAGE}/>}
+                {project.stage === 'survey' && <Survey key={project.id+':survey'} project={project} command={command} volume={{choices: me?.volume_choices ?? config?.volume_choices ?? VOLUME_CHOICES, pro: me?.volume_pro ?? config?.volume_pro ?? '6+ слайдов в Pro-версии'}} usage={config?.usage_choices ?? USAGE_CHOICES} proMessage={config?.pro_message ?? PRO_MESSAGE}/>}
+                {project.stage === 'plan' && <Plan project={project} command={command} upload={upload} slideTypes={config?.slide_types ?? []} limits={{slides: project.max_slides ?? config?.max_slides ?? 6, photos: config?.max_photo_slides ?? 2, photoMin: config?.photo_min ?? [1280, 720]}} proMessage={config?.pro_message ?? PRO_MESSAGE}/>}
                 {project.stage === 'style' && <section className="card form-card"><span className="eyebrow">ШАГ 4 / ДИЗАЙН</span><h2>Выберите оформление</h2><p>{project.standard_only ? 'Выберите готовый стиль — он задаст оформление всех слайдов.' : 'Загрузите свой референс или используйте готовый стиль.'}</p>
                   <div className="preset-grid">{presets.map(p => <button key={p.number} className="preset" onClick={() => void command('select_style',{preset:p.number})}><img src={p.preview} alt={`Пример оформления стиля ${p.number}`}/><span>Стиль {p.number} →</span></button>)}</div>
                   {!project.standard_only && <><label className="upload-box">＋ Загрузить референс <small>Картинка (JPG, PNG, WebP) до 10 МБ или файл PDF / PowerPoint (.pptx) до 20 МБ</small><input type="file" accept="image/jpeg,image/png,image/webp,application/pdf,.pdf,.pptx,application/vnd.openxmlformats-officedocument.presentationml.presentation" onChange={e => { void upload('reference',e.currentTarget.files); e.currentTarget.value=''; }}/></label>
@@ -348,11 +348,12 @@ function normalizeSurveyChoice(key: string, answer: string, options: string[]): 
     const count = value.match(/^(\d+)\s+слайд(?:а|ов)?$/)?.[1];
     if (count && options.includes(count)) return count;
   }
-  if (key === volumeKey) {  // a number of slides, as the server reads it; minutes and >6: choose again
+  if (key === volumeKey) {  // a number of slides, as the server reads it; minutes and over the limit: choose again
     if (/мин|час/.test(value)) return '';
     const numbers = (value.match(/\d+/g) ?? []).map(Number).filter(n => n <= 100);
     const top = numbers.length ? Math.max(...numbers) : 0;
-    return top < 1 || top > 6 ? '' : options[top <= 4 ? 0 : 1] ?? '';
+    const most = options.length > 2 ? 10 : 6;
+    return top < 1 || top > most ? '' : options[top <= 4 ? 0 : top <= 6 ? 1 : 2] ?? '';
   }
   if (key === 'source.task') {
     if (/^(?:создать |разработать )?(?:презентацию )?с нуля$/.test(value)) return options[0];
@@ -394,7 +395,7 @@ function Survey({project,command,volume,usage,proMessage}: Props & {volume: {cho
         <span className="field-label">{question.brief || question.text}</span>
         <div className="opts" role="group" aria-label={question.text}>
           {volume.choices.map(option => <button type="button" key={option} className={'chip' + (value === option ? ' on' : '')} aria-pressed={value === option} onClick={() => { change(option); setPro(false); }}>{option}</button>)}
-          <button type="button" className={'chip' + (pro ? ' on' : '')} aria-pressed={pro} onClick={() => setPro(true)}>{volume.pro}</button>
+          <button type="button" className={'chip pro-chip' + (pro ? ' on' : '')} aria-pressed={pro} onClick={() => setPro(true)}>{volume.pro}</button>
         </div>
         <p className="hint">Для выступления — примерно 1–2 минуты на слайд.</p>
         {pro && <div className="alert pro" role="status"><ProNote message={proMessage}/></div>}

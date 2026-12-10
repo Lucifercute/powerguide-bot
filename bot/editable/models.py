@@ -80,7 +80,7 @@ class Illustration(BaseModel):
 class Deck(BaseModel):
     title:str
     html:str
-    images:list[Illustration] = Field(default_factory=list, max_length=3)
+    images:list[Illustration] = Field(default_factory=list, max_length=5)  # = html.MAX_ILLUSTRATIONS_LARGE
 
 
 class SlideReview(BaseModel):

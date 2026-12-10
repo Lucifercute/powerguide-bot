@@ -89,6 +89,25 @@ class AccountTests(unittest.IsolatedAsyncioTestCase):
         found = await access.limits(self.db, self.settings, 5)
         self.assertEqual((found['limit'], found['left'], found['budget']), (2, 2, costs.BUDGET_USD))
 
+    async def test_a_code_marked_10_gives_ten_slides_with_or_without_its_mark(self):
+        self.assertEqual(await access.slide_limit(self.db, self.settings, 1), 10)  # admins
+        six = (await access.create_codes(self.db, 1))[0]
+        ten = (await access.create_codes(self.db, 1, generations=3, slides=10))[0]
+        self.assertTrue(six.endswith('-6') and ten.endswith('-10'))
+        self.assertEqual(await access.redeem(self.db, 5, 'x', six), 'ok')
+        self.assertEqual(await access.redeem(self.db, 6, 'y', ten[:-3]), 'ok')  # typed without the mark
+        self.assertEqual(await access.slide_limit(self.db, self.settings, 5), 6)
+        self.assertEqual(await access.slide_limit(self.db, self.settings, 6), 10)
+        self.assertEqual((await access.limits(self.db, self.settings, 6))['limit'], 3)
+        async with self.browser() as site:
+            r = await site.post('/api/v1/auth/code', json={'code': ten.lower().replace('-', ' ')})
+            self.assertEqual(r.status_code, 200, r.text)
+            me = (await site.get('/api/v1/me')).json()
+            self.assertEqual((me['slide_limit'], me['volume_pro']), (10, '10+ слайдов в Pro-версии'))
+            self.assertEqual(me['volume_choices'][-1], '7–10 слайдов')
+        with self.assertRaises(ValueError):
+            await access.create_codes(self.db, 1, slides=8)
+
     async def test_the_hidden_budget_stops_new_starts(self):
         code = (await access.create_codes(self.db, 1))[0]
         await access.redeem(self.db, 5, 'x', code)

@@ -73,10 +73,15 @@ def slide_contract(spec, user_slide=False, picture=None) -> str:
             'Сохраняй все эти требования при исправлении любой ошибки.')
 
 
-MAX_ILLUSTRATIONS = 3
+MAX_ILLUSTRATIONS = 3  # presentations up to 6 slides
+MAX_ILLUSTRATIONS_LARGE = 5  # from 7 slides (10.12.2026): the limit grows with the volume
 ICON_SVG = './/*[local-name()="svg"][@data-icon=$id]'
 HAND_LINES = ('.//*[@data-connector]|.//*[local-name()="line" or local-name()="path" or local-name()="polyline"]'
               '[not(ancestor::*[@data-icon])]')
+
+
+def max_illustrations(count: int) -> int:
+    return MAX_ILLUSTRATIONS if count <= 6 else MAX_ILLUSTRATIONS_LARGE
 
 
 def validate_plan(plan: VisualPlan, count: int) -> None:
@@ -96,8 +101,9 @@ def validate_plan(plan: VisualPlan, count: int) -> None:
             raise ValueError('Графику нужны исходные метрики')
         if any(not re.fullmatch(r'[a-zA-Z][a-zA-Z0-9_-]{0,63}', i) for i in ids):
             raise ValueError('id узла — латиница, цифры, дефис, начинается с буквы')
-    if sum(bool(s.illustration.strip()) for s in plan.slides) > MAX_ILLUSTRATIONS:
-        raise ValueError(f'Иллюстраций не больше {MAX_ILLUSTRATIONS} на презентацию')
+    limit = max_illustrations(count)
+    if sum(bool(s.illustration.strip()) for s in plan.slides) > limit:
+        raise ValueError(f'Иллюстраций не больше {limit} на презентацию')
 
 
 def _check_safety(doc) -> None:

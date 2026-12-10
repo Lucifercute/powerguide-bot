@@ -43,6 +43,7 @@ from bot.pipeline import (
     DATA,
     DESCRIPTION,
     MAX_SLIDES,
+    MAX_SLIDES_LARGE,
     PLAN,
     RESEARCH_ANSWER_KEY,
     SKIPPED_ANSWER,
@@ -58,15 +59,15 @@ from bot.pipeline import (
     TZ,
     USAGE_CHOICES,
     USAGE_KEY,
-    VOLUME_CHOICES,
     VOLUME_KEY,
-    VOLUME_PRO,
     BackgroundFields,
     Pipeline,
     search_declined,
     user_image_kind,
     usage_choice,
     volume_choice,
+    volume_choices,
+    volume_pro,
 )
 from bot.plan import (
     PHOTO_TYPE,
@@ -119,7 +120,7 @@ SURVEY_SHOW = "survey_show"
 SKIP_QUESTION_PREFIX = "skip_question:"  # + question key: «Пропустить / Не знаю» under a question
 EDIT_QUESTION_PREFIX = "edit_question:"  # + question key: re-ask this question from the summary
 USAGE_PREFIX = "usage:"  # + 0/1/2: a usage button (USAGE_CHOICES)
-VOLUME_PREFIX = "volume:"  # + 0/1: a volume button (VOLUME_CHOICES); + "pro": «Больше 6 — Pro-версия»
+VOLUME_PREFIX = "volume:"  # + 0/1/2: a volume button (volume_choices); + "pro": «6+ слайдов в Pro-версии»
 BRIEF_TITLE = "Проверьте бриф на презентацию ⬇️"
 STYLE_REF_SKIP = "style_ref_skip"
 STYLE_PRESET_PREFIX = "style_preset:"  # + N: the «Стиль N» button
@@ -169,12 +170,26 @@ def skip_keyboard(question: Question) -> InlineKeyboardMarkup:
     )
 
 
-def volume_keyboard() -> InlineKeyboardMarkup:
-    """The volume question is answered by a button; more slides is the Pro version."""
+def volume_keyboard(limit: int = MAX_SLIDES) -> InlineKeyboardMarkup:
+    """The volume question is answered by a button («7–10 слайдов» — only with the limit 10); more
+    slides is the Pro version."""
     return InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text=text, callback_data=f"{VOLUME_PREFIX}{i}") for i, text in enumerate(VOLUME_CHOICES)],
-        [InlineKeyboardButton(text=VOLUME_PRO, callback_data=f"{VOLUME_PREFIX}pro")],
+        [InlineKeyboardButton(text=text, callback_data=f"{VOLUME_PREFIX}{i}")
+         for i, text in enumerate(volume_choices(limit))],
+        [InlineKeyboardButton(text=volume_pro(limit), callback_data=f"{VOLUME_PREFIX}pro")],
     ])
+
+
+async def slide_limit(db: Database, session_id: int) -> int:
+    """The slide limit of the presentation's account (bot.web.access.slide_limit): 6, or 10 by a code
+    marked -10; the test bot without the pilot — 10."""
+    settings = getattr(db, "queue_settings", None)
+    if settings is None:
+        return MAX_SLIDES_LARGE
+    from bot.web.access import slide_limit as account_limit
+    async with db.conn.execute("SELECT user_id FROM sessions WHERE id=?", (session_id,)) as cur:
+        found = await cur.fetchone()
+    return await account_limit(db, settings, found[0]) if found else MAX_SLIDES
 
 
 def usage_keyboard(question: Question) -> InlineKeyboardMarkup:
@@ -454,7 +469,7 @@ async def ask_next_question(message: Message, db: Database, bank: QuestionBank, 
         await show_summary(message, db, bank, session_id)
         return
     number, q = current
-    keyboard = volume_keyboard() if q.key == VOLUME_KEY else usage_keyboard(q) if q.key == USAGE_KEY else skip_keyboard(q)
+    keyboard = volume_keyboard(await slide_limit(db, session_id)) if q.key == VOLUME_KEY else usage_keyboard(q) if q.key == USAGE_KEY else skip_keyboard(q)
     with chat_feed.group("question"):
         await message.answer(question_text(number, len(questions), q), reply_markup=keyboard)
 
@@ -848,8 +863,8 @@ async def run_pipeline(
 
 
 def slide_keyboard(number: int, has_image: bool, photo: bool = False, deletable: bool = True) -> InlineKeyboardMarkup:
-    """Buttons under slide N: «Исправить» and the picture ones; slides past MAX_SLIDES are not drawn,
-    so they get no picture buttons. photo: a photo slide made in the Mini App, its text is not edited
+    """Buttons under slide N: «Исправить» and the picture ones; slides past MAX_SLIDES_LARGE are not
+    drawn, so they get no picture buttons. photo: a photo slide made in the Mini App, its text is not edited
     here and it goes as a whole."""
     if photo:
         return InlineKeyboardMarkup(inline_keyboard=[[
@@ -870,7 +885,7 @@ def slide_keyboard(number: int, has_image: bool, photo: bool = False, deletable:
                 InlineKeyboardButton(text="🗑 Без изображения", callback_data=f"{SLIDE_IMAGE_DELETE_PREFIX}{number}"),
             ]
         )
-    elif number <= MAX_SLIDES:
+    elif number <= MAX_SLIDES_LARGE:
         rows.append(
             [InlineKeyboardButton(text="🖼 Добавить изображение", callback_data=f"{SLIDE_IMAGE_PREFIX}{number}")]
         )
@@ -1477,7 +1492,7 @@ async def on_usage(callback: CallbackQuery, db: Database, bank: QuestionBank) ->
 
 @router.callback_query(F.data.startswith(VOLUME_PREFIX))
 async def on_volume(callback: CallbackQuery, db: Database, bank: QuestionBank) -> None:
-    """A volume button. «Больше 6 — Pro-версия» answers with the Pro stub and leaves the question open."""
+    """A volume button. «6+ слайдов в Pro-версии» answers with the Pro stub and leaves the question open."""
     await ack(callback)
     session_id = await db.get_active_session(callback.from_user.id)
     current = await current_question(db, bank.load(), session_id) if session_id is not None else None
@@ -1485,15 +1500,17 @@ async def on_volume(callback: CallbackQuery, db: Database, bank: QuestionBank) -
         await callback.message.answer("Этот вопрос уже неактуален.")
         return
     value = callback.data.removeprefix(VOLUME_PREFIX)
+    limit = await slide_limit(db, session_id)
+    choices = volume_choices(limit)
     if value == "pro":
         await callback.message.answer(
-            f"Больше {MAX_SLIDES} слайдов — в Pro-версии. {presentation.PRO_STUB}.\n\n"
-            f"В обычной версии выберите объём до {MAX_SLIDES} слайдов:", reply_markup=volume_keyboard())
+            f"{volume_pro(limit)}. {presentation.PRO_STUB}.\n\n"
+            f"Сейчас выберите объём до {limit} слайдов:", reply_markup=volume_keyboard(limit))
         return
-    if value not in ("0", "1"):
+    if value not in {str(i) for i in range(len(choices))}:
         return
     await callback.message.edit_reply_markup(reply_markup=None)
-    choice = VOLUME_CHOICES[int(value)]
+    choice = choices[int(value)]
     await db.save_answer(session_id, VOLUME_KEY, current[1].text, choice)
     await show_answer(callback.message, db, bank, session_id, current, choice)
     if not chat_feed.installed():
@@ -2151,9 +2168,10 @@ async def on_answer(
     q = current[1]
     answer = message.text.strip()
     if q.key == VOLUME_KEY:  # a button's text, or a number of slides; otherwise the buttons again
-        choice = volume_choice(answer)
+        limit = await slide_limit(db, session_id)
+        choice = volume_choice(answer, limit)
         if choice is None:
-            await chat_feed.remind(message, "question", "Выберите объём кнопкой:", volume_keyboard())
+            await chat_feed.remind(message, "question", "Выберите объём кнопкой:", volume_keyboard(limit))
             return
         answer = choice
     if q.key == USAGE_KEY:  # a button's text or clear words; otherwise the buttons again

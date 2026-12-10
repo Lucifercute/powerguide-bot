@@ -65,7 +65,7 @@ if __name__ == '__main__':
 
         @app.get('/_test/code')
         async def test_code():
-            return {'code': app.state.browser_code}
+            return {'code': app.state.browser_code, 'code_large': app.state.browser_code_large}
         app.router.routes.insert(0, app.router.routes.pop())
 
         @asynccontextmanager
@@ -78,7 +78,8 @@ if __name__ == '__main__':
                 try:
                     app.state.browser_invitation=await create_invitation(db,'Друг — тест')
                     app.state.browser_code=(await create_codes(db,1,'Тестовый стенд'))[0]
-                    print('Инвайт-код стенда:', app.state.browser_code, flush=True)
+                    app.state.browser_code_large=(await create_codes(db,1,'Тестовый стенд, 10 слайдов',3,10))[0]
+                    print('Инвайт-код стенда:', app.state.browser_code, '· до 10 слайдов:', app.state.browser_code_large, flush=True)
                 finally:await db.close()
                 worker=Worker(settings,pipeline,QuestionBank(settings.questions_path))
                 task=asyncio.create_task(worker.run())
