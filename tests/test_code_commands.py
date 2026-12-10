@@ -26,21 +26,22 @@ class CodeCommandTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(cc.code_admin_ids(), frozenset())
 
     def test_command_recognized(self):
-        for text in ('/codes 5', '/codes', '/codes_list', '/codes@powerguide_ai_bot 3 -10 x'):
+        for text in ('/codes6 2', '/codes10 3 Пилот', '/codes', '/codes_list', '/codes10@powerguide_ai_bot 3'):
             self.assertTrue(cc.is_code_command(text), text)
-        for text in ('/codesx', 'codes 5', None, '/start'):
+        for text in ('/codesx', '/codes7 2', 'codes6 5', None, '/start'):
             self.assertFalse(cc.is_code_command(text), text)
 
     def test_parse(self):
-        self.assertEqual(cc.parse('5 Конференция 05.12'), (5, 6, 'Конференция 05.12'))
-        self.assertEqual(cc.parse('3 -10 Пилот'), (3, 10, 'Пилот'))
-        self.assertEqual(cc.parse('2 10'), (2, 10, ''))
-        for bad in ('', 'пять', '0', '51'):
+        self.assertEqual(cc.parse('/codes6', '2'), (2, 6, ''))
+        self.assertEqual(cc.parse('/codes10', '3 Пилот Иванов'), (3, 10, 'Пилот Иванов'))
+        self.assertEqual(cc.parse('/codes10@powerguide_ai_bot', '10'), (10, 10, ''))
+        for command, args in (('/codes6', ''), ('/codes6', 'пять'), ('/codes6', '0'), ('/codes10', '11'),
+                              ('/codes', '5'), ('/codes7', '2')):
             with self.assertRaises(ValueError):
-                cc.parse(bad)
+                cc.parse(command, args)
 
     async def test_create_and_list(self):
-        text = await cc.create_text(self.db, '2 -10 Пилот', 'powerguide_ai_bot', 'https://prez.beloff.pro')
+        text = await cc.create_text(self.db, '/codes10', '2 Пилот', 'powerguide_ai_bot', 'https://prez.beloff.pro')
         self.assertIn('по 3 презентации до 10 слайдов', text)
         self.assertEqual(text.count('https://t.me/powerguide_ai_bot?start=PG-'), 2)
         found = await access.list_codes(self.db, 'Пилот')

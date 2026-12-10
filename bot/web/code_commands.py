@@ -1,20 +1,22 @@
-"""Invite codes from the bot chat (10.12.2026): /codes and /codes_list, only for the Telegram IDs in
-PILOT_CODE_ADMIN_IDS (.env). The sender's ID comes from Telegram itself and cannot be forged in a message.
+"""Invite codes from the bot chat (10.12.2026): /codes6, /codes10 and /codes_list, only for the Telegram
+IDs in PILOT_CODE_ADMIN_IDS (.env). The sender's ID comes from Telegram itself and cannot be forged.
 
-  /codes 5 Конференция          — 5 codes: 5 presentations of up to 6 slides each
-  /codes 3 -10 Пилот Иванов     — 3 codes: 3 presentations of up to 10 slides each
-  /codes_list [пометка]          — the latest codes: who used them, presentations, $"""
+  /codes6 2 [пометка]      — 2 codes: 5 presentations of up to 6 slides each
+  /codes10 3 [пометка]     — 3 codes: 3 presentations of up to 10 slides each
+  /codes_list [пометка]    — the latest codes: who used them, presentations, $"""
 import os
 import re
 
 from bot.web import access
 
 LIST_LIMIT = 40  # codes shown by /codes_list: one Telegram message
-MAX_COUNT = 50  # codes per /codes: their links fit one message
-USAGE = ('Формат: /codes <сколько> [-10] [пометка]\n'
-         'Например: /codes 5 Конференция — 5 кодов, по 5 презентаций до 6 слайдов;\n'
-         '/codes 3 -10 Пилот — 3 кода, по 3 презентации до 10 слайдов.\n'
+MAX_COUNT = 10  # codes per command (10.12.2026)
+USAGE = ('Формат: /codes6 <сколько> [пометка] или /codes10 <сколько> [пометка], сколько — от 1 до 10.\n'
+         'Например: /codes6 2 — 2 кода, по 5 презентаций до 6 слайдов;\n'
+         '/codes10 3 Пилот — 3 кода, по 3 презентации до 10 слайдов, с пометкой «Пилот».\n'
          'Список: /codes_list [пометка]')
+COMMANDS = (('codes6', 'Коды: презентации до 6 слайдов'), ('codes10', 'Коды: презентации до 10 слайдов'),
+            ('codes_list', 'Список кодов'))
 
 
 def code_admin_ids() -> frozenset[int]:
@@ -22,21 +24,17 @@ def code_admin_ids() -> frozenset[int]:
 
 
 def is_code_command(text: str | None) -> bool:
-    return bool(re.match(r'/codes(_list)?(@\w+)?(\s|$)', text or ''))
+    return bool(re.match(r'/codes(6|10|_list)?(@\w+)?(\s|$)', text or ''))
 
 
-def parse(args: str) -> tuple[int, int, str]:
-    """'5 -10 Пилот' → (5, 10, 'Пилот'). ValueError on a wrong count."""
+def parse(command: str, args: str) -> tuple[int, int, str]:
+    """('/codes10', '3 Пилот') → (3, 10, 'Пилот'). ValueError with the usage on anything else."""
+    slides = command.split('@')[0].removeprefix('/codes')
     words = args.split()
-    if not words or not words[0].isdigit():
+    if slides not in {str(s) for s in access.SLIDES} or not words or not words[0].isdigit() \
+            or not 1 <= int(words[0]) <= MAX_COUNT:
         raise ValueError(USAGE)
-    count = int(words.pop(0))
-    if not 1 <= count <= MAX_COUNT:
-        raise ValueError(f'Кодов за раз: от 1 до {MAX_COUNT}.')
-    slides = access.SLIDES[0]
-    if words and words[0].lstrip('-') in {str(s) for s in access.SLIDES}:
-        slides = int(words.pop(0).lstrip('-'))
-    return count, slides, ' '.join(words)
+    return int(words[0]), int(slides), ' '.join(words[1:])
 
 
 def presentations(n: int) -> str:
@@ -48,8 +46,8 @@ def generations_for(slides: int) -> int:
     return access.GENERATIONS_LARGE if slides == access.SLIDES[-1] else access.GENERATIONS
 
 
-async def create_text(db, args: str, bot_username: str, site: str) -> str:
-    count, slides, note = parse(args)
+async def create_text(db, command: str, args: str, bot_username: str, site: str) -> str:
+    count, slides, note = parse(command, args)
     generations = generations_for(slides)
     codes = await access.create_codes(db, count, note, generations, slides)
     head = (f'Коды{" — " + note if note else ""}: {count} шт., по {presentations(generations)} до {slides} слайдов.\n'

@@ -59,6 +59,15 @@ async def main() -> None:
                     InlineKeyboardButton(text='Открыть приложение', web_app=WebAppInfo(url=settings.miniapp_url))
                 ])
 
+    from bot.web.code_commands import code_admin_ids, COMMANDS
+    from aiogram.types import BotCommand, BotCommandScopeChat
+    for admin in code_admin_ids():  # the code commands in the menu of the admins' chats only
+        try:
+            await bot.set_my_commands([BotCommand(command=c, description=d) for c, d in COMMANDS],
+                                      scope=BotCommandScopeChat(chat_id=admin))
+        except Exception as error:  # a chat the bot has not met yet: no menu, the commands still work
+            logging.getLogger(__name__).warning('Code commands menu for %s: %s', admin, error)
+
     try:
         await dp.start_polling(bot)
     finally:

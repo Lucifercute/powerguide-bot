@@ -2047,7 +2047,7 @@ async def cmd_cancel(message: Message, db: Database) -> None:
         await message.answer("Презентация отменена.", reply_markup=start_keyboard)
 
 
-@router.message(Command("codes", "codes_list"))
+@router.message(Command("codes", "codes6", "codes10", "codes_list"))
 async def cmd_codes(message: Message, db: Database) -> None:
     """Invite codes from the chat: only for PILOT_CODE_ADMIN_IDS; anyone else's /codes is ordinary text."""
     from aiogram.dispatcher.event.bases import SkipHandler
@@ -2060,7 +2060,7 @@ async def cmd_codes(message: Message, db: Database) -> None:
             text = await code_commands.list_text(db, args.strip())
         else:
             me = await message.bot.me()
-            text = await code_commands.create_text(db, args, me.username, os.getenv('MINIAPP_URL', ''))
+            text = await code_commands.create_text(db, command, args, me.username, os.getenv('MINIAPP_URL', ''))
     except ValueError as error:
         text = str(error)
     for start in range(0, len(text), 4000):
