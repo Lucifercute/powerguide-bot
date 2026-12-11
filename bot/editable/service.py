@@ -11,12 +11,14 @@ import io
 import json
 import logging
 import mimetypes
+import time
 from pathlib import Path
 
 from google.genai import types
 from PIL import Image as PILImage
 
 from bot import costs
+from bot.llm import LLMError
 from bot.pipeline import (PLAN, TZ, DATA, STYLE, STYLE_PRESET, slide_ceiling, UNIVERSAL_DIR, for_reading,
                           STYLE_PASSPORT, STYLE_PASSPORT_ALT, BACKGROUND_CHOICE)
 from .passport import Passport
@@ -33,6 +35,10 @@ from .models import SlideMarkup, SlideReview, VisualPlan
 log = logging.getLogger(__name__)
 
 EXPORT_VERSION = 13
+# A ceiling on waiting for illustrations (11.12.2026): Google's shared image quota answers 429 at times,
+# and retries once took 19 minutes. A picture not ready in time is left out; the slide goes without it.
+IMAGE_WAIT = 210  # seconds for one illustration, retries included
+IMAGES_WAIT = 480  # seconds for all illustrations of a presentation
 THINKING = {'low': types.ThinkingLevel.LOW, 'medium': types.ThinkingLevel.MEDIUM, 'high': types.ThinkingLevel.HIGH}
 # Pro with deep reasoning spends a large part of the budget on thoughts.
 MAX_OUTPUT_TOKENS = 65536
@@ -242,8 +248,10 @@ class EditableService:
             return n, problems
         return {n: p for n, p in await asyncio.gather(*(one(n) for n in numbers)) if p}
 
-    async def _illustrations(self, folder, deck, instructions, context, background, status):
+    async def _illustrations(self, folder, deck, instructions, context, background, status, deadline=None):
+        """Pictures by id; one not made within IMAGE_WAIT (or past the deadline) is left out."""
         assets = {}
+        deadline = deadline or time.monotonic() + IMAGES_WAIT
         for i, spec in enumerate(deck.images, 1):
             image_prompt = (instructions.IMAGE + '\nSTYLE_PASSPORT\n' + context.get('style_description', '')
                             + '\nILLUSTRATION\n' + spec.prompt)
@@ -258,9 +266,17 @@ class EditableService:
             write(folder / f'image-{spec.id}.request.json', {'prompt': image_prompt,
                   'aspect_ratio': spec.aspect_ratio, 'background_sha256': sha(background[0])})
             usage = {}
-            image, model = await self.images.generate(
-                [image_prompt, types.Part.from_bytes(data=background[0], mime_type=background[1])],
-                spec.aspect_ratio, usage=usage)
+            wait = min(IMAGE_WAIT, deadline - time.monotonic())
+            try:
+                if wait <= 0:
+                    raise TimeoutError
+                image, model = await asyncio.wait_for(self.images.generate(
+                    [image_prompt, types.Part.from_bytes(data=background[0], mime_type=background[1])],
+                    spec.aspect_ratio, usage=usage), wait)
+            except (TimeoutError, asyncio.TimeoutError, LLMError) as error:
+                log.warning('Illustration %s left out: %r', spec.id, error)
+                await status(f'Иллюстрация {i} из {len(deck.images)} не готова вовремя — слайд {spec.slide} будет без неё.')
+                continue
             path = folder / f'image-{spec.id}{mimetypes.guess_extension(image.mime_type) or ".png"}'
             temp = path.with_suffix(path.suffix + '.tmp')
             temp.write_bytes(image.data)
@@ -407,10 +423,11 @@ class EditableService:
             await status(f'Слайды {", ".join(map(str, sorted(self.simplified)))}: схему сверстать не удалось — '
                          'они упрощены до текстовых.')
         result = None
+        images_deadline = time.monotonic() + IMAGES_WAIT
         for round_ in range(2):
             deck = assemble(plan, markups, context.get('style_description', ''))
             async with costs.stage('pictures'):
-                assets = await self._illustrations(folder, deck, instructions, context, background, status)
+                assets = await self._illustrations(folder, deck, instructions, context, background, status, images_deadline)
             write(final_html, anchor_svg_layers(await asyncio.to_thread(package, deck, plan, assets, user_assets, background,
                                                      width, height, session_id, context.get('font_policy'),
                                                      {n for n, v in pictures.items() if v.fit == 'whole' and n not in photos},

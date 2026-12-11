@@ -87,6 +87,14 @@ function App() {
     document.addEventListener('visibilitychange', visible);
     return () => { window.clearInterval(interval); document.removeEventListener('visibilitychange', visible); };
   }, [project?.id, project?.busy, project?.status, me?.user_id, refreshList, showError]);
+  // The step starts from a button low on the page: bring the progress card into view (11.12.2026).
+  const progressCard = useRef<HTMLElement | null>(null);
+  const lastBusy = useRef<{ id: number | null; busy: boolean }>({ id: null, busy: false });
+  useEffect(() => {
+    const id = project?.id ?? null, busy = !!project?.busy;
+    if (busy && !lastBusy.current.busy && lastBusy.current.id === id) progressCard.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    lastBusy.current = { id, busy };
+  }, [project?.id, project?.busy]);
 
   const execute = async (operation: () => Promise<void>) => {
     setWorking(true); setError('');
@@ -187,7 +195,7 @@ function App() {
             <button className="back-link" onClick={home}>← Все презентации</button>
             <section className="project-heading"><div><span className="eyebrow">ПРЕЗЕНТАЦИЯ {project.number}</span><h1>{project.title}</h1></div><span className={'badge '+project.status}>{statusLabel(project.status)}</span></section>
             {project.origin === 'miniapp' && <ol className="stepper">{stepNames.map((name, i) => <li key={name} className={i === stepIndex[project.stage] ? 'current' : i < stepIndex[project.stage] ? 'done' : ''}><span>{i < stepIndex[project.stage] ? '✓' : i+1}</span><small>{name}</small></li>)}</ol>}
-            {project.busy && <section className="card progress" aria-live="polite"><span className="spinner"/><div><h2>{project.job?.progress || 'Готовим презентацию…'}</h2>{project.job?.estimate && <p className="estimate">{project.job.estimate}.</p>}{project.job?.overdue && <p className="estimate">{project.job.overdue}.</p>}<p>Можно закрыть страницу — работа не остановится. Готовая презентация появится здесь{me?.telegram ? ' и придёт в Telegram' : ''}.</p></div></section>}
+            {project.busy && <section ref={progressCard} className="card progress" aria-live="polite"><span className="spinner"/><div><h2>{project.job?.progress || 'Готовим презентацию…'}</h2>{project.job?.estimate && <p className="estimate">{project.job.estimate}.</p>}{project.job?.overdue && <p className="estimate">{project.job.overdue}.</p>}<p>Можно закрыть страницу — работа не остановится. Готовая презентация появится здесь{me?.telegram ? ' и придёт в Telegram' : ''}.</p></div></section>}
             {!project.busy && project.job && ['failed','interrupted'].includes(project.job.status) && <div className="alert warning"><div><strong>{project.job.status === 'interrupted' ? 'Работа была прервана' : project.job.action === 'deliver' ? 'Не удалось отправить результат в чат' : 'Не удалось завершить шаг'}</strong><p>{project.job.error || 'Сохранённые этапы будут использованы повторно.'}</p></div>
               {project.actions.includes('retry') && <button className="secondary" disabled={working} onClick={() => void command('retry')}>Продолжить</button>}
               {project.actions.includes('deliver') && !me.is_dev && !me.is_guest && <button className="secondary" disabled={working} onClick={() => void command('deliver')}>Отправить ещё раз</button>}

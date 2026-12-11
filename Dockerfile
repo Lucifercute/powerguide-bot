@@ -34,7 +34,7 @@ ENV PYTHONUNBUFFERED=1 \
 WORKDIR /app
 COPY pyproject.toml uv.lock ./
 RUN uv sync --frozen --no-dev --no-install-project
-COPY questions.yaml ./
+COPY questions.yaml prices.yaml ./
 COPY assets ./assets
 COPY bot ./bot
 COPY --from=frontend /frontend/dist ./frontend/dist

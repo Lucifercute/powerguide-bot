@@ -78,6 +78,8 @@ def looks_like_code(text: str) -> bool:
     return bool(candidates(text))
 
 
+UNLIMITED = 0  # generations of a code without limits (11.12.2026): no count, no hidden budget
+
 def digest(plain: str) -> str:
     return hashlib.sha256(plain.encode()).hexdigest()
 
@@ -90,8 +92,8 @@ async def create_codes(db, count: int, note: str = '', generations: int = GENERA
                        slides: int = MAX_SLIDES) -> list[str]:
     if not 1 <= count <= 500:
         raise ValueError('Кодов за раз: от 1 до 500')
-    if not 1 <= generations <= 1000:
-        raise ValueError('Генераций на код: от 1 до 1000')
+    if not 0 <= generations <= 1000:
+        raise ValueError('Генераций на код: от 1 до 1000 или 0 — без ограничений')
     if slides not in SLIDES:
         raise ValueError(f'Слайдов на презентацию: {" или ".join(map(str, SLIDES))}')
     codes = []
@@ -201,6 +203,8 @@ async def limits(db, settings, uid: int) -> dict:
     if code is None:  # admins, the local preview, test invitations
         return {'code': None, 'limit': None, 'used': 0, 'left': None, 'budget': None}
     found = await row(db, 'SELECT count(*) AS n FROM generations_done WHERE code_hash=?', (code['code_hash'],))
+    if code['generations'] == UNLIMITED:  # a personal code without limits: its costs are still recorded
+        return {'code': code['code_hash'], 'limit': None, 'used': found['n'], 'left': None, 'budget': None}
     from bot.costs import BUDGET_USD
     return {'code': code['code_hash'], 'limit': code['generations'], 'used': found['n'],
             'left': max(0, code['generations'] - found['n']), 'budget': BUDGET_USD}
@@ -217,7 +221,7 @@ async def can_start(db, settings, uid: int) -> bool:
     """A new presentation: generations left and the hidden budget not spent."""
     found = await limits(db, settings, uid)
     if found['limit'] is None:
-        return True
+        return True  # admins, unlimited codes
     from bot.costs import spent
     return found['left'] > 0 and await spent(db, found['code']) < found['budget']
 

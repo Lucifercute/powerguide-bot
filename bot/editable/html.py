@@ -354,6 +354,15 @@ def package(deck, plan, assets, user_images, background, width, height, session_
             section.set('data-form', spec.form)
     for spec in deck.images:
         el = doc.xpath('//img[@data-asset-id=$id]', id=spec.id)[0]
+        if spec.id not in assets:  # not made in time (service.IMAGE_WAIT): the slide goes without it
+            parent, before = el.getparent(), el.getprevious()
+            if el.tail:  # keep the text that follows the picture
+                if before is not None:
+                    before.tail = (before.tail or '') + el.tail
+                else:
+                    parent.text = (parent.text or '') + el.tail
+            parent.remove(el)
+            continue
         el.set('src', uri(*assets[spec.id]))
         el.set('alt', spec.alt)
     for number, value in user_images.items():

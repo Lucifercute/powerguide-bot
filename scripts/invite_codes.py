@@ -33,7 +33,7 @@ async def main():
     create.add_argument('--count', type=int, default=10)
     create.add_argument('--note', default='', help='пометка пачки: кому и когда раздаётся')
     create.add_argument('--generations', type=int, help=f'презентаций на код (по умолчанию {access.GENERATIONS}, '
-                        f'для --slides 10 — {access.GENERATIONS_LARGE})')
+                        f'для --slides 10 — {access.GENERATIONS_LARGE}; 0 — без ограничений: личный код админа)')
     create.add_argument('--slides', type=int, default=access.SLIDES[0], choices=access.SLIDES,
                         help='слайдов в презентации: 6 или 10')
     create.add_argument('--site', default=os.getenv('MINIAPP_URL', ''), help='адрес сайта — для памятки')
@@ -49,7 +49,7 @@ async def main():
     await db.connect()
     try:
         if args.command == 'create':
-            generations = args.generations or (access.GENERATIONS_LARGE if args.slides == access.SLIDES[-1] else access.GENERATIONS)
+            generations = args.generations if args.generations is not None else (access.GENERATIONS_LARGE if args.slides == access.SLIDES[-1] else access.GENERATIONS)
             codes = await access.create_codes(db, args.count, args.note, generations, args.slides)
             bot = args.bot.lstrip('@')
             lines = [f'# Инвайт-коды{" — " + args.note if args.note else ""}', '',

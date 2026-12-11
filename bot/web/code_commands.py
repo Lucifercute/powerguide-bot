@@ -62,7 +62,7 @@ async def list_text(db, note: str) -> str:
     for c in shown:
         state = ('отозван' if c['revoked'] else f'{c["used_name"] or "Telegram"} {str(c["used_at"] or "")[:10]}' if c['used_by']
                  else 'вход на сайте' if c['account_id'] is not None else 'свободен')
-        lines.append(f'…{c["hint"]}-{c["max_slides"]} · {c["note"] or "—"} · {state} · {c["done"]}/{c["generations"]} · ${c["spent"]:.2f}')
+        lines.append(f'…{c["hint"]}-{c["max_slides"]} · {c["note"] or "—"} · {state} · {c["done"]}/{c["generations"] or "∞"} · ${c["spent"]:.2f}')
     free = sum(1 for c in found if c['account_id'] is None and not c['used_by'] and not c['revoked'])
     head = f'Кодов {len(found)}, свободно {free}' + (f' (показаны последние {LIST_LIMIT})' if len(found) > LIST_LIMIT else '')
     return head + ('\n' + '\n'.join(lines) if lines else '')

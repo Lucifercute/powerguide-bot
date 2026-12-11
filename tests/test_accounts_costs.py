@@ -108,6 +108,22 @@ class AccountTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(ValueError):
             await access.create_codes(self.db, 1, slides=8)
 
+    async def test_an_unlimited_code_has_no_count_and_no_budget_but_keeps_its_costs(self):
+        code = (await access.create_codes(self.db, 1, 'Личный', generations=access.UNLIMITED, slides=10))[0]
+        async with self.browser() as site:
+            self.assertEqual((await site.post('/api/v1/auth/code', json={'code': code})).status_code, 200)
+            me = (await site.get('/api/v1/me')).json()
+            self.assertEqual((me['generations_limit'], me['generations_left'], me['slide_limit']), (None, None, 10))
+            account = me['user_id']
+        found = await access.limits(self.db, self.settings, account)
+        self.assertIsNotNone(found['code'])  # costs still go to the code
+        self.assertIsNone(found['budget'])
+        await self.db.conn.execute("INSERT INTO cost_events(at,code_hash,kind,cost) VALUES (0,?,'call',50)", (found['code'],))
+        await self.db.commit()
+        self.assertTrue(await access.can_start(self.db, self.settings, account))
+        listed = await access.list_codes(self.db, 'Личный')
+        self.assertEqual((listed[0]['generations'], listed[0]['spent']), (0, 50))
+
     async def test_the_hidden_budget_stops_new_starts(self):
         code = (await access.create_codes(self.db, 1))[0]
         await access.redeem(self.db, 5, 'x', code)
@@ -197,6 +213,19 @@ class CostTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn('| Вёрстка | $0,20 | 2,0 |', out)
         self.assertIn('Потери на сбоях и повторах: $0,20 · 1,5 мин.', out)  # the failed job and the failed attempt
         self.assertIn('**Всего: $0,85** — 1 презентация.', out)
+
+
+class PricesInImageTests(unittest.TestCase):
+    """11.12.2026: prices.yaml не попадал в образ — на сервере все расходы писались как $0, бюджет кода не работал."""
+
+    def test_image_copies_prices(self):
+        copies = [line.split()[1:-1] for line in (ROOT / 'Dockerfile').read_text(encoding='utf-8').splitlines()
+                  if line.startswith('COPY ') and '--from' not in line]
+        self.assertIn('prices.yaml', [name for names in copies for name in names])
+
+    def test_prices_price_the_models(self):
+        self.assertGreater(costs.call_cost('vertex/gemini-3.6-flash', {'input': 1000, 'output': 1000}), 0)
+        self.assertGreater(costs.call_cost('vertex/gemini-nano-banana-2.1', {}, image=True), 0)
 
 
 if __name__ == '__main__':

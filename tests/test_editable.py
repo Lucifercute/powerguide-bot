@@ -389,5 +389,12 @@ class MarkupTests(unittest.TestCase):
         self.assertIn('Content-Security-Policy',result)
 
 
+    def test_a_picture_not_made_in_time_is_left_out_of_the_package(self):
+        plan, deck = fixtures()
+        picture = (b'original-background-bytes', 'image/png')
+        result = package(deck, plan, {}, {2: picture}, picture, 1600, 900, 123)
+        self.assertNotIn('data-asset-id="cover"', result)
+        self.assertIn('data-user-slide="2"', result)
+
 if __name__ == '__main__':
     unittest.main()
