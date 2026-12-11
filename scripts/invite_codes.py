@@ -53,7 +53,7 @@ async def main():
             codes = await access.create_codes(db, args.count, args.note, generations, args.slides)
             bot = args.bot.lstrip('@')
             lines = [f'# Инвайт-коды{" — " + args.note if args.note else ""}', '',
-                     f'Один код — один человек, {generations} презентаций до {args.slides} слайдов. Код — личный ключ: '
+                     f'Один код — один человек, {generations or "без ограничения числа"} презентаций до {args.slides} слайдов. Код — личный ключ: '
                      + (f'введите его на сайте {args.site} или ' if args.site else '')
                      + 'откройте ссылку в Telegram и нажмите «Старт».', '']
             lines += [f'- {code}' + (f' — https://t.me/{bot}?start={code}' if bot else '') for code in codes]
@@ -68,7 +68,7 @@ async def main():
             for c in found:
                 state = ('отозван' if c['revoked'] else f'Telegram: {c["used_name"]} {c["used_at"]}' if c['used_by']
                          else 'вход на сайте' if c['account_id'] is not None else 'свободен')
-                print(f'PG-…-{c["hint"]}-{c["max_slides"]}  {c["note"] or "—"}  {state}  презентаций {c["done"]} из {c["generations"]}, '
+                print(f'PG-…-{c["hint"]}-{c["max_slides"]}  {c["note"] or "—"}  {state}  презентаций {c["done"]} из {c["generations"] or "∞"}, '
                       f'${c["spent"]:.2f}')
             free = sum(1 for c in found if c['account_id'] is None and not c['used_by'] and not c['revoked'])
             print(f'Всего {len(found)}, свободно {free}')
