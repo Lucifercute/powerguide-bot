@@ -291,11 +291,11 @@ function Sources({project,command,upload}: Props & Upload) {
     ))}
     <p className="hint">Ссылки на документы пока не читаются. Прикрепите сами файлы.</p>
     <Pictures project={project} command={command} upload={upload} confirmed={!project.sources.length || confirmed}/>
-    <div className="form-actions"><button className="secondary" disabled={!description.trim()} onClick={()=>void command('save_sources',values)}>Сохранить черновик</button><button className="primary" disabled={analyzeDisabled} onClick={()=>void command('analyze',values)}>Изучить материалы →</button></div>
+    <div className="form-actions"><button className="secondary" disabled={!description.trim()} onClick={()=>void command('save_sources',values)}>Сохранить черновик</button><button className="primary" disabled={analyzeDisabled} onClick={()=>void command('analyze',values)}>Продолжить →</button></div>
   </section>;
 }
 // Step 1: the user's own pictures; the ones found in the files are only counted here. Up to 6
-// that fit the topic are chosen by the model on «Изучить материалы»; in the plan the user may
+// that fit the topic are chosen by the model on «Продолжить»; in the plan the user may
 // put any found picture on a slide instead.
 function Pictures({project,command,upload,confirmed}: Props & Upload & {confirmed: boolean}) {
   const found = project.pictures.filter(p => !p.own);
@@ -303,7 +303,7 @@ function Pictures({project,command,upload,confirmed}: Props & Upload & {confirme
   const total = found.length + project.pictures_hidden.over - project.pictures.filter(p => !p.own && !p.use).length;
   return <section className="pictures" aria-labelledby="pictures-title">
     <div className="section-sub"><h3 id="pictures-title">Изображения для слайдов</h3></div>
-    {!confirmed ? null : found.length ? <p className="hint">В материалах найдено изображений: {Math.max(total, found.length)}. Подходящие по теме (до 6) подберём, когда нажмёте «Изучить материалы». Куда какое — предложим в плане, там можно поменять.</p>
+    {!confirmed ? null : found.length ? <p className="hint">В материалах найдено изображений: {Math.max(total, found.length)}. Подходящие по теме (до 6) подберём, когда нажмёте «Продолжить». Куда какое — предложим в плане, там можно поменять.</p>
       : !!project.sources.length && <p className="hint">В материалах не нашлось изображений, подходящих для слайдов.</p>}
     {!!own.length && <div className="pool">{own.map(p => <figure key={p.key} className="tile">
       <img src={p.url} alt={p.source} loading="lazy"/>

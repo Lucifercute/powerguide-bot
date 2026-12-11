@@ -24,7 +24,7 @@ for (const viewport of [{ width: 1440, height: 1000 }, { width: 390, height: 844
     await page.getByRole('button', { name: 'Удалить файл 2 — remove.txt' }).click();
     await expect(page.getByText('remove.txt')).toHaveCount(0);
     await expect(page.getByRole('table', { name: 'Комментарии к исходным файлам' })).toHaveCount(0);
-    await expect(page.getByRole('button', { name: /Изучить материалы/ })).toBeDisabled();
+    await expect(page.getByRole('button', { name: /Продолжить →/ })).toBeDisabled();
     await page.getByRole('button', { name: 'Готово, все файлы добавлены' }).click();
     await page.getByRole('textbox', { name: /Комментарий к файлу .*facts.txt/ }).fill('Взять факты из первого раздела');
     await page.locator('input[type=file]:not([accept^="image/"])').setInputFiles({ name: 'facts.txt', mimeType: 'text/plain', buffer: Buffer.from('Второй файл с таким же именем') });
@@ -64,7 +64,7 @@ test('complete creation through real API and worker with TEST model responses', 
   await page.getByRole('button', { name: /Открыть локальную версию/ }).click();
   await page.getByRole('button', { name: '＋ Новая презентация', exact: true }).click();
   await page.getByLabel(/Описание презентации/).fill('ТЕСТ: сквозная проверка приложения');
-  await page.getByRole('button', { name: /Изучить материалы/ }).click();
+  await page.getByRole('button', { name: /Продолжить →/ }).click();
   await expect(page.getByRole('heading', { name: 'Проверьте бриф на презентацию' })).toBeVisible({ timeout: 15000 });
   await expect(page.getByRole('heading', { name: 'ТЕСТ: название презентации' })).toBeVisible();  // made by the TEST model
   const agree = page.getByRole('button', { name: 'Согласовывать ход работы' });
@@ -144,7 +144,7 @@ test('slide form keeps the field names fixed, offers known types and unlocks the
   await page.getByRole('button', { name: /Открыть локальную версию/ }).click();
   await page.getByRole('button', { name: '＋ Новая презентация', exact: true }).click();
   await page.getByLabel(/Описание презентации/).fill('ТЕСТ: сохранение правок плана');
-  await page.getByRole('button', { name: /Изучить материалы/ }).click();
+  await page.getByRole('button', { name: /Продолжить →/ }).click();
   await expect(page.getByRole('heading', { name: 'Проверьте бриф на презентацию' })).toBeVisible({ timeout: 15000 });
   await page.getByRole('button', { name: '3–4 слайда' }).click();
   await page.getByRole('button', { name: 'Согласовывать ход работы' }).click();
@@ -207,7 +207,7 @@ test('a code marked -10 offers 7–10 slides, a usual one only up to 6; both sho
     await expect(page.getByText(left)).toBeVisible();
     await page.getByRole('button', { name: '＋ Новая презентация', exact: true }).click();
     await page.getByLabel(/Описание презентации/).fill('ТЕСТ: объём презентации');
-    await page.getByRole('button', { name: /Изучить материалы/ }).click();
+    await page.getByRole('button', { name: /Продолжить →/ }).click();
     await expect(page.getByRole('heading', { name: 'Проверьте бриф на презентацию' })).toBeVisible({ timeout: 15000 });
     await expect(page.getByRole('button', { name: '7–10 слайдов' })).toHaveCount(extra ? 1 : 0);
     await expect(page.getByRole('button', { name: pro })).toBeVisible();

@@ -1392,7 +1392,7 @@ async def on_sources_done(callback: CallbackQuery, db: Database, bank: QuestionB
 @router.callback_query(F.data == TO_MINIAPP)
 async def on_to_miniapp(callback: CallbackQuery, db: Database) -> None:
     """Move the active presentation to the Mini App: from the album to its step 1 (the files are
-    there, the choice by meaning is made at «Изучить материалы»), from the plan to its plan step.
+    there, the choice by meaning is made at «Продолжить»), from the plan to its plan step.
     The chat then only points to the app."""
     await ack(callback)
     url = miniapp_url(db)
