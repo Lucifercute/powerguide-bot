@@ -56,10 +56,11 @@ NO_CODE = f'Сервис работает по приглашениям. Нет 
 
 def invitation(code: str, generations: int, slides: int, bot_username: str, site: str) -> str:
     """One code, ready to forward to its person: what the service is, the limits, how to enter."""
-    return (f'{ABOUT}\n\n'
-            f'Ваш личный код: {code} — {presentations(generations)} до {slides} слайдов.\n'
+    # The user's layout (15.12.2026): the code on its own line to copy, then the limits, the ways in, what it is.
+    return (f'Ваш личный код:\n{code}\n\n'
+            f'{presentations(generations)} до {slides} слайдов.\n\n'
             f'Войти: откройте ссылку в Telegram https://t.me/{bot_username}?start={code}'
-            + (f' или введите код на сайте {site}' if site else '') + '.')
+            + (f'\n\nили введите код на сайте {site}' if site else '') + f'\n\n{ABOUT}')
 
 
 async def create_messages(db, command: str, args: str, bot_username: str, site: str) -> list[str]:

@@ -61,7 +61,8 @@ class CodeCommandTests(unittest.IsolatedAsyncioTestCase):
         found = await cc.create_messages(self.db, '/codes6', '2 Пилот', 'powerguide_ai_bot', 'https://prez.beloff.pro')
         self.assertEqual(len(found), 3)  # the admin's line and two invitations
         for invitation in found[1:]:
-            self.assertTrue(invitation.startswith(cc.ABOUT))
+            self.assertTrue(invitation.startswith('Ваш личный код:\nPG-'))
+            self.assertTrue(invitation.endswith(cc.ABOUT))
             self.assertEqual(invitation.count('https://t.me/powerguide_ai_bot?start=PG-'), 1)
             self.assertIn('5 презентаций до 6 слайдов', invitation)
             self.assertIn('на сайте https://prez.beloff.pro', invitation)
