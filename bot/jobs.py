@@ -71,7 +71,9 @@ class SessionJobs:
                 except (Conflict, QuotaExceeded) as error:
                     from bot.generation import retry_keyboard
                     await chat_feed.finish_wait(message.bot, message.chat.id)
-                    await message.answer(str(error), reply_markup=retry_keyboard)
+                    from bot import support
+                    await message.answer(str(error), reply_markup=support.keyboard() if isinstance(error, QuotaExceeded)
+                                         else retry_keyboard)
                 return
             task = asyncio.current_task()
             existing = self._tasks.get(session_id)

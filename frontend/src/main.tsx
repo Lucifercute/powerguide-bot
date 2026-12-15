@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { api, ApiError, statusLabel, type Project, type Summary, type Config, type Me, type Preset, type Picture } from './api';
-import { bindBack, initData, inTelegram, openTelegramChat, setupPlatform, telegramDownload } from './platform';
+import { api, ApiError, statusLabel, type Project, type Summary, type Config, type Me, type Preset, type Picture, type Support } from './api';
+import { bindBack, canPayStars, initData, inTelegram, openExternal, openTelegramChat, payStars, setupPlatform, telegramDownload } from './platform';
 import './style.css';
 import brandIcon from './assets/pg-ai-service-v2-dark.svg';
 import brandIconLight from './assets/pg-ai-service-v2-light.svg';
@@ -169,9 +169,9 @@ function App() {
         {me && <div className="account"><span className="avatar">{me.is_dev ? 'Л' : me.is_guest ? 'Т' : 'П'}</span><span>{me.is_dev ? 'Локальный просмотр' : me.is_guest ? me.name || 'Тестовый аккаунт' : me.generations_limit != null ? 'Презентации' : 'Участник пилота'}{me.generations_limit != null && <small>Осталось {me.generations_left} из {me.generations_limit}</small>}</span></div>}
       </header>
       <div className="content">
-        {error && <div className="alert error" role="alert">{error}<button aria-label="Закрыть сообщение" onClick={() => setError('')}>×</button></div>}
+        {error && <div className="alert error" role="alert"><div>{error}{error.startsWith(OUT_OF_GENERATIONS) && <SupportProject support={config?.support}/>}</div><button aria-label="Закрыть сообщение" onClick={() => setError('')}>×</button></div>}
         {loading ? <div className="empty"><span className="spinner"/><h2>Открываем PowerGuide…</h2></div> : !me ?
-          <section className="welcome"><span className="eyebrow">ВАША ПРЕЗЕНТАЦИЯ</span><h1>Начните с идеи.</h1><p className="lead">Превратим описание и материалы в готовую презентацию — шаг за шагом.</p>
+          <section className="welcome"><span className="eyebrow">ВАША ПРЕЗЕНТАЦИЯ</span><h1>Начните с идеи.</h1>{(config?.about ?? ABOUT).split('\n\n').map(p => <p className="lead" key={p}>{p}</p>)}
             <div className="card login"><h2>Добро пожаловать</h2><p>Для доступа к ПрезентацИИ нужен инвайт-код.</p>
               <CodeLogin working={working} submit={code => execute(async () => {
                 await api('/auth/code', { method: 'POST', body: JSON.stringify({ code, init_data: initData() }) });
@@ -196,7 +196,7 @@ function App() {
             <section className="project-heading"><div><span className="eyebrow">ПРЕЗЕНТАЦИЯ {project.number}</span><h1>{project.title}</h1></div><span className={'badge '+project.status}>{statusLabel(project.status)}</span></section>
             {project.origin === 'miniapp' && <ol className="stepper">{stepNames.map((name, i) => <li key={name} className={i === stepIndex[project.stage] ? 'current' : i < stepIndex[project.stage] ? 'done' : ''}><span>{i < stepIndex[project.stage] ? '✓' : i+1}</span><small>{name}</small></li>)}</ol>}
             {project.busy && <section ref={progressCard} className="card progress" aria-live="polite"><span className="spinner"/><div><h2>{project.job?.progress || 'Готовим презентацию…'}</h2>{project.job?.estimate && <p className="estimate">{project.job.estimate}.</p>}{project.job?.overdue && <p className="estimate">{project.job.overdue}.</p>}<p>Можно закрыть страницу — работа не остановится. Готовая презентация появится здесь{me?.telegram ? ' и придёт в Telegram' : ''}.</p></div></section>}
-            {!project.busy && project.job && ['failed','interrupted'].includes(project.job.status) && <div className="alert warning"><div><strong>{project.job.status === 'interrupted' ? 'Работа была прервана' : project.job.action === 'deliver' ? 'Не удалось отправить результат в чат' : 'Не удалось завершить шаг'}</strong><p>{project.job.error || 'Сохранённые этапы будут использованы повторно.'}</p></div>
+            {!project.busy && project.job && ['failed','interrupted'].includes(project.job.status) && <div className="alert warning"><div><strong>{project.job.status === 'interrupted' ? 'Работа была прервана' : project.job.action === 'deliver' ? 'Не удалось отправить результат в чат' : 'Не удалось завершить шаг'}</strong><p>{project.job.error || 'Сохранённые этапы будут использованы повторно.'}</p>{project.job.error?.startsWith(OUT_OF_GENERATIONS) && <SupportProject support={config?.support}/>}</div>
               {project.actions.includes('retry') && <button className="secondary" disabled={working} onClick={() => void command('retry')}>Продолжить</button>}
               {project.actions.includes('deliver') && !me.is_dev && !me.is_guest && <button className="secondary" disabled={working} onClick={() => void command('deliver')}>Отправить ещё раз</button>}
               {project.actions.includes('generate') && project.mode === 'editable' && <button className="secondary" disabled={working} onClick={() => void command('generate',{mode:'standard'})}>Перейти к стандартному режиму</button>}
@@ -214,7 +214,7 @@ function App() {
                 </section>}
                 {project.stage === 'background' && <Background project={project} command={command} proMessage={config?.pro_message ?? PRO_MESSAGE}/>}
                 {project.stage === 'mode' && <section className="card form-card"><div className="form-actions"><button className="primary" onClick={() => void command('generate',{mode: config?.modes.includes('editable') ? 'editable' : 'standard'})}>Создать презентацию →</button></div></section>}
-                {project.stage === 'complete' && <section className="card form-card"><h2>Ваша презентация готова</h2><p>Скачайте результат, слайды показаны ниже.</p><Downloads project={project}/>
+                {project.stage === 'complete' && <section className="card form-card"><h2>Ваша презентация готова</h2><p>Скачайте результат, слайды показаны ниже.</p><Downloads project={project}/><SupportProject support={config?.support}/>
                   {!!project.previews.length && <div className="slide-previews">{project.previews.map(s => <figure key={s.number}><img src={s.url} alt={`Слайд ${s.number}`} loading="lazy"/><figcaption>Слайд {s.number}</figcaption></figure>)}</div>}
                   {project.text_report && <details><summary>Результат проверки текста</summary><p className="pre-wrap">{project.text_report.replace(/<[^>]*>/g,'')}</p></details>}
                 </section>}
@@ -612,6 +612,28 @@ function SlidePicture({project, slide: s, command, upload, limits, caption, setC
       <div className="slide-photo-form"><label>Подпись к новому изображению<input maxLength={100} value={caption} onChange={e => setCaption(e.target.value)} placeholder="Необязательно, до 100 символов"/></label><label className="upload-link">＋ Загрузить новое<input type="file" accept="image/jpeg,image/png,image/webp" onChange={e => { void upload('slide', e.currentTarget.files, s.number, caption); e.currentTarget.value=''; setOpen(false); }}/></label></div>
     </div>}
   </div>;
+}
+
+// «Поддержать проект» (15.12.2026): PayPal by link; Telegram Stars by invoice inside Telegram.
+// What the service is: the server's text (code_commands.ABOUT); this copy until the config loads.
+const ABOUT = 'Присылаете материалы, в общих чертах ставите задачу, и сервис делает презентацию с инфографикой в PowerPoint.\n\n'
+  + 'Можно и без материалов: достаточно назвать тему, а нужные сведения он сам найдёт в интернете.';
+const OUT_OF_GENERATIONS = 'Бесплатные генерации закончились';
+function SupportProject({support}: {support?: Support}) {
+  const [open, setOpen] = useState(false);
+  const [note, setNote] = useState('');
+  if (!support) return null;
+  const stars = async (n: number) => {
+    setNote('');
+    try {
+      const {url} = await api<{ url: string }>('/support/invoice', { method: 'POST', body: JSON.stringify({stars: n}) });
+      if (await payStars(url) === 'paid') setNote('Спасибо за поддержку!');
+    } catch { setNote('Не удалось открыть оплату звёздами. Попробуйте позже или через PayPal.'); }
+  };
+  return <div className="support">{!open ? <button type="button" className="secondary" onClick={() => setOpen(true)}>Поддержать проект</button> : <>
+    <div className="form-actions support-actions">{canPayStars() && support.stars.map(n => <button type="button" key={n} className="secondary" onClick={() => void stars(n)}>⭐ {n}</button>)}
+      <a className="secondary" href={support.paypal} target="_blank" rel="noopener" onClick={e => { e.preventDefault(); openExternal(support.paypal); }}>PayPal</a></div>
+    {note && <p className="hint" role="status">{note}</p>}</>}</div>;
 }
 
 type DownloadLink = { path: string; file_name: string; at: number };

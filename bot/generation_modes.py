@@ -10,7 +10,7 @@ from aiogram.exceptions import TelegramBadRequest
 from aiogram.types import FSInputFile, InlineKeyboardButton, InlineKeyboardMarkup
 
 from bot import chat_feed
-from bot.generation import run_slides, send_slides, start_keyboard
+from bot.generation import run_slides, send_slides, start_keyboard, result_keyboard
 from bot.results import EDITABLE_PDF, prepare_editable
 from bot.jobs import session_locks
 from bot.pipeline import BACKGROUND_ACCEPTED, DESCRIPTIONS
@@ -100,7 +100,7 @@ async def run_editable(message, db, pipeline, files_dir, session_id):
                 await message.answer_document(FSInputFile(pptx, filename='Презентация.pptx'))
                 await db.save_artifact(session_id, 'editable_sent_pptx', str(pptx))
             await message.answer('Презентация готова! Текст и элементы схем редактируются в PowerPoint.',
-                                 reply_markup=start_keyboard)
+                                 reply_markup=result_keyboard())
         await db.finish_session(session_id)
     except Exception:
         log.exception('Editable generation failed for session %d', session_id)

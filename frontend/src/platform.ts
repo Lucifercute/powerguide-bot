@@ -10,6 +10,7 @@ type TelegramApp = {
   downloadFile?(params: { url: string; file_name: string }, callback?: (accepted: boolean) => void): void;
   openLink?(url: string): void;
   openTelegramLink?(url: string): void;
+  openInvoice?(url: string, callback?: (status: string) => void): void;
 };
 
 declare global {
@@ -49,6 +50,18 @@ export function openTelegramChat(url: string) {
   const tg = telegram();
   if (tg?.openTelegramLink) tg.openTelegramLink(url);
   else window.open(url, '_blank', 'noopener');
+}
+// An outside page (PayPal): Telegram's external browser, or a new tab.
+export function openExternal(url: string) {
+  const tg = telegram();
+  if (inTelegram() && tg?.openLink) tg.openLink(url);
+  else window.open(url, '_blank', 'noopener');
+}
+// A Stars invoice inside Telegram: 'paid', 'cancelled', 'failed' or 'pending'; '' outside Telegram.
+export const canPayStars = () => inTelegram() && !!telegram()?.openInvoice;
+export function payStars(url: string): Promise<string> {
+  const tg = telegram();
+  return new Promise(resolve => tg?.openInvoice ? tg.openInvoice(url, resolve) : resolve(''));
 }
 export function telegramDownload(url: string, fileName: string) {
   const tg = telegram();

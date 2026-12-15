@@ -49,6 +49,24 @@ class CodeCommandTests(unittest.IsolatedAsyncioTestCase):
         listing = await cc.list_text(self.db, '')
         self.assertTrue(listing.startswith('Кодов 2, свободно 2'))
 
+    def test_one_text_everywhere(self):
+        from bot.web.api import create_app  # noqa: F401 — the API takes the same text
+        from bot.web.chat import INVITE_REQUEST
+        self.assertLessEqual(len(cc.ABOUT_SHORT), 120)
+        self.assertLessEqual(len(cc.ABOUT + '\n\n' + cc.NO_CODE), 512)
+        self.assertTrue(INVITE_REQUEST.startswith(cc.ABOUT))
+        self.assertIn('https://t.me/PowerGuide_ru', INVITE_REQUEST)
+
+    async def test_one_invitation_per_code(self):
+        found = await cc.create_messages(self.db, '/codes6', '2 Пилот', 'powerguide_ai_bot', 'https://prez.beloff.pro')
+        self.assertEqual(len(found), 3)  # the admin's line and two invitations
+        for invitation in found[1:]:
+            self.assertTrue(invitation.startswith(cc.ABOUT))
+            self.assertEqual(invitation.count('https://t.me/powerguide_ai_bot?start=PG-'), 1)
+            self.assertIn('5 презентаций до 6 слайдов', invitation)
+            self.assertIn('на сайте https://prez.beloff.pro', invitation)
+        self.assertNotEqual(found[1], found[2])
+
 
 if __name__ == '__main__':
     unittest.main()

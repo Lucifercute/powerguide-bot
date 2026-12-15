@@ -46,13 +46,34 @@ def generations_for(slides: int) -> int:
     return access.GENERATIONS_LARGE if slides == access.SLIDES[-1] else access.GENERATIONS
 
 
-async def create_text(db, command: str, args: str, bot_username: str, site: str) -> str:
+# What the service is (the user's text, 15.12.2026): with every code, in the bot's description, in the reply to
+# someone without a code and at the site's entrance. ABOUT_SHORT — Telegram's short description (≤ 120 characters).
+ABOUT_SHORT = 'Присылаете материалы, в общих чертах ставите задачу, и сервис делает презентацию с инфографикой в PowerPoint.'
+ABOUT = ABOUT_SHORT + '\n\nМожно и без материалов: достаточно назвать тему, а нужные сведения он сам найдёт в интернете.'
+REQUEST_CODE_URL = 'https://t.me/PowerGuide_ru'  # where to ask for a code
+NO_CODE = f'Сервис работает по приглашениям. Нет кода — напишите нам: {REQUEST_CODE_URL}'
+
+
+def invitation(code: str, generations: int, slides: int, bot_username: str, site: str) -> str:
+    """One code, ready to forward to its person: what the service is, the limits, how to enter."""
+    return (f'{ABOUT}\n\n'
+            f'Ваш личный код: {code} — {presentations(generations)} до {slides} слайдов.\n'
+            f'Войти: откройте ссылку в Telegram https://t.me/{bot_username}?start={code}'
+            + (f' или введите код на сайте {site}' if site else '') + '.')
+
+
+async def create_messages(db, command: str, args: str, bot_username: str, site: str) -> list[str]:
+    """The first message is for the admin; then one invitation per code, each to forward as it is."""
     count, slides, note = parse(command, args)
     generations = generations_for(slides)
     codes = await access.create_codes(db, count, note, generations, slides)
     head = (f'Коды{" — " + note if note else ""}: {count} шт., по {presentations(generations)} до {slides} слайдов.\n'
-            'Код — личный ключ: ' + (f'ввести на сайте {site} или ' if site else '') + 'открыть ссылку в Telegram.\n')
-    return head + '\n'.join(f'{code}\nhttps://t.me/{bot_username}?start={code}' for code in codes)
+            'Ниже — приглашения, по одному на человека: перешлите каждое целиком.')
+    return [head] + [invitation(code, generations, slides, bot_username, site) for code in codes]
+
+
+async def create_text(db, command: str, args: str, bot_username: str, site: str) -> str:
+    return '\n\n'.join(await create_messages(db, command, args, bot_username, site))
 
 
 async def list_text(db, note: str) -> str:

@@ -40,6 +40,8 @@ async def main() -> None:
         soffice=config.libreoffice_path,
         presets=PresetStore(config.presets_dir),
     )
+    from bot import support
+    dp.include_router(support.router)  # before the main router: its catch-all message handler
     dp.include_router(router)
 
     import os
@@ -59,7 +61,12 @@ async def main() -> None:
                     InlineKeyboardButton(text='Открыть приложение', web_app=WebAppInfo(url=settings.miniapp_url))
                 ])
 
-    from bot.web.code_commands import code_admin_ids, COMMANDS
+    from bot.web.code_commands import code_admin_ids, COMMANDS, ABOUT, ABOUT_SHORT, NO_CODE
+    try:  # «Что умеет этот бот?» before /start and the profile line: the same text as with the codes
+        await bot.set_my_description(f'{ABOUT}\n\n{NO_CODE}')
+        await bot.set_my_short_description(ABOUT_SHORT)
+    except Exception as error:
+        logging.getLogger(__name__).warning('Bot description not set: %s', error)
     from aiogram.types import BotCommand, BotCommandScopeChat
     for admin in code_admin_ids():  # the code commands in the menu of the admins' chats only
         try:

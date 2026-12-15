@@ -84,6 +84,8 @@ class Worker:
         buttons = [[InlineKeyboardButton(text='Новая презентация', callback_data='new_presentation')]]
         if self.settings.miniapp_url:
             buttons.append([InlineKeyboardButton(text='Открыть приложение', web_app=WebAppInfo(url=self.settings.miniapp_url))])
+        from bot import support
+        buttons.append([support.button()])
         await message.answer('Презентация готова!' + ('\n\n'+a['text_report'] if a.get('text_report') else ''),
                              reply_markup=InlineKeyboardMarkup(inline_keyboard=buttons))
 
@@ -147,7 +149,8 @@ class Worker:
             await db.commit()
             if chat is not None:
                 try:
-                    await self.bot.send_message(chat, OUT_OF_GENERATIONS)
+                    from bot import support
+                    await self.bot.send_message(chat, OUT_OF_GENERATIONS, reply_markup=support.keyboard())
                 except Exception:
                     log.warning('Could not notify chat for job %s', jid)
         except Exception:

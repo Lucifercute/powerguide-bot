@@ -15,7 +15,14 @@ INVITE_REPLIES = {
     'revoked': 'Этот код больше не действует. Попросите новый у того, кто его прислал.',
     'limited': 'Слишком много неверных кодов. Попробуйте через час.',
 }
-INVITE_REQUEST = 'Сервис работает по приглашениям. Пришлите инвайт-код, который вам дали.'
+def quota_markup(error):
+    """Out of generations: «Поддержать проект» under the message."""
+    from bot import support
+    return support.keyboard() if isinstance(error, QuotaExceeded) else None
+
+
+from bot.web.code_commands import ABOUT, NO_CODE
+INVITE_REQUEST = f'{ABOUT}\n\n{NO_CODE}\nЕсли код уже есть — пришлите его сюда.'
 
 
 class PilotMiddleware(BaseMiddleware):
@@ -56,6 +63,11 @@ class PilotMiddleware(BaseMiddleware):
             db.queue_settings = self.settings
             data['db'] = db
             try:
+                from bot import support
+                if support.is_support_event(None if callback else getattr(message, 'text', None),
+                                            event.data if callback else None,
+                                            not callback and bool(getattr(message, 'successful_payment', None))):
+                    return await handler(event, data)  # support and payments: whatever the presentation is doing
                 if not await is_allowed(db, self.settings, user.id):
                     event = await self.let_in(event, message, db, user, callback)
                     if event is None:
@@ -101,7 +113,7 @@ class PilotMiddleware(BaseMiddleware):
                             await message.answer('Продолжаю с сохранённого этапа…')
                     except (Conflict, QuotaExceeded) as error:
                         await chat_feed.finish_wait(message.bot, message.chat.id)
-                        await message.answer(str(error))
+                        await message.answer(str(error), reply_markup=quota_markup(error))
                     return
                 if job and job['status'] in ('queued','running') and code != 'new_presentation' and getattr(message,'text',None) != '/cancel':
                     from bot import chat_feed
@@ -111,6 +123,6 @@ class PilotMiddleware(BaseMiddleware):
                 try:
                     return await handler(event, data)
                 except (Conflict, QuotaExceeded) as error:
-                    await message.answer(str(error))
+                    await message.answer(str(error), reply_markup=quota_markup(error))
             finally:
                 await db.close()

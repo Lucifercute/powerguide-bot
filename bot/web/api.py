@@ -17,6 +17,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
+from bot import support
 from bot.db import Database
 from bot.results import editable_slide_kind
 from bot.pipeline import (
@@ -64,11 +65,15 @@ CODE_REPLIES = {  # the site: why a code did not open the account
     'revoked': (403, 'Этот код больше не действует. Попросите новый у того, кто его прислал.'),
     'limited': (429, 'Слишком много неверных кодов. Попробуйте через час.'),
 }
-REQUEST_CODE_URL = 'https://t.me/PowerGuide_ru'
+from bot.web.code_commands import ABOUT, REQUEST_CODE_URL
 
 
 class InvitationLogin(BaseModel):
     token: str = Field(min_length=32, max_length=128)
+
+
+class SupportInvoice(BaseModel):
+    stars: int
 
 
 class CreateProject(BaseModel):
@@ -235,7 +240,20 @@ def create_app(settings: WebSettings | None = None):
         return {'dev_login': settings.dev_auth and is_loopback(request),
                 'modes': [m for m, enabled in [('standard', settings.standard_enabled), ('editable', settings.editable_enabled)] if enabled],
                 'max_slides': MAX_SLIDES, 'max_photo_slides': MAX_PHOTO_SLIDES, 'photo_min': [PHOTO_MIN_WIDTH, PHOTO_MIN_HEIGHT], 'request_code_url': REQUEST_CODE_URL, 'slide_types': list(SLIDE_TYPES),
-                'pro_message': PRO_STUB, 'volume_choices': list(volume_choices()), 'volume_pro': VOLUME_PRO, 'usage_choices': list(USAGE_CHOICES)}
+                'pro_message': PRO_STUB, 'volume_choices': list(volume_choices()), 'volume_pro': VOLUME_PRO, 'usage_choices': list(USAGE_CHOICES),
+                'support': {'paypal': support.PAYPAL_URL, 'stars': list(support.STARS)}, 'about': ABOUT}
+
+    @app.post('/api/v1/support/invoice')
+    async def support_invoice(body: SupportInvoice, user=Depends(current_user)):
+        """«Поддержать проект» in the Mini App: a Stars invoice link for Telegram.WebApp.openInvoice."""
+        if body.stars not in support.STARS or not settings.bot_token:
+            raise HTTPException(422, 'Такой суммы нет')
+        from aiogram import Bot
+        bot = Bot(settings.bot_token)
+        try:
+            return {'url': await bot.create_invoice_link(**support.invoice(body.stars))}
+        finally:
+            await bot.session.close()
 
     @app.post('/api/v1/auth/telegram')
     async def login(body: Login, request: Request, db=Depends(database)):

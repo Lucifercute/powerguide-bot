@@ -24,6 +24,12 @@ TEXT_CHECK_CONCURRENCY = 3
 TELEGRAM_ALBUM_LIMIT = 10
 PDF_FILENAME = "Презентация.pdf"
 start_keyboard = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="Новая презентация", callback_data="new_presentation")]])
+def result_keyboard() -> InlineKeyboardMarkup:
+    """Under «Презентация готова!»: a new presentation (and the app, if any) and «Поддержать проект»."""
+    from bot import support
+    return InlineKeyboardMarkup(inline_keyboard=[*start_keyboard.inline_keyboard, [support.button()]])
+
+
 retry_keyboard = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="Повторить", callback_data="retry_step")]])
 
 async def notify(target, text):
@@ -42,7 +48,7 @@ async def run_slides(message: Message, db: Database, pipeline: Pipeline, files_d
         await send_slides(message, paths, pdf)
         await message.answer_document(BufferedInputFile(pptx.read_bytes(), filename="Презентация_редактируемая.pptx"))
         await message.answer(report)
-        await message.answer("Презентация готова!", reply_markup=start_keyboard)
+        await message.answer("Презентация готова!", reply_markup=result_keyboard())
     await db.finish_session(session_id)
 
 

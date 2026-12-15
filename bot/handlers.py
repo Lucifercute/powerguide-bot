@@ -2057,14 +2057,15 @@ async def cmd_codes(message: Message, db: Database) -> None:
     command, _, args = (message.text or '').partition(' ')
     try:
         if command.split('@')[0] == '/codes_list':
-            text = await code_commands.list_text(db, args.strip())
+            texts = [await code_commands.list_text(db, args.strip())]
         else:
             me = await message.bot.me()
-            text = await code_commands.create_text(db, command, args, me.username, os.getenv('MINIAPP_URL', ''))
+            texts = await code_commands.create_messages(db, command, args, me.username, os.getenv('MINIAPP_URL', ''))
     except ValueError as error:
-        text = str(error)
-    for start in range(0, len(text), 4000):
-        await message.answer(text[start:start + 4000], disable_web_page_preview=True)
+        texts = [str(error)]
+    for text in texts:  # an invitation is one message, to forward as it is
+        for start in range(0, len(text), 4000):
+            await message.answer(text[start:start + 4000], disable_web_page_preview=True)
 
 
 @router.message(F.text)
