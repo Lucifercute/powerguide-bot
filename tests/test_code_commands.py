@@ -64,7 +64,7 @@ class CodeCommandTests(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(invitation.startswith('Ваш личный код:\nPG-'))
             self.assertTrue(invitation.endswith(cc.ABOUT))
             self.assertEqual(invitation.count('https://t.me/powerguide_ai_bot?start=PG-'), 1)
-            self.assertIn('5 презентаций до 6 слайдов', invitation)
+            self.assertIn('5 презентаций до 6 слайдов в каждой.', invitation)
             self.assertIn('на сайте https://prez.beloff.pro', invitation)
         self.assertNotEqual(found[1], found[2])
 

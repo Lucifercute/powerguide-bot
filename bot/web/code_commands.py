@@ -58,7 +58,7 @@ def invitation(code: str, generations: int, slides: int, bot_username: str, site
     """One code, ready to forward to its person: what the service is, the limits, how to enter."""
     # The user's layout (15.12.2026): the code on its own line to copy, then the limits, the ways in, what it is.
     return (f'Ваш личный код:\n{code}\n\n'
-            f'{presentations(generations)} до {slides} слайдов.\n\n'
+            f'{presentations(generations)} до {slides} слайдов в каждой.\n\n'
             f'Войти: откройте ссылку в Telegram https://t.me/{bot_username}?start={code}'
             + (f'\n\nили введите код на сайте {site}' if site else '') + f'\n\n{ABOUT}')
 
