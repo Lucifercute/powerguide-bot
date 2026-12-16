@@ -52,6 +52,7 @@ class LanguageTests(unittest.TestCase):
             '<b>Вопрос 3/8</b>',
             'Сколько слайдов нужно? Для выступления — примерно 1–2 минуты на слайд.',
             '📎 Изображение 2 (стр. 4)',
+            'Готовлю: техническое задание…', 'Готовлю: структура данных…', 'Готовлю: план презентации…',
         ]
         for text in samples:
             self.assertFalse(CYRILLIC.search(i18n.tr(text, 'en')), i18n.tr(text, 'en'))

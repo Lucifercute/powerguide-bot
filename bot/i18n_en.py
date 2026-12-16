@@ -214,6 +214,8 @@ EN = {
     'Техническое задание': 'Brief',
     'Структура данных': 'Data structure',
     'План презентации': 'Presentation plan',
+    # in «Готовлю: {0}…» the step's title is lowercased (presentation.py)
+    'техническое задание': 'the brief', 'структура данных': 'the data structure', 'план презентации': 'the presentation plan',
     'Каждый слайд — отдельным сообщением. Под слайдом можно исправить заголовок, содержание и тип, поставить другое изображение или убрать его (одно на слайд, вставляется без изменений). Когда всё готово — «Принять план» в конце.':
         'Each slide comes as a separate message. Under a slide you can edit its title, content and type, put another image on it or remove the image (one per slide, inserted as is). When everything is ready, tap “Accept the plan” at the end.',
     'Нажмите кнопку под нужным слайдом или «Принять план».': 'Tap a button under a slide or “Accept the plan”.',
