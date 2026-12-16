@@ -24,6 +24,8 @@ async def main() -> None:
     bot = Bot(config.bot_token, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
     from bot import chat_feed
     chat_feed.install(bot, config.db_path)  # a tidy chat: the bot records what it sends
+    from bot.i18n_bot import TranslateMiddleware, LanguageMiddleware, router as language_router
+    bot.session.middleware(TranslateMiddleware(config.db_path))  # English: the texts on the way out
     if not config.tavily_api_key:
         logging.warning("TAVILY_API_KEY is not set: step 02 will run without web search")
     if config.libreoffice_path is None:
@@ -40,6 +42,8 @@ async def main() -> None:
         soffice=config.libreoffice_path,
         presets=PresetStore(config.presets_dir),
     )
+    dp.update.outer_middleware(LanguageMiddleware(config.db_path))  # before the pilot's: its replies too
+    dp.include_router(language_router)
     from bot import support
     dp.include_router(support.router)  # before the main router: its catch-all message handler
     dp.include_router(router)
@@ -62,18 +66,15 @@ async def main() -> None:
                 ])
 
     from bot.web.code_commands import code_admin_ids, COMMANDS, ABOUT, ABOUT_SHORT, NO_CODE
+    from bot.i18n_bot import set_descriptions, set_menus
     try:  # «Что умеет этот бот?» before /start and the profile line: the same text as with the codes
-        await bot.set_my_description(f'{ABOUT}\n\n{NO_CODE}')
-        await bot.set_my_short_description(ABOUT_SHORT)
+        await set_descriptions(bot, f'{ABOUT}\n\n{NO_CODE}', ABOUT_SHORT)
     except Exception as error:
         logging.getLogger(__name__).warning('Bot description not set: %s', error)
-    from aiogram.types import BotCommand, BotCommandScopeChat
-    for admin in code_admin_ids():  # the code commands in the menu of the admins' chats only
-        try:
-            await bot.set_my_commands([BotCommand(command=c, description=d) for c, d in COMMANDS],
-                                      scope=BotCommandScopeChat(chat_id=admin))
-        except Exception as error:  # a chat the bot has not met yet: no menu, the commands still work
-            logging.getLogger(__name__).warning('Code commands menu for %s: %s', admin, error)
+    try:  # /language for everyone; the code commands in the menu of the admins' chats only
+        await set_menus(bot, COMMANDS, code_admin_ids())
+    except Exception as error:  # a chat the bot has not met yet: no menu, the commands still work
+        logging.getLogger(__name__).warning('Commands menu: %s', error)
 
     try:
         await dp.start_polling(bot)

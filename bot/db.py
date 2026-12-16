@@ -150,6 +150,11 @@ class Database:
         )
         cur = await self.conn.execute("INSERT INTO sessions (user_id) VALUES (?)", (user_id,))
         sid = cur.lastrowid
+        try:  # the presentation keeps the language it is started in (bot.i18n)
+            from bot.i18n import current
+            await self.conn.execute("UPDATE sessions SET lang = ? WHERE id = ?", (current(), sid))
+        except aiosqlite.OperationalError:  # a database without the web tables (old tests)
+            pass
         try:  # its own number in the account: deleting a presentation does not shift the others
             await self.conn.execute(
                 "INSERT INTO account_numbers(user_id, last) VALUES (?, 1) "

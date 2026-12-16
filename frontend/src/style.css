@@ -71,3 +71,6 @@
 @media(max-width:1100px){.sidebar h2{font-size:23px}}
 .code-login{display:flex;flex-direction:column;gap:2px;margin-bottom:12px}.code-login input{font-size:16px;letter-spacing:1.5px;text-transform:uppercase}.code-login input::placeholder{letter-spacing:1.5px}.code-login .primary{width:100%}.login .hint a{color:var(--accent,#6654df);font-weight:600}
 .chip.pro-chip:not(.on){border-style:dashed;color:var(--muted);font-weight:500}
+/* RU / EN (15.12.2026) */
+.topbar-tools{display:flex;align-items:center;gap:18px}.lang-switch{display:flex;border:1px solid var(--line);border-radius:8px;overflow:hidden}.lang-switch button{border:0;background:transparent;color:var(--muted);font-size:10px;font-weight:600;letter-spacing:.5px;padding:7px 9px;min-width:34px}.lang-switch button.on{background:var(--soft,#ebe7fa);color:var(--accent)}.lang-switch button:not(.on):hover{color:var(--ink)}
+@media(max-width:760px){.topbar-tools{gap:10px}.lang-switch button{padding:6px 7px;min-width:30px}}

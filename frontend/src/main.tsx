@@ -1,12 +1,20 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { api, ApiError, statusLabel, type Project, type Summary, type Config, type Me, type Preset, type Picture, type Support } from './api';
-import { bindBack, canPayStars, initData, inTelegram, openExternal, openTelegramChat, payStars, setupPlatform, telegramDownload } from './platform';
+import { bindBack, canPayStars, initData, inTelegram, openExternal, openTelegramChat, payStars, setupPlatform, telegramDownload, telegramLanguage } from './platform';
+import { detect, lang as language, locale, setLang, store, stored, t, type Lang } from './i18n';
 import './style.css';
 import brandIcon from './assets/pg-ai-service-v2-dark.svg';
 import brandIconLight from './assets/pg-ai-service-v2-light.svg';
 
 const stepNames = ['Материалы', 'Бриф', 'План', 'Дизайн', 'Результат'];
+setLang(stored() ?? detect(telegramLanguage() ?? navigator.language));
+
+// RU / EN in the header: the account remembers the choice; before sign-in, this device does.
+function LanguageSwitch({value, choose}: {value: Lang; choose: (value: Lang) => void}) {
+  return <div className="lang-switch" role="group" aria-label={t('Язык интерфейса')}>{(['ru', 'en'] as const).map(code =>
+    <button type="button" key={code} className={value === code ? 'on' : ''} aria-pressed={value === code} onClick={() => value !== code && choose(code)}>{code.toUpperCase()}</button>)}</div>;
+}
 const stepIndex: Record<string, number> = { sources: 0, survey: 1, plan: 2, style: 3, background: 3, mode: 3, generating: 4, complete: 4 };
 
 // The fragment never goes to the HTTP server or its access logs. Remove it from
@@ -18,9 +26,9 @@ let invitationExchange: Promise<unknown> | undefined;
 function CodeLogin({ working, submit }: { working: boolean; submit: (code: string) => Promise<void> }) {
   const [code, setCode] = useState('');
   return <form className="code-login" onSubmit={e => { e.preventDefault(); if (code.trim()) void submit(code.trim()); }}>
-    <input aria-label="Инвайт-код" placeholder="PG-XXXX-XXXX" autoComplete="one-time-code" autoCapitalize="characters" spellCheck={false}
+    <input aria-label={t('Инвайт-код')} placeholder="PG-XXXX-XXXX" autoComplete="one-time-code" autoCapitalize="characters" spellCheck={false}
       maxLength={40} value={code} onChange={e => setCode(e.target.value)}/>
-    <button className="primary" type="submit" disabled={working || !code.trim()}>Войти</button>
+    <button className="primary" type="submit" disabled={working || !code.trim()}>{t('Войти')}</button>
   </form>;
 }
 
@@ -35,13 +43,16 @@ function App() {
   const [error, setError] = useState('');
   const [working, setWorking] = useState(false);
   const [confirmation, setConfirmation] = useState<'replace' | 'delete' | 'cancel' | null>(null);
+  const [lang, setLangState] = useState<Lang>(language());
+  const useLanguage = useCallback((value: Lang) => { setLang(value); setLangState(value); }, []);
 
   const refreshList = useCallback(async () => {
     const [list, account] = await Promise.all([api<Summary[]>('/projects'), api<Me>('/me')]);
     setProjects(list); setMe(account);
-  }, []);
+    if (account.lang && account.lang !== language()) { useLanguage(account.lang); store(account.lang); }
+  }, [useLanguage]);
   const showError = useCallback((error: unknown) => {
-    setError(error instanceof Error ? error.message : 'Не удалось связаться с сервисом');
+    setError(error instanceof Error ? error.message : t('Не удалось связаться с сервисом'));
     if (error instanceof ApiError && error.status === 401) setMe(null);
   }, []);
   const open = async (id: number) => {
@@ -117,7 +128,7 @@ function App() {
         result = { project: p };
         setProject(p);
       } catch (error) {
-        result = { error: error instanceof Error ? error.message : 'Не удалось сохранить изменения. Повторите попытку.' };
+        result = { error: error instanceof Error ? error.message : t('Не удалось сохранить изменения. Повторите попытку.') };
         throw error;
       }
       await refreshList();
@@ -155,79 +166,87 @@ function App() {
     });
   };
   const active = projects.find(p => p.status === 'in_progress');
+  // The server's texts (errors, progress, questions, the about text) come in the account's language: reload them.
+  const chooseLanguage = (value: Lang) => void execute(async () => {
+    useLanguage(value); store(value);
+    if (me) await api('/language', { method: 'POST', body: JSON.stringify({ lang: value }) });
+    setConfig(await api<Config>('/config'));
+    if (me) { await refreshList(); if (currentId.current) setProject(await api<Project>(`/projects/${currentId.current}`)); }
+  });
   return <div className="app-shell">
     <aside className="sidebar">
-      <button className="brand" onClick={home}><img className="brand-logo" src={brandIcon} alt=""/><span className="brand-text"><b>Презентац<span className="ii">ИИ</span>я</b><small className="brand-by">технология PowerGuide</small><small className="brand-tag">презентации с ИИ</small></span></button>
+      <button className="brand" onClick={home}><img className="brand-logo" src={brandIcon} alt=""/><span className="brand-text"><b>Презентац<span className="ii">ИИ</span>я</b><small className="brand-by">{t('технология PowerGuide')}</small><small className="brand-tag">{t('презентации с ИИ')}</small></span></button>
       <div className="side-content">
-        <h2>От замысла<br/>к убедительным<br/>слайдам.</h2><p>Соберите материалы,<br/>согласуйте план —<br/>остальное сделает ИИ.</p>
-        <div className="side-deck" aria-hidden="true"><div className="deck-back"/><div className="deck-front"><span>POWERGUIDE</span><strong>Идеи, которые<br/>видно.</strong><div className="deck-circle"/><div className="deck-lines"/></div></div>
+        <h2>{t('От замысла')}<br/>{t('к убедительным')}<br/>{t('слайдам.')}</h2><p>{t('Соберите материалы,')}<br/>{t('согласуйте план —')}<br/>{t('остальное сделает ИИ.')}</p>
+        <div className="side-deck" aria-hidden="true"><div className="deck-back"/><div className="deck-front"><span>POWERGUIDE</span><strong>{t('Идеи, которые')}<br/>{t('видно.')}</strong><div className="deck-circle"/><div className="deck-lines"/></div></div>
       </div>
-      <div className="pilot"><span className="dot"/> Закрытый пилот <span className="version">v0.1</span></div>
+      <div className="pilot"><span className="dot"/> {t('Закрытый пилот')} <span className="version">v0.1</span></div>
     </aside>
     <main>
-      <header className="topbar"><div><span className="mobile-brand"><img className="brand-logo logo-light" src={brandIconLight} alt=""/><img className="brand-logo logo-dark" src={brandIcon} alt=""/><span><b>Презентац<span className="ii">ИИ</span>я</b><small>технология PowerGuide</small></span></span><span className="desktop-breadcrumb">{project ? <>Мои презентации <span>/</span> Презентация {project.number}</> : 'Мои презентации'}</span></div>
-        {me && <div className="account"><span className="avatar">{me.is_dev ? 'Л' : me.is_guest ? 'Т' : 'П'}</span><span>{me.is_dev ? 'Локальный просмотр' : me.is_guest ? me.name || 'Тестовый аккаунт' : me.generations_limit != null ? 'Презентации' : 'Участник пилота'}{me.generations_limit != null && <small>Осталось {me.generations_left} из {me.generations_limit}</small>}</span></div>}
+      <header className="topbar"><div><span className="mobile-brand"><img className="brand-logo logo-light" src={brandIconLight} alt=""/><img className="brand-logo logo-dark" src={brandIcon} alt=""/><span><b>Презентац<span className="ii">ИИ</span>я</b><small>{t('технология PowerGuide')}</small></span></span><span className="desktop-breadcrumb">{project ? <>{t('Мои презентации')} <span>/</span> {t('Презентация {0}', project.number)}</> : t('Мои презентации')}</span></div>
+        <div className="topbar-tools"><LanguageSwitch value={lang} choose={chooseLanguage}/>
+        {me && <div className="account"><span className="avatar">{me.is_dev ? (lang === 'en' ? 'L' : 'Л') : me.is_guest ? (lang === 'en' ? 'T' : 'Т') : (lang === 'en' ? 'P' : 'П')}</span><span>{me.is_dev ? t('Локальный просмотр') : me.is_guest ? me.name || t('Тестовый аккаунт') : me.generations_limit != null ? t('Презентации') : t('Участник пилота')}{me.generations_limit != null && <small>{t('Осталось {0} из {1}', me.generations_left ?? 0, me.generations_limit)}</small>}</span></div>}</div>
       </header>
       <div className="content">
-        {error && <div className="alert error" role="alert"><div>{error}{error.startsWith(OUT_OF_GENERATIONS) && <SupportProject support={config?.support}/>}</div><button aria-label="Закрыть сообщение" onClick={() => setError('')}>×</button></div>}
-        {loading ? <div className="empty"><span className="spinner"/><h2>Открываем PowerGuide…</h2></div> : !me ?
-          <section className="welcome"><span className="eyebrow">ВАША ПРЕЗЕНТАЦИЯ</span><h1>Начните с идеи.</h1>{(config?.about ?? ABOUT).split('\n\n').map(p => <p className="lead" key={p}>{p}</p>)}
-            <div className="card login"><h2>Добро пожаловать</h2><p>Для доступа к ПрезентацИИ нужен инвайт-код.</p>
+        {error && <div className="alert error" role="alert"><div>{error}{outOfGenerations(error) && <SupportProject support={config?.support}/>}</div><button aria-label={t('Закрыть сообщение')} onClick={() => setError('')}>×</button></div>}
+        {loading ? <div className="empty"><span className="spinner"/><h2>{t('Открываем PowerGuide…')}</h2></div> : !me ?
+          <section className="welcome"><span className="eyebrow">{t('ВАША ПРЕЗЕНТАЦИЯ')}</span><h1>{t('Начните с идеи.')}</h1>{(config?.about ?? (lang === 'en' ? ABOUT_EN : ABOUT)).split('\n\n').map(p => <p className="lead" key={p}>{p}</p>)}
+            <div className="card login"><h2>{t('Добро пожаловать')}</h2><p>{t('Для доступа к ПрезентацИИ нужен инвайт-код.')}</p>
               <CodeLogin working={working} submit={code => execute(async () => {
                 await api('/auth/code', { method: 'POST', body: JSON.stringify({ code, init_data: initData() }) });
                 await refreshList(); setPresets(await api<Preset[]>('/presets'));
               })}/>
-              <p className="hint">Нет кода? <a href={config?.request_code_url ?? 'https://t.me/PowerGuide_ru'} target="_blank" rel="noopener noreferrer">Запросить</a></p>
+              <p className="hint">{t('Нет кода?')} <a href={config?.request_code_url ?? 'https://t.me/PowerGuide_ru'} target="_blank" rel="noopener noreferrer">{t('Запросить')}</a></p>
               {config?.dev_login && <button className="primary" disabled={working} onClick={() => void execute(async () => {
                 await api('/auth/dev', { method: 'POST' }); await refreshList(); setPresets(await api<Preset[]>('/presets'));
-              })}>Открыть локальную версию <span>↗</span></button>}
+              })}>{t('Открыть локальную версию')} <span>↗</span></button>}
             </div>
           </section> : !project ? <>
-          <section className="page-heading"><div><span className="eyebrow">ИДЕЯ → ПЛАН → СЛАЙДЫ</span><h1>Мои презентации</h1></div><button className="primary" disabled={working} onClick={() => void create()}>＋ Новая презентация</button></section>
-          {active && <button className="active-banner" onClick={() => void open(active.id)}><span className="active-symbol">◷</span><span><small>ПРОДОЛЖИТЬ РАБОТУ</small><strong>{active.title}</strong></span><span>Открыть →</span></button>}
-          <div className="section-label"><h2>Все презентации</h2><span>{projects.length}</span></div>
-          {!projects.length ? <section className="card empty"><div className="empty-icon">▤</div><h2>Пока тут пусто</h2><p>Расскажите, что хотите донести до аудитории.<br/>Мы сделаем из этого PowerPoint-презентацию.</p><div className="feature-row"><span>До {me?.slide_limit ?? 6} слайдов</span><span>Редактируемый PowerPoint</span></div></section> :
+          <section className="page-heading"><div><span className="eyebrow">{t('ИДЕЯ → ПЛАН → СЛАЙДЫ')}</span><h1>{t('Мои презентации')}</h1></div><button className="primary" disabled={working} onClick={() => void create()}>{t('＋ Новая презентация')}</button></section>
+          {active && <button className="active-banner" onClick={() => void open(active.id)}><span className="active-symbol">◷</span><span><small>{t('ПРОДОЛЖИТЬ РАБОТУ')}</small><strong>{active.title}</strong></span><span>{t('Открыть →')}</span></button>}
+          <div className="section-label"><h2>{t('Все презентации')}</h2><span>{projects.length}</span></div>
+          {!projects.length ? <section className="card empty"><div className="empty-icon">▤</div><h2>{t('Пока тут пусто')}</h2><p>{t('Расскажите, что хотите донести до аудитории.')}<br/>{t('Мы сделаем из этого PowerPoint-презентацию.')}</p><div className="feature-row"><span>{t('До {0} слайдов', me?.slide_limit ?? 6)}</span><span>{t('Редактируемый PowerPoint')}</span></div></section> :
             <div className="project-grid">{projects.map(p => <button className="card project-card" key={p.id} onClick={() => void open(p.id)}>
               <div className={'project-cover cover-'+p.status}><span>POWERGUIDE</span><strong>{p.title}</strong><span className="cover-arrow">↗</span></div>
-              <div className="project-info"><span className={'badge '+p.status}>{statusLabel(p.status)}</span><small>{new Date(p.created_at.replace(' ', 'T')+'Z').toLocaleDateString('ru-RU')}</small></div><h3>{p.title}</h3><p>{p.origin === 'chat' ? 'Создана в чате' : 'Создана в приложении'} <span>→</span></p>
+              <div className="project-info"><span className={'badge '+p.status}>{statusLabel(p.status)}</span><small>{new Date(p.created_at.replace(' ', 'T')+'Z').toLocaleDateString(locale())}</small></div><h3>{p.title}</h3><p>{p.origin === 'chat' ? t('Создана в чате') : t('Создана в приложении')} <span>→</span></p>
             </button>)}</div>}
           </> : <>
-            <button className="back-link" onClick={home}>← Все презентации</button>
-            <section className="project-heading"><div><span className="eyebrow">ПРЕЗЕНТАЦИЯ {project.number}</span><h1>{project.title}</h1></div><span className={'badge '+project.status}>{statusLabel(project.status)}</span></section>
-            {project.origin === 'miniapp' && <ol className="stepper">{stepNames.map((name, i) => <li key={name} className={i === stepIndex[project.stage] ? 'current' : i < stepIndex[project.stage] ? 'done' : ''}><span>{i < stepIndex[project.stage] ? '✓' : i+1}</span><small>{name}</small></li>)}</ol>}
-            {project.busy && <section ref={progressCard} className="card progress" aria-live="polite"><span className="spinner"/><div><h2>{project.job?.progress || 'Готовим презентацию…'}</h2>{project.job?.estimate && <p className="estimate">{project.job.estimate}.</p>}{project.job?.overdue && <p className="estimate">{project.job.overdue}.</p>}<p>Можно закрыть страницу — работа не остановится. Готовая презентация появится здесь{me?.telegram ? ' и придёт в Telegram' : ''}.</p></div></section>}
-            {!project.busy && project.job && ['failed','interrupted'].includes(project.job.status) && <div className="alert warning"><div><strong>{project.job.status === 'interrupted' ? 'Работа была прервана' : project.job.action === 'deliver' ? 'Не удалось отправить результат в чат' : 'Не удалось завершить шаг'}</strong><p>{project.job.error || 'Сохранённые этапы будут использованы повторно.'}</p>{project.job.error?.startsWith(OUT_OF_GENERATIONS) && <SupportProject support={config?.support}/>}</div>
-              {project.actions.includes('retry') && <button className="secondary" disabled={working} onClick={() => void command('retry')}>Продолжить</button>}
-              {project.actions.includes('deliver') && !me.is_dev && !me.is_guest && <button className="secondary" disabled={working} onClick={() => void command('deliver')}>Отправить ещё раз</button>}
-              {project.actions.includes('generate') && project.mode === 'editable' && <button className="secondary" disabled={working} onClick={() => void command('generate',{mode:'standard'})}>Перейти к стандартному режиму</button>}
+            <button className="back-link" onClick={home}>{t('← Все презентации')}</button>
+            <section className="project-heading"><div><span className="eyebrow">{t('ПРЕЗЕНТАЦИЯ {0}', project.number)}</span><h1>{project.title}</h1></div><span className={'badge '+project.status}>{statusLabel(project.status)}</span></section>
+            {project.origin === 'miniapp' && <ol className="stepper">{stepNames.map((name, i) => <li key={name} className={i === stepIndex[project.stage] ? 'current' : i < stepIndex[project.stage] ? 'done' : ''}><span>{i < stepIndex[project.stage] ? '✓' : i+1}</span><small>{t(name)}</small></li>)}</ol>}
+            {project.busy && <section ref={progressCard} className="card progress" aria-live="polite"><span className="spinner"/><div><h2>{project.job?.progress || t('Готовим презентацию…')}</h2>{project.job?.estimate && <p className="estimate">{project.job.estimate}.</p>}{project.job?.overdue && <p className="estimate">{project.job.overdue}.</p>}<p>{t('Можно закрыть страницу — работа не остановится. Готовая презентация появится здесь{0}.', me?.telegram ? t(' и придёт в Telegram') : '')}</p></div></section>}
+            {!project.busy && project.job && ['failed','interrupted'].includes(project.job.status) && <div className="alert warning"><div><strong>{project.job.status === 'interrupted' ? t('Работа была прервана') : project.job.action === 'deliver' ? t('Не удалось отправить результат в чат') : t('Не удалось завершить шаг')}</strong><p>{project.job.error || t('Сохранённые этапы будут использованы повторно.')}</p>{outOfGenerations(project.job.error) && <SupportProject support={config?.support}/>}</div>
+              {project.actions.includes('retry') && <button className="secondary" disabled={working} onClick={() => void command('retry')}>{t('Продолжить')}</button>}
+              {project.actions.includes('deliver') && !me.is_dev && !me.is_guest && <button className="secondary" disabled={working} onClick={() => void command('deliver')}>{t('Отправить ещё раз')}</button>}
+              {project.actions.includes('generate') && project.mode === 'editable' && <button className="secondary" disabled={working} onClick={() => void command('generate',{mode:'standard'})}>{t('Перейти к стандартному режиму')}</button>}
             </div>}
             <fieldset className="workspace" disabled={working || project.busy}>
-              {project.origin === 'chat' && project.status === 'in_progress' ? <section className="card empty"><h2>Продолжите в чате бота</h2><p>Эта презентация начата в Telegram-чате. Здесь появятся её готовые результаты.</p><button className="secondary" onClick={() => void create()}>Создать новую в приложении</button></section> : <>
+              {project.origin === 'chat' && project.status === 'in_progress' ? <section className="card empty"><h2>{t('Продолжите в чате бота')}</h2><p>{t('Эта презентация начата в Telegram-чате. Здесь появятся её готовые результаты.')}</p><button className="secondary" onClick={() => void create()}>{t('Создать новую в приложении')}</button></section> : <>
                 {project.stage === 'sources' && <Sources key={project.id} project={project} command={command} upload={upload}/>}
-                {project.stage === 'survey' && <Survey key={project.id+':survey'} project={project} command={command} volume={{choices: me?.volume_choices ?? config?.volume_choices ?? VOLUME_CHOICES, pro: me?.volume_pro ?? config?.volume_pro ?? '6+ слайдов в Pro-версии'}} usage={config?.usage_choices ?? USAGE_CHOICES} proMessage={config?.pro_message ?? PRO_MESSAGE}/>}
+                {project.stage === 'survey' && <Survey key={project.id+':survey'} project={project} command={command} volume={{choices: me?.volume_choices ?? config?.volume_choices ?? VOLUME_CHOICES, pro: t(me?.volume_pro ?? config?.volume_pro ?? '6+ слайдов в Pro-версии')}} usage={config?.usage_choices ?? USAGE_CHOICES} proMessage={config?.pro_message ?? PRO_MESSAGE}/>}
                 {project.stage === 'plan' && <Plan project={project} command={command} upload={upload} slideTypes={config?.slide_types ?? []} limits={{slides: project.max_slides ?? config?.max_slides ?? 6, photos: config?.max_photo_slides ?? 2, photoMin: config?.photo_min ?? [1280, 720]}} proMessage={config?.pro_message ?? PRO_MESSAGE}/>}
-                {project.stage === 'style' && <section className="card form-card"><span className="eyebrow">ШАГ 4 / ДИЗАЙН</span><h2>Выберите оформление</h2><p>{project.standard_only ? 'Выберите готовый стиль — он задаст оформление всех слайдов.' : 'Загрузите свой референс или используйте готовый стиль.'}</p>
-                  <div className="preset-grid">{presets.map(p => <button key={p.number} className="preset" onClick={() => void command('select_style',{preset:p.number})}><img src={p.preview} alt={`Пример оформления стиля ${p.number}`}/><span>Стиль {p.number} →</span></button>)}</div>
-                  {!project.standard_only && <><label className="upload-box">＋ Загрузить референс <small>Картинка (JPG, PNG, WebP) до 10 МБ или файл PDF / PowerPoint (.pptx) до 20 МБ</small><input type="file" accept="image/jpeg,image/png,image/webp,application/pdf,.pdf,.pptx,application/vnd.openxmlformats-officedocument.presentationml.presentation" onChange={e => { void upload('reference',e.currentTarget.files); e.currentTarget.value=''; }}/></label>
-                  {project.reference && (project.reference_kind === 'image' ? <img className="reference" src={project.reference} alt="Ваш референс"/> : <p className="hint">Ваш референс: {project.reference_name || 'файл'}</p>)}
-                  <div className="form-actions"><button className="primary" onClick={() => void command('select_style')}>{project.reference ? 'Создать фон по референсу' : 'Подобрать дизайн автоматически'} →</button></div></>}
+                {project.stage === 'style' && <section className="card form-card"><span className="eyebrow">{t('ШАГ 4 / ДИЗАЙН')}</span><h2>{t('Выберите оформление')}</h2><p>{project.standard_only ? t('Выберите готовый стиль — он задаст оформление всех слайдов.') : t('Загрузите свой референс или используйте готовый стиль.')}</p>
+                  <div className="preset-grid">{presets.map(p => <button key={p.number} className="preset" onClick={() => void command('select_style',{preset:p.number})}><img src={p.preview} alt={t('Пример оформления стиля {0}', p.number)}/><span>{t('Стиль {0} →', p.number)}</span></button>)}</div>
+                  {!project.standard_only && <><label className="upload-box">{t('＋ Загрузить референс')} <small>{t('Картинка (JPG, PNG, WebP) до 10 МБ или файл PDF / PowerPoint (.pptx) до 20 МБ')}</small><input type="file" accept="image/jpeg,image/png,image/webp,application/pdf,.pdf,.pptx,application/vnd.openxmlformats-officedocument.presentationml.presentation" onChange={e => { void upload('reference',e.currentTarget.files); e.currentTarget.value=''; }}/></label>
+                  {project.reference && (project.reference_kind === 'image' ? <img className="reference" src={project.reference} alt={t('Ваш референс')}/> : <p className="hint">{t('Ваш референс: {0}', project.reference_name || t('файл'))}</p>)}
+                  <div className="form-actions"><button className="primary" onClick={() => void command('select_style')}>{project.reference ? t('Создать фон по референсу') : t('Подобрать дизайн автоматически')} →</button></div></>}
                 </section>}
                 {project.stage === 'background' && <Background project={project} command={command} proMessage={config?.pro_message ?? PRO_MESSAGE}/>}
-                {project.stage === 'mode' && <section className="card form-card"><div className="form-actions"><button className="primary" onClick={() => void command('generate',{mode: config?.modes.includes('editable') ? 'editable' : 'standard'})}>Создать презентацию →</button></div></section>}
-                {project.stage === 'complete' && <section className="card form-card"><h2>Ваша презентация готова</h2><p>Скачайте результат, слайды показаны ниже.</p><Downloads project={project}/><SupportProject support={config?.support}/>
-                  {!!project.previews.length && <div className="slide-previews">{project.previews.map(s => <figure key={s.number}><img src={s.url} alt={`Слайд ${s.number}`} loading="lazy"/><figcaption>Слайд {s.number}</figcaption></figure>)}</div>}
-                  {project.text_report && <details><summary>Результат проверки текста</summary><p className="pre-wrap">{project.text_report.replace(/<[^>]*>/g,'')}</p></details>}
+                {project.stage === 'mode' && <section className="card form-card"><div className="form-actions"><button className="primary" onClick={() => void command('generate',{mode: config?.modes.includes('editable') ? 'editable' : 'standard'})}>{t('Создать презентацию →')}</button></div></section>}
+                {project.stage === 'complete' && <section className="card form-card"><h2>{t('Ваша презентация готова')}</h2><p>{t('Скачайте результат, слайды показаны ниже.')}</p><Downloads project={project}/><SupportProject support={config?.support}/>
+                  {!!project.previews.length && <div className="slide-previews">{project.previews.map(s => <figure key={s.number}><img src={s.url} alt={t('Слайд {0}', s.number)} loading="lazy"/><figcaption>{t('Слайд {0}', s.number)}</figcaption></figure>)}</div>}
+                  {project.text_report && <details><summary>{t('Результат проверки текста')}</summary><p className="pre-wrap">{project.text_report.replace(/<[^>]*>/g,'')}</p></details>}
                 </section>}
-                {project.stage === 'cancelled' && <section className="card empty"><h2>Презентация отменена</h2><p>Но можно сделать новую.</p><button className="primary" onClick={() => void create()}>Новая презентация</button></section>}
+                {project.stage === 'cancelled' && <section className="card empty"><h2>{t('Презентация отменена')}</h2><p>{t('Но можно сделать новую.')}</p><button className="primary" onClick={() => void create()}>{t('Новая презентация')}</button></section>}
               </>}
             </fieldset>
-            <div className="project-tools">{project.status === 'in_progress' && project.origin === 'miniapp' && <button className="text-button" disabled={working} onClick={() => setConfirmation('cancel')}>Отменить презентацию</button>}<button className="text-button danger" disabled={working} onClick={() => setConfirmation('delete')}>Удалить проект и файлы</button></div>
+            <div className="project-tools">{project.status === 'in_progress' && project.origin === 'miniapp' && <button className="text-button" disabled={working} onClick={() => setConfirmation('cancel')}>{t('Отменить презентацию')}</button>}<button className="text-button danger" disabled={working} onClick={() => setConfirmation('delete')}>{t('Удалить проект и файлы')}</button></div>
           </>}
-        <footer>PowerGuide <span>Ваша идея. Убедительная форма.</span></footer>
+        <footer>PowerGuide <span>{t('Ваша идея. Убедительная форма.')}</span></footer>
       </div>
     </main>
-    {working && <div className="working" role="status"><span className="spinner"/> Сохраняем…</div>}
-    {confirmation && <div className="modal-overlay"><section className="card modal" role="dialog" aria-modal="true" aria-labelledby="modal-title"><h2 id="modal-title">{confirmation === 'replace' ? 'Начать новую презентацию?' : confirmation === 'delete' ? 'Удалить презентацию?' : 'Остановить работу?'}</h2><p>{confirmation === 'replace' ? 'Текущая незавершённая презентация будет отменена. Её генерация остановится.' : confirmation === 'delete' ? 'Проект, исходные материалы и готовые файлы будут удалены. Это действие нельзя отменить.' : 'Работа над презентацией будет прервана, продолжить её будет нельзя.'}</p><div className="form-actions"><button className="secondary" onClick={() => setConfirmation(null)}>Назад</button><button className="primary" onClick={() => void confirm()}>{confirmation === 'delete' ? 'Удалить' : confirmation === 'replace' ? 'Создать новую' : 'Остановить'}</button></div></section></div>}
+    {working && <div className="working" role="status"><span className="spinner"/> {t('Сохраняем…')}</div>}
+    {confirmation && <div className="modal-overlay"><section className="card modal" role="dialog" aria-modal="true" aria-labelledby="modal-title"><h2 id="modal-title">{t(confirmation === 'replace' ? 'Начать новую презентацию?' : confirmation === 'delete' ? 'Удалить презентацию?' : 'Остановить работу?')}</h2><p>{t(confirmation === 'replace' ? 'Текущая незавершённая презентация будет отменена. Её генерация остановится.' : confirmation === 'delete' ? 'Проект, исходные материалы и готовые файлы будут удалены. Это действие нельзя отменить.' : 'Работа над презентацией будет прервана, продолжить её будет нельзя.')}</p><div className="form-actions"><button className="secondary" onClick={() => setConfirmation(null)}>{t('Назад')}</button><button className="primary" onClick={() => void confirm()}>{t(confirmation === 'delete' ? 'Удалить' : confirmation === 'replace' ? 'Создать новую' : 'Остановить')}</button></div></section></div>}
   </div>;
 }
 
@@ -261,24 +280,24 @@ function Sources({project,command,upload}: Props & Upload) {
   };
   const removeButton = (file: Project['sources'][number]) => (
     <button type="button" className="text-button danger remove-source"
-      aria-label={`Удалить файл ${file.position} — ${file.name}`}
-      onClick={() => void removeSource(file.position)}>Удалить</button>
+      aria-label={t('Удалить файл {0} — {1}', file.position, file.name)}
+      onClick={() => void removeSource(file.position)}>{t('Удалить')}</button>
   );
-  return <section className="card form-card"><span className="eyebrow">ШАГ 1 / ИСХОДНЫЕ МАТЕРИАЛЫ</span><h2>О чём презентация?</h2><p>Изложите идею презентации так, как вам удобно. Например, без готового плана — разберёмся.</p>
-    <label>Описание презентации <span className="required">*</span><textarea value={description} maxLength={20000} onChange={e=>setDescription(e.target.value)} placeholder="Например: презентация новой услуги для руководителей малого бизнеса. Нужно объяснить пользу и пригласить на консультацию…" rows={5}/></label>
-    <label>Формат слайдов<select value={ratio} onChange={e=>setRatio(e.target.value)}><option value="16:9">16:9 — широкоформатный</option><option value="4:3">4:3 — классический</option></select></label>
-    <label className="upload-box">＋ Добавить исходные данные<small>PDF, Word, Excel, PowerPoint, TXT, CSV, изображения<br/>До 10 файлов, каждый до 20 МБ</small><input type="file" multiple accept=".pdf,.doc,.docx,.ppt,.pptx,.xlsx,.txt,.csv,.jpg,.jpeg,.png,.webp" onChange={e=>{void upload('source',e.currentTarget.files);e.currentTarget.value='';}}/></label>
+  return <section className="card form-card"><span className="eyebrow">{t('ШАГ 1 / ИСХОДНЫЕ МАТЕРИАЛЫ')}</span><h2>{t('О чём презентация?')}</h2><p>{t('Изложите идею презентации так, как вам удобно. Например, без готового плана — разберёмся.')}</p>
+    <label>{t('Описание презентации')} <span className="required">*</span><textarea value={description} maxLength={20000} onChange={e=>setDescription(e.target.value)} placeholder={t('Например: презентация новой услуги для руководителей малого бизнеса. Нужно объяснить пользу и пригласить на консультацию…')} rows={5}/></label>
+    <label>{t('Формат слайдов')}<select value={ratio} onChange={e=>setRatio(e.target.value)}><option value="16:9">{t('16:9 — широкоформатный')}</option><option value="4:3">{t('4:3 — классический')}</option></select></label>
+    <label className="upload-box">{t('＋ Добавить исходные данные')}<small>{t('PDF, Word, Excel, PowerPoint, TXT, CSV, изображения')}<br/>{t('До 10 файлов, каждый до 20 МБ')}</small><input type="file" multiple accept=".pdf,.doc,.docx,.ppt,.pptx,.xlsx,.txt,.csv,.jpg,.jpeg,.png,.webp" onChange={e=>{void upload('source',e.currentTarget.files);e.currentTarget.value='';}}/></label>
     {!!project.sources.length && (confirmed ? (
-      <table className="source-comments" aria-label="Комментарии к исходным файлам">
-        <caption>Если нужно — укажите, что использовать из каждого файла.</caption>
+      <table className="source-comments" aria-label={t('Комментарии к исходным файлам')}>
+        <caption>{t('Если нужно — укажите, что использовать из каждого файла.')}</caption>
         <colgroup><col className="source-name-column"/><col/></colgroup>
-        <thead><tr><th scope="col">Файл</th><th scope="col">Комментарий</th></tr></thead>
+        <thead><tr><th scope="col">{t('Файл')}</th><th scope="col">{t('Комментарий')}</th></tr></thead>
         <tbody>{project.sources.map(file => (
           <tr key={file.position}>
             <th scope="row">{file.name}{removeButton(file)}</th>
-            <td><textarea aria-label={`Комментарий к файлу ${file.position} — ${file.name}`}
+            <td><textarea aria-label={t('Комментарий к файлу {0} — {1}', file.position, file.name)}
               value={comments[file.position] ?? file.comment} rows={2} maxLength={2000}
-              placeholder="Например, используйте данные из таблицы 2"
+              placeholder={t('Например, используйте данные из таблицы 2')}
               onChange={e => setComments({...comments, [file.position]: e.target.value})}/></td>
           </tr>
         ))}</tbody>
@@ -286,12 +305,12 @@ function Sources({project,command,upload}: Props & Upload) {
     ) : (
       <div className="source-confirmation">
         <ul className="file-list">{project.sources.map(file => <li key={file.position}><span aria-hidden="true">▤</span><span className="source-file-name">{file.name}</span>{removeButton(file)}</li>)}</ul>
-        <button type="button" className="secondary" onClick={() => setConfirmedList(sourceList)}>Готово, все файлы добавлены</button>
+        <button type="button" className="secondary" onClick={() => setConfirmedList(sourceList)}>{t('Готово, все файлы добавлены')}</button>
       </div>
     ))}
-    <p className="hint">Ссылки на документы пока не читаются. Прикрепите сами файлы.</p>
+    <p className="hint">{t('Ссылки на документы пока не читаются. Прикрепите сами файлы.')}</p>
     <Pictures project={project} command={command} upload={upload} confirmed={!project.sources.length || confirmed}/>
-    <div className="form-actions"><button className="secondary" disabled={!description.trim()} onClick={()=>void command('save_sources',values)}>Сохранить черновик</button><button className="primary" disabled={analyzeDisabled} onClick={()=>void command('analyze',values)}>Продолжить →</button></div>
+    <div className="form-actions"><button className="secondary" disabled={!description.trim()} onClick={()=>void command('save_sources',values)}>{t('Сохранить черновик')}</button><button className="primary" disabled={analyzeDisabled} onClick={()=>void command('analyze',values)}>{t('Продолжить →')}</button></div>
   </section>;
 }
 // Step 1: the user's own pictures; the ones found in the files are only counted here. Up to 6
@@ -302,16 +321,16 @@ function Pictures({project,command,upload,confirmed}: Props & Upload & {confirme
   const own = project.pictures.filter(p => p.own);
   const total = found.length + project.pictures_hidden.over - project.pictures.filter(p => !p.own && !p.use).length;
   return <section className="pictures" aria-labelledby="pictures-title">
-    <div className="section-sub"><h3 id="pictures-title">Изображения для слайдов</h3></div>
-    {!confirmed ? null : found.length ? <p className="hint">В материалах найдено изображений: {Math.max(total, found.length)}. Подходящие по теме (до 6) подберём, когда нажмёте «Продолжить». Куда какое — предложим в плане, там можно поменять.</p>
-      : !!project.sources.length && <p className="hint">В материалах не нашлось изображений, подходящих для слайдов.</p>}
+    <div className="section-sub"><h3 id="pictures-title">{t('Изображения для слайдов')}</h3></div>
+    {!confirmed ? null : found.length ? <p className="hint">{t('В материалах найдено изображений: {0}. Подходящие по теме (до 6) подберём, когда нажмёте «Продолжить». Куда какое — предложим в плане, там можно поменять.', Math.max(total, found.length))}</p>
+      : !!project.sources.length && <p className="hint">{t('В материалах не нашлось изображений, подходящих для слайдов.')}</p>}
     {!!own.length && <div className="pool">{own.map(p => <figure key={p.key} className="tile">
       <img src={p.url} alt={p.source} loading="lazy"/>
-      <figcaption><b>Ваше изображение</b><br/>{p.width}×{p.height}</figcaption>
-      <button type="button" className="text-button danger" onClick={() => void command('delete_picture', {picture: p.key})}>Убрать</button>
+      <figcaption><b>{t('Ваше изображение')}</b><br/>{p.width}×{p.height}</figcaption>
+      <button type="button" className="text-button danger" onClick={() => void command('delete_picture', {picture: p.key})}>{t('Убрать')}</button>
     </figure>)}</div>}
-    {!!project.pictures_hidden.unread && <p className="hint">В материалах очень много изображений: {project.pictures_hidden.unread} крупных не просмотрены.</p>}
-    <label className="upload-box">＋ Добавить свои фото и изображения<small>Их предложим в первую очередь. Не обязательно к конкретному слайду — распределим сами. JPG, PNG или WebP, до 10 МБ</small><input type="file" multiple accept="image/jpeg,image/png,image/webp" onChange={e => { void upload('picture', e.currentTarget.files); e.currentTarget.value=''; }}/></label>
+    {!!project.pictures_hidden.unread && <p className="hint">{t('В материалах очень много изображений: {0} крупных не просмотрены.', project.pictures_hidden.unread)}</p>}
+    <label className="upload-box">{t('＋ Добавить свои фото и изображения')}<small>{t('Их предложим в первую очередь. Не обязательно к конкретному слайду — распределим сами. JPG, PNG или WebP, до 10 МБ')}</small><input type="file" multiple accept="image/jpeg,image/png,image/webp" onChange={e => { void upload('picture', e.currentTarget.files); e.currentTarget.value=''; }}/></label>
   </section>;
 }
 const usageKey = 'audience.usage';
@@ -322,6 +341,12 @@ const volumeKey = 'audience.volume';
 // The volume is chosen by a button (the server sends the same texts); more slides is the Pro version.
 const VOLUME_CHOICES = ['3–4 слайда', '5–6 слайдов'];
 function surveyChoices(): Record<string, {label?: string; options: string[]}> {
+  // Free answers for the prompts: in the presentation's language (only the volume and usage are compared by the code).
+  if (language() === 'en') return {
+    'audience.viewers': {options: ['1', 'up to 5', 'up to 20', 'up to 100', 'over 100', 'not sure']},
+    'source.task': {label: t('Что нужно сделать?'), options: ['Create a presentation from scratch', 'Rework an existing presentation']},
+    'source.research': {options: ['yes', 'no']},
+  };
   return {
     'audience.viewers': {options: ['1', 'до 5', 'до 20', 'до 100', 'больше 100', 'не знаю']},
     'source.task': {label: 'Что нужно сделать?', options: ['Разработать презентацию с нуля', 'Переработать существующую презентацию']},
@@ -338,18 +363,21 @@ function normalizeSurveyChoice(key: string, answer: string, options: string[]): 
 
   if (key === usageKey) {  // as the server reads it (usage_choice)
     const talk = /выступ|доклад|показ|презентовать|на экране|в зале|конференц/.test(value);
-    const mail = /рассыл|отправ|почт|читат|прочт|самостоятельн|без докладчик|раздат/.test(value);
-    if ((talk && mail) || /вс[её] вместе|оба|универсальн|на все случаи|и то,? и другое/.test(value)) return options[2] ?? '';
-    return mail ? options[1] ?? '' : talk ? options[0] ?? '' : '';
+    const mail = /рассыл|отправ|почт|читат|прочт|самостоятельн|без докладчик|раздат|mail|\bsend|\bread|handout|without (?:a |the )?(?:speaker|presenter)/.test(value);
+    const speech = talk || /\btalk|speech|speak|on (?:a |the )?screen|conference|meeting|pitch/.test(value);
+    if ((speech && mail) || /вс[её] вместе|оба|универсальн|на все случаи|и то,? и другое|\bboth\b/.test(value)) return options[2] ?? '';
+    return mail ? options[1] ?? '' : speech ? options[0] ?? '' : '';
   }
   if (key === 'audience.viewers') {
     if (/^(?:неизвестно|пока не знаю)$/.test(value)) return 'не знаю';
+    if (/^(?:unknown|not sure|don'?t know)$/.test(value)) return 'not sure';
     const match = value.match(/^(\d+)\s*(?:человек[аи]?|зрител(?:ь|я|ей))?$/);
     if (match && Number(match[1]) >= 1) {
       const count = Number(match[1]);
       if (count === 1) return '1';
-      return [5, 20, 100].map(limit => ({limit, label: `до ${limit}`}))
-        .find(option => count <= option.limit)?.label ?? 'больше 100';
+      const en = options.includes('not sure');
+      return [5, 20, 100].map(limit => ({limit, label: en ? `up to ${limit}` : `до ${limit}`}))
+        .find(option => count <= option.limit)?.label ?? (en ? 'over 100' : 'больше 100');
     }
   }
   if (key === 'audience.volume') {
@@ -357,7 +385,7 @@ function normalizeSurveyChoice(key: string, answer: string, options: string[]): 
     if (count && options.includes(count)) return count;
   }
   if (key === volumeKey) {  // a number of slides, as the server reads it; minutes and over the limit: choose again
-    if (/мин|час/.test(value)) return '';
+    if (/мин|час|\bmin|hour/.test(value)) return '';
     const numbers = (value.match(/\d+/g) ?? []).map(Number).filter(n => n <= 100);
     const top = numbers.length ? Math.max(...numbers) : 0;
     const most = options.length > 2 ? 10 : 6;
@@ -370,6 +398,8 @@ function normalizeSurveyChoice(key: string, answer: string, options: string[]): 
   if (key === 'source.research') {
     if (/^(?:не нужен|не нужно|не требуется|нет, не (?:нужен|нужно|требуется))$/.test(value)) return 'нет';
     if (/^(?:нужен|нужно|требуется|да, (?:нужен|нужно|требуется))$/.test(value)) return 'да';
+    if (/^(?:not needed|no need|not required)$/.test(value)) return options[1];
+    if (/^(?:needed|required|yes, (?:needed|please))$/.test(value)) return options[0];
   }
   return '';
 }
@@ -380,12 +410,12 @@ function Survey({project,command,volume,usage,proMessage}: Props & {volume: {cho
   const [answers, setAnswers] = useState<Record<string, string>>(() => Object.fromEntries(project.questions.map(question => {
     const raw = project.answers[question.key] || '';
     const choice = question.key === volumeKey ? {options: volume.choices} : question.key === usageKey ? {options: usage} : choices[question.key];
-    return [question.key, choice ? normalizeSurveyChoice(question.key, raw, choice.options) : raw === 'Не указано' ? '' : raw];
+    return [question.key, choice ? normalizeSurveyChoice(question.key, raw, choice.options) : raw === 'Не указано' || raw === 'Not specified' ? '' : raw];
   })));
   const confirm = (autopilot: boolean) => void command('confirm_survey', {answers, autopilot});
   return <section className="card form-card">
-    <span className="eyebrow">ШАГ 2 / БРИФ</span><h2>Проверьте бриф на презентацию</h2>
-    <p>Дополните или исправьте его. Если нет идей — поля можно оставить пустыми. Укажите только число слайдов в презентации.</p>
+    <span className="eyebrow">{t('ШАГ 2 / БРИФ')}</span><h2>{t('Проверьте бриф на презентацию')}</h2>
+    <p>{t('Дополните или исправьте его. Если нет идей — поля можно оставить пустыми. Укажите только число слайдов в презентации.')}</p>
     <div className="survey-grid">{project.questions.map(question => {
       const choice = choices[question.key];
       const value = answers[question.key] || '';
@@ -394,33 +424,33 @@ function Survey({project,command,volume,usage,proMessage}: Props & {volume: {cho
       if (question.key === usageKey) return <div key={question.key}>
         <span className="field-label">{question.brief || question.text}</span>
         <div className="opts" role="group" aria-label={question.text}>
-          {usage.map(option => <button type="button" key={option} className={'chip' + (value === option ? ' on' : '')} aria-pressed={value === option} onClick={() => change(value === option ? '' : option)}>{option}</button>)}
+          {usage.map(option => <button type="button" key={option} className={'chip' + (value === option ? ' on' : '')} aria-pressed={value === option} onClick={() => change(value === option ? '' : option)}>{t(option)}</button>)}
         </div>
-        <p className="hint">В презентации для рассылки слайды получат дополнительные пояснения, необходимые для понимания слайдов без участия спикера.</p>
-        {!value && raw && raw.toLowerCase() !== 'не указано' && <p className="hint survey-previous-answer">Ранее найденный ответ: {raw}</p>}
+        <p className="hint">{t('В презентации для рассылки слайды получат дополнительные пояснения, необходимые для понимания слайдов без участия спикера.')}</p>
+        {!value && raw && !['не указано', 'not specified'].includes(raw.toLowerCase()) && <p className="hint survey-previous-answer">{t('Ранее найденный ответ: {0}', raw)}</p>}
       </div>;
       if (question.key === volumeKey) return <div key={question.key}>
         <span className="field-label">{question.brief || question.text}</span>
         <div className="opts" role="group" aria-label={question.text}>
-          {volume.choices.map(option => <button type="button" key={option} className={'chip' + (value === option ? ' on' : '')} aria-pressed={value === option} onClick={() => { change(option); setPro(false); }}>{option}</button>)}
+          {volume.choices.map(option => <button type="button" key={option} className={'chip' + (value === option ? ' on' : '')} aria-pressed={value === option} onClick={() => { change(option); setPro(false); }}>{t(option)}</button>)}
           <button type="button" className={'chip pro-chip' + (pro ? ' on' : '')} aria-pressed={pro} onClick={() => setPro(true)}>{volume.pro}</button>
         </div>
-        <p className="hint">Для выступления — примерно 1–2 минуты на слайд.</p>
+        <p className="hint">{t('Для выступления — примерно 1–2 минуты на слайд.')}</p>
         {pro && <div className="alert pro" role="status"><ProNote message={proMessage}/></div>}
-        {!value && raw && raw.toLowerCase() !== 'не указано' && <p className="hint survey-previous-answer">Ранее найденный ответ: {raw}</p>}
+        {!value && raw && !['не указано', 'not specified'].includes(raw.toLowerCase()) && <p className="hint survey-previous-answer">{t('Ранее найденный ответ: {0}', raw)}</p>}
       </div>;
       return <div key={question.key}>
         <label>{choice?.label ?? question.brief ?? question.text}{choice ?
           <select value={value} onChange={e => change(e.target.value)}>
-            <option value="">Не выбрано</option>
+            <option value="">{t('Не выбрано')}</option>
             {choice.options.map(option => <option key={option}>{option}</option>)}
           </select> :
           <textarea value={value} onChange={e => change(e.target.value)} maxLength={10000} rows={3} placeholder={question.text}/>}
         </label>
-        {choice && !value && raw && raw.toLowerCase() !== 'не указано' && <p className="hint survey-previous-answer">Ранее найденный ответ: {raw}</p>}
+        {choice && !value && raw && !['не указано', 'not specified'].includes(raw.toLowerCase()) && <p className="hint survey-previous-answer">{t('Ранее найденный ответ: {0}', raw)}</p>}
       </div>;
     })}</div>
-    <div className="form-actions"><button className="secondary" disabled={!answers[volumeKey]} title={answers[volumeKey] ? undefined : 'Выберите объём'} onClick={() => confirm(false)}>Согласовывать ход работы</button><button className="primary" disabled={!answers[volumeKey]} title={answers[volumeKey] ? undefined : 'Выберите объём'} onClick={() => confirm(true)}>Сделать презентацию без вопросов →</button></div>
+    <div className="form-actions"><button className="secondary" disabled={!answers[volumeKey]} title={answers[volumeKey] ? undefined : t('Выберите объём')} onClick={() => confirm(false)}>{t('Согласовывать ход работы')}</button><button className="primary" disabled={!answers[volumeKey]} title={answers[volumeKey] ? undefined : t('Выберите объём')} onClick={() => confirm(true)}>{t('Сделать презентацию без вопросов →')}</button></div>
   </section>;
 }
 type SlideDraft = { title: string; type: string; content: string };
@@ -441,8 +471,8 @@ type PlanDialog = { kind: 'delete' | 'photo'; number: number } | null;
 type Limits = { slides: number; photos: number; photoMin: [number, number] };
 // Why a picture cannot go on a photo slide (the same rule as the server's photo_problem); '' if it can.
 const photoProblem = (width: number, height: number, [minW, minH]: [number, number]) =>
-  width <= height ? 'На весь слайд можно поставить только горизонтальное изображение'
-  : width < minW || height < minH ? `Изображение мелкое для всего слайда — будет нечётким (нужно от ${minW}×${minH})` : '';
+  width <= height ? t('На весь слайд можно поставить только горизонтальное изображение')
+  : width < minW || height < minH ? t('Изображение мелкое для всего слайда — будет нечётким (нужно от {0}×{1})', minW, minH) : '';
 type Slide = Project['slides'][number];
 
 function Plan({project,command,upload,slideTypes,limits,proMessage}: Props & Upload & {slideTypes: string[]; limits: Limits; proMessage: string}) {
@@ -477,20 +507,20 @@ function Plan({project,command,upload,slideTypes,limits,proMessage}: Props & Upl
   const move = (number: number, to: number) => { if (!dirty && to !== number) void command('move_slide', {number, to}); };
   const placed = project.slides.some(s => s.reason);
   const count = project.slides.length;
-  return <section className="plan-editor"><div className="card form-card"><span className="eyebrow">ШАГ 3 / СТРУКТУРА</span><h2>Сначала — правильная история</h2><p>Проверьте каждый слайд: заголовок, тип и содержание. {placed ? 'Где изображение уместно, мы его уже поставили — проверьте и поменяйте, если нужно.' : 'Добавьте изображения, которые нужно использовать.'} Порядок слайдов меняется стрелками или перетаскиванием за ⠿.</p>{project.notes.map((n,i)=><p className="note" key={i}>{n}</p>)}<Unused project={project}/></div>
+  return <section className="plan-editor"><div className="card form-card"><span className="eyebrow">{t('ШАГ 3 / СТРУКТУРА')}</span><h2>{t('Сначала — правильная история')}</h2><p>{t('Проверьте каждый слайд: заголовок, тип и содержание.')} {placed ? t('Где изображение уместно, мы его уже поставили — проверьте и поменяйте, если нужно.') : t('Добавьте изображения, которые нужно использовать.')} {t('Порядок слайдов меняется стрелками или перетаскиванием за ⠿.')}</p>{project.notes.map((n,i)=><p className="note" key={i}>{n}</p>)}<Unused project={project}/></div>
     {project.slides.map(s=>{
       const draft = drafts[s.number] ?? {title: s.title, type: s.type, content: s.content};
       const changed = !!drafts[s.number] && !sameSlide(drafts[s.number], s);
       const error = saveErrors[s.number];
       const describedBy = error ? `slide-error-${s.number}` : undefined;
       const photo = s.type === PHOTO;
-      const number = <div className="slide-number">{String(s.number).padStart(2,'0')}<small>{photo ? 'ФОТО' : 'СЛАЙД'}</small>
+      const number = <div className="slide-number">{String(s.number).padStart(2,'0')}<small>{t(photo ? 'ФОТО' : 'СЛАЙД')}</small>
         <div className="reorder">
-          <span className="drag-handle" draggable={!dirty} title={dirty ? 'Сначала сохраните изменения слайдов' : 'Перетащите, чтобы поменять порядок'} aria-hidden="true"
+          <span className="drag-handle" draggable={!dirty} title={dirty ? t('Сначала сохраните изменения слайдов') : t('Перетащите, чтобы поменять порядок')} aria-hidden="true"
             onDragStart={e => { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', String(s.number)); setDragged(s.number); }}
             onDragEnd={() => setDragged(null)}>⠿</span>
-          <button type="button" aria-label={`Переместить слайд ${s.number} выше`} disabled={dirty || s.number === 1} onClick={() => move(s.number, s.number - 1)}>↑</button>
-          <button type="button" aria-label={`Переместить слайд ${s.number} ниже`} disabled={dirty || s.number === count} onClick={() => move(s.number, s.number + 1)}>↓</button>
+          <button type="button" aria-label={t('Переместить слайд {0} выше', s.number)} disabled={dirty || s.number === 1} onClick={() => move(s.number, s.number - 1)}>↑</button>
+          <button type="button" aria-label={t('Переместить слайд {0} ниже', s.number)} disabled={dirty || s.number === count} onClick={() => move(s.number, s.number + 1)}>↓</button>
         </div></div>;
       const drop = {
         onDragOver: (e: React.DragEvent) => { if (dragged !== null && dragged !== s.number) e.preventDefault(); },
@@ -501,21 +531,21 @@ function Plan({project,command,upload,slideTypes,limits,proMessage}: Props & Upl
         <PhotoSlide project={project} slide={s} limits={limits} command={command} upload={upload} save={values => save(s.number, values)} error={error}/>
       </div></article>;
       return <article className={className} key={s.number} {...drop}>{number}<div className="slide-body">
-        <label>Заголовок<input aria-label={`Заголовок слайда ${s.number}`} aria-invalid={!!error} aria-describedby={describedBy} maxLength={1000} value={draft.title} onChange={e=>change(s,'title',e.target.value)}/></label>
-        <label>Тип слайда<select aria-label={`Тип слайда ${s.number}`} aria-invalid={!!error} aria-describedby={describedBy} value={draft.type} onChange={e=>change(s,'type',e.target.value)}>
-          {!draft.type && <option value="">— выберите тип —</option>}
-          {slideTypes.map(type => <option key={type} value={type}>{type}</option>)}
+        <label>{t('Заголовок')}<input aria-label={t('Заголовок слайда {0}', s.number)} aria-invalid={!!error} aria-describedby={describedBy} maxLength={1000} value={draft.title} onChange={e=>change(s,'title',e.target.value)}/></label>
+        <label>{t('Тип слайда')}<select aria-label={t('Тип слайда {0}', s.number)} aria-invalid={!!error} aria-describedby={describedBy} value={draft.type} onChange={e=>change(s,'type',e.target.value)}>
+          {!draft.type && <option value="">{t('— выберите тип —')}</option>}
+          {slideTypes.map(type => <option key={type} value={type}>{t(type)}</option>)}
         </select></label>
-        <label>Содержание<textarea aria-label={`Содержание слайда ${s.number}`} aria-invalid={!!error} aria-describedby={describedBy} rows={7} maxLength={20000} value={draft.content} onChange={e=>change(s,'content',e.target.value)}/></label>
-        {s.missing.map((n,i)=><p className="note" key={i}>Не хватает данных: {n}</p>)}
-        {changed && <div className="form-actions"><button className="secondary" disabled={!draft.title.trim() || !draft.type || !draft.content.trim()} onClick={()=>void save(s.number)}>Сохранить слайд</button><button className="text-button" onClick={()=>discard(s.number)}>Отменить правки</button></div>}
+        <label>{t('Содержание')}<textarea aria-label={t('Содержание слайда {0}', s.number)} aria-invalid={!!error} aria-describedby={describedBy} rows={7} maxLength={20000} value={draft.content} onChange={e=>change(s,'content',e.target.value)}/></label>
+        {s.missing.map((n,i)=><p className="note" key={i}>{t('Не хватает данных: {0}', n)}</p>)}
+        {changed && <div className="form-actions"><button className="secondary" disabled={!draft.title.trim() || !draft.type || !draft.content.trim()} onClick={()=>void save(s.number)}>{t('Сохранить слайд')}</button><button className="text-button" onClick={()=>discard(s.number)}>{t('Отменить правки')}</button></div>}
         {error && <div className="alert error" id={`slide-error-${s.number}`} role="alert">{error}</div>}
         <SlidePicture project={project} slide={s} command={command} upload={upload} limits={limits} caption={captions[s.number]||''} setCaption={value=>setCaptions({...captions,[s.number]:value})} askPhoto={() => setDialog({kind: 'photo', number: s.number})}/>
-        {s.type !== TITLE && <div className="slide-delete"><button type="button" className="text-button danger" disabled={dirty} title={dirty ? 'Сначала сохраните изменения слайдов' : undefined} onClick={() => setDialog({kind: 'delete', number: s.number})}>Удалить слайд</button></div>}
+        {s.type !== TITLE && <div className="slide-delete"><button type="button" className="text-button danger" disabled={dirty} title={dirty ? t('Сначала сохраните изменения слайдов') : undefined} onClick={() => setDialog({kind: 'delete', number: s.number})}>{t('Удалить слайд')}</button></div>}
       </div></article>;
     })}
-    <div className="card form-card"><div className="form-actions">{dirty&&<span className="hint" role="status">Несохранённые слайды: {dirtyNumbers.join(', ')}. Нажмите «Сохранить слайд» под каждой изменённой карточкой.</span>}<button className="primary" disabled={dirty||!project.slides.length||project.slides.some(s=>!s.type)} onClick={()=>void command('accept_plan')}>План подходит, перейти к дизайну →</button></div>
-      {project.slides.some(s=>!s.type) && <p className="hint">Выберите тип для слайдов: {project.slides.filter(s=>!s.type).map(s=>s.number).join(', ')}.</p>}</div>
+    <div className="card form-card"><div className="form-actions">{dirty&&<span className="hint" role="status">{t('Несохранённые слайды: {0}. Нажмите «Сохранить слайд» под каждой изменённой карточкой.', dirtyNumbers.join(', '))}</span>}<button className="primary" disabled={dirty||!project.slides.length||project.slides.some(s=>!s.type)} onClick={()=>void command('accept_plan')}>{t('План подходит, перейти к дизайну →')}</button></div>
+      {project.slides.some(s=>!s.type) && <p className="hint">{t('Выберите тип для слайдов: {0}.', project.slides.filter(s=>!s.type).map(s=>s.number).join(', '))}</p>}</div>
     {dialog && <PlanModal key={dialog.kind + dialog.number} project={project} command={command} dialog={dialog} limits={limits} proMessage={proMessage} close={() => setDialog(null)}/>}
   </section>;
 }
@@ -527,19 +557,19 @@ function PlanModal({project, command, dialog, limits, proMessage, close}: Props 
   if (!slide) return null;
   const run = async (action: string, values: Record<string, unknown>) => { const result = await command(action, values); if (result.project) close(); };
   if (dialog.kind === 'delete') return <div className="modal-overlay"><section className="card modal" role="dialog" aria-modal="true" aria-labelledby="plan-modal-title">
-    <h2 id="plan-modal-title">Удалить слайд {slide.number}?</h2>
-    <p>«{slide.title}» уйдёт из плана{slide.image ? ' вместе с изображением' : ''}, слайды после него сдвинутся.{slide.image ? ' Изображение из материалов можно будет поставить на другой слайд через «Заменить».' : ''}</p>
-    <div className="form-actions"><button className="secondary" onClick={close}>Назад</button><button className="primary" onClick={() => void run('delete_slide', {number: slide.number})}>Удалить</button></div>
+    <h2 id="plan-modal-title">{t('Удалить слайд {0}?', slide.number)}</h2>
+    <p>{t('«{0}» уйдёт из плана{1}, слайды после него сдвинутся.{2}', slide.title, slide.image ? t(' вместе с изображением') : '', slide.image ? t(' Изображение из материалов можно будет поставить на другой слайд через «Заменить».') : '')}</p>
+    <div className="form-actions"><button className="secondary" onClick={close}>{t('Назад')}</button><button className="primary" onClick={() => void run('delete_slide', {number: slide.number})}>{t('Удалить')}</button></div>
   </section></div>;
   const candidates = project.slides.filter(s => s.number !== slide.number && s.type !== PHOTO && s.type !== TITLE);
   return <div className="modal-overlay"><section className="card modal" role="dialog" aria-modal="true" aria-labelledby="plan-modal-title">
-    <h2 id="plan-modal-title">Фото на весь слайд</h2>
-    <p>В обычной версии — до {limits.slides} слайдов, а фото на весь слайд добавляет ещё один. Удалите один из слайдов или перейдите на Pro-версию — в ней слайдов больше.</p>
-    <fieldset className="remove-list"><legend>Какой слайд удалить</legend>
+    <h2 id="plan-modal-title">{t('Фото на весь слайд')}</h2>
+    <p>{t('В обычной версии — до {0} слайдов, а фото на весь слайд добавляет ещё один. Удалите один из слайдов или перейдите на Pro-версию — в ней слайдов больше.', limits.slides)}</p>
+    <fieldset className="remove-list"><legend>{t('Какой слайд удалить')}</legend>
       {candidates.map(s => <label key={s.number}><input type="radio" name="remove" checked={remove === s.number} onChange={() => setRemove(s.number)}/><span>{s.number}. {s.title}</span></label>)}
     </fieldset>
     {pro && <div className="alert pro" role="status"><ProNote message={proMessage}/></div>}
-    <div className="form-actions"><button className="text-button" onClick={close}>Назад</button><button className="secondary" onClick={() => setPro(true)}>Pro-версия</button><button className="primary" disabled={remove === null} onClick={() => void run('add_photo_slide', {number: slide.number, remove})}>Удалить и добавить фото</button></div>
+    <div className="form-actions"><button className="text-button" onClick={close}>{t('Назад')}</button><button className="secondary" onClick={() => setPro(true)}>{t('Pro-версия')}</button><button className="primary" disabled={remove === null} onClick={() => void run('add_photo_slide', {number: slide.number, remove})}>{t('Удалить и добавить фото')}</button></div>
   </section></div>;
 }
 
@@ -551,16 +581,16 @@ function PhotoSlide({project, slide: s, limits, command, upload, save, error}: P
   const photos = new Set(project.slides.filter(x => x.type === PHOTO).map(x => x.picture));
   const choices = byUse(project.pictures).filter(p => !photoProblem(p.width, p.height, limits.photoMin) && p.key !== s.picture && !photos.has(p.key));
   return <>
-    <div className="photo-preview">{s.image && <img src={s.image} alt={`Фото на весь слайд ${s.number}`}/>}{caption.trim() && <span>{caption}</span>}</div>
-    <p className="hint">Фото на весь слайд: края по длинной стороне могут обрезаться, главное держите ближе к центру. Подпись — на подложке внизу.</p>
-    <label>Подпись к фото<input aria-label={`Подпись к фото слайда ${s.number}`} maxLength={200} value={caption} onChange={e => setCaption(e.target.value)}/></label>
-    {changed && <div className="form-actions"><button className="secondary" disabled={!caption.trim()} onClick={() => void save({title: caption, type: PHOTO, content: caption})}>Сохранить подпись</button><button className="text-button" onClick={() => setCaption(s.content)}>Отменить</button></div>}
+    <div className="photo-preview">{s.image && <img src={s.image} alt={t('Фото на весь слайд {0}', s.number)}/>}{caption.trim() && <span>{caption}</span>}</div>
+    <p className="hint">{t('Фото на весь слайд: края по длинной стороне могут обрезаться, главное держите ближе к центру. Подпись — на подложке внизу.')}</p>
+    <label>{t('Подпись к фото')}<input aria-label={t('Подпись к фото слайда {0}', s.number)} maxLength={200} value={caption} onChange={e => setCaption(e.target.value)}/></label>
+    {changed && <div className="form-actions"><button className="secondary" disabled={!caption.trim()} onClick={() => void save({title: caption, type: PHOTO, content: caption})}>{t('Сохранить подпись')}</button><button className="text-button" onClick={() => setCaption(s.content)}>{t('Отменить')}</button></div>}
     {error && <div className="alert error" role="alert">{error}</div>}
-    <div className="acts"><button type="button" className="text-button" aria-expanded={open} onClick={() => setOpen(!open)}>Заменить фото</button><button type="button" className="text-button danger" onClick={() => void command('remove_photo_slide', {number: s.number})}>Убрать фото-слайд</button></div>
+    <div className="acts"><button type="button" className="text-button" aria-expanded={open} onClick={() => setOpen(!open)}>{t('Заменить фото')}</button><button type="button" className="text-button danger" onClick={() => void command('remove_photo_slide', {number: s.number})}>{t('Убрать фото-слайд')}</button></div>
     {open && <div className="picker">
-      {!!choices.length && <div className="mini">{choices.map(p => <button type="button" key={p.key} title={p.source} aria-label={`Поставить ${p.source}`} onClick={() => { void command('use_picture', {number: s.number, picture: p.key}); setOpen(false); }}><img src={p.url} alt="" loading="lazy"/></button>)}</div>}
-      <p className="hint">Только горизонтальные изображения от {limits.photoMin[0]}×{limits.photoMin[1]}.</p>
-      <label className="upload-link">＋ Загрузить новое<input type="file" accept="image/jpeg,image/png,image/webp" onChange={e => { void upload('slide', e.currentTarget.files, s.number, ''); e.currentTarget.value=''; setOpen(false); }}/></label>
+      {!!choices.length && <div className="mini">{choices.map(p => <button type="button" key={p.key} title={p.source} aria-label={t('Поставить {0}', p.source)} onClick={() => { void command('use_picture', {number: s.number, picture: p.key}); setOpen(false); }}><img src={p.url} alt="" loading="lazy"/></button>)}</div>}
+      <p className="hint">{t('Только горизонтальные изображения от {0}×{1}.', limits.photoMin[0], limits.photoMin[1])}</p>
+      <label className="upload-link">{t('＋ Загрузить новое')}<input type="file" accept="image/jpeg,image/png,image/webp" onChange={e => { void upload('slide', e.currentTarget.files, s.number, ''); e.currentTarget.value=''; setOpen(false); }}/></label>
     </div>}
   </>;
 }
@@ -573,8 +603,8 @@ function Unused({project}: {project: Project}) {
   const chosen = project.pictures.filter(p => p.use);
   const unused = chosen.filter(p => !project.slides.some(s => s.picture === p.key));
   if (!unused.length) return null;
-  return <div className="unused"><p>Не использованы: {unused.length} из {chosen.length} подобранных изображений. <button type="button" className="text-button" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? 'Скрыть' : 'Показать'}</button></p>
-    {open && <><div className="mini">{unused.map(p => <img key={p.key} src={p.url} alt={p.source} title={p.source} loading="lazy"/>)}</div><p className="hint">Поставить на слайд — кнопкой «Заменить» или «Добавить изображение» у нужного слайда.</p></>}
+  return <div className="unused"><p>{t('Не использованы: {0} из {1} подобранных изображений.', unused.length, chosen.length)} <button type="button" className="text-button" aria-expanded={open} onClick={() => setOpen(!open)}>{t(open ? 'Скрыть' : 'Показать')}</button></p>
+    {open && <><div className="mini">{unused.map(p => <img key={p.key} src={p.url} alt={p.source} title={p.source} loading="lazy"/>)}</div><p className="hint">{t('Поставить на слайд — кнопкой «Заменить» или «Добавить изображение» у нужного слайда.')}</p></>}
   </div>;
 }
 
@@ -585,31 +615,31 @@ function SlidePicture({project, slide: s, command, upload, limits, caption, setC
   const choices = byUse(project.pictures).filter(p => p.key !== s.picture && !onPhotoSlide.has(p.key));
   const where = (key: string) => project.slides.find(x => x.picture === key)?.number;
   const pick = async (key: string) => { await command('use_picture', {number: s.number, picture: key}); setOpen(false); };
-  const from = s.source ? (s.source.startsWith('ваше изображение') ? 'Ваше изображение' : `Из материалов: ${s.source}`) : 'Ваше изображение';
+  const from = s.source ? (/^(ваше изображение|your image)/.test(s.source) ? t('Ваше изображение') : t('Из материалов: {0}', s.source)) : t('Ваше изображение');
   const wide = !!s.width && !!s.height && s.width > s.height;
   const small = wide ? photoProblem(s.width!, s.height!, limits.photoMin) : '';
-  const full = photoSlides.length >= limits.photos ? `Фото на весь слайд — не больше ${limits.photos} на презентацию.` : small;
+  const full = photoSlides.length >= limits.photos ? t('Фото на весь слайд — не больше {0} на презентацию.', limits.photos) : small;
   const planFull = project.slides.length >= limits.slides;  // the user chooses: delete a slide or the Pro version
   return <div className={'slot' + (s.image ? '' : ' empty')}>
     {s.image ? <>
-      <img src={s.image} alt={`Изображение слайда ${s.number}`}/>
+      <img src={s.image} alt={t('Изображение слайда {0}', s.number)}/>
       <div>
-        <div className="why"><b>{from}</b>{s.caption && <> · {s.caption}</>}{s.reason && <><br/>Почему здесь: {s.reason}</>}</div>
-        {wide && <div className="opts" role="group" aria-label={`Место изображения слайда ${s.number}`}>
-          <button type="button" className="chip on" aria-pressed="true">Рядом с текстом</button>
-          <button type="button" className="chip" aria-pressed="false" disabled={!!full} title={full || 'Отдельный слайд с этим фото на весь экран сразу после этого слайда'} onClick={() => planFull ? askPhoto() : void command('add_photo_slide', {number: s.number})}>На весь слайд</button>
+        <div className="why"><b>{from}</b>{s.caption && <> · {s.caption}</>}{s.reason && <><br/>{t('Почему здесь: {0}', s.reason)}</>}</div>
+        {wide && <div className="opts" role="group" aria-label={t('Место изображения слайда {0}', s.number)}>
+          <button type="button" className="chip on" aria-pressed="true">{t('Рядом с текстом')}</button>
+          <button type="button" className="chip" aria-pressed="false" disabled={!!full} title={full || t('Отдельный слайд с этим фото на весь экран сразу после этого слайда')} onClick={() => planFull ? askPhoto() : void command('add_photo_slide', {number: s.number})}>{t('На весь слайд')}</button>
         </div>}
-        <div className="opts" role="group" aria-label={`Обрезка изображения слайда ${s.number}`}>
-          {(['cover', 'whole'] as const).map(fit => <button type="button" key={fit} className={'chip' + (s.fit === fit ? ' on' : '')} aria-pressed={s.fit === fit} onClick={() => s.fit !== fit && void command('set_fit', {number: s.number, fit})}>{fit === 'cover' ? 'Можно обрезать края' : 'Только целиком'}</button>)}
+        <div className="opts" role="group" aria-label={t('Обрезка изображения слайда {0}', s.number)}>
+          {(['cover', 'whole'] as const).map(fit => <button type="button" key={fit} className={'chip' + (s.fit === fit ? ' on' : '')} aria-pressed={s.fit === fit} onClick={() => s.fit !== fit && void command('set_fit', {number: s.number, fit})}>{t(fit === 'cover' ? 'Можно обрезать края' : 'Только целиком')}</button>)}
         </div>
         {wide && full && <p className="hint">{full}</p>}
-        <div className="acts"><button type="button" className="text-button" aria-expanded={open} onClick={() => setOpen(!open)}>Заменить</button><button type="button" className="text-button danger" onClick={() => void command('delete_image', {number: s.number})}>Убрать</button></div>
+        <div className="acts"><button type="button" className="text-button" aria-expanded={open} onClick={() => setOpen(!open)}>{t('Заменить')}</button><button type="button" className="text-button danger" onClick={() => void command('delete_image', {number: s.number})}>{t('Убрать')}</button></div>
       </div></>
-      : <div>Без изображения. <button type="button" className="text-button" aria-expanded={open} onClick={() => setOpen(!open)}>＋ Добавить изображение</button></div>}
+      : <div>{t('Без изображения.')} <button type="button" className="text-button" aria-expanded={open} onClick={() => setOpen(!open)}>{t('＋ Добавить изображение')}</button></div>}
     {open && <div className="picker">
-      {!!choices.length && <div className="mini">{choices.map(p => <button type="button" key={p.key} title={p.source} aria-label={`Поставить ${p.source}`} onClick={() => void pick(p.key)}><img src={p.url} alt="" loading="lazy"/>{where(p.key) && <em>сл. {where(p.key)}</em>}</button>)}</div>}
-      {!!choices.length && <p className="hint">Изображение с другого слайда перейдёт сюда.</p>}
-      <div className="slide-photo-form"><label>Подпись к новому изображению<input maxLength={100} value={caption} onChange={e => setCaption(e.target.value)} placeholder="Необязательно, до 100 символов"/></label><label className="upload-link">＋ Загрузить новое<input type="file" accept="image/jpeg,image/png,image/webp" onChange={e => { void upload('slide', e.currentTarget.files, s.number, caption); e.currentTarget.value=''; setOpen(false); }}/></label></div>
+      {!!choices.length && <div className="mini">{choices.map(p => <button type="button" key={p.key} title={p.source} aria-label={t('Поставить {0}', p.source)} onClick={() => void pick(p.key)}><img src={p.url} alt="" loading="lazy"/>{where(p.key) && <em>{t('сл. {0}', where(p.key) ?? '')}</em>}</button>)}</div>}
+      {!!choices.length && <p className="hint">{t('Изображение с другого слайда перейдёт сюда.')}</p>}
+      <div className="slide-photo-form"><label>{t('Подпись к новому изображению')}<input maxLength={100} value={caption} onChange={e => setCaption(e.target.value)} placeholder={t('Необязательно, до 100 символов')}/></label><label className="upload-link">{t('＋ Загрузить новое')}<input type="file" accept="image/jpeg,image/png,image/webp" onChange={e => { void upload('slide', e.currentTarget.files, s.number, caption); e.currentTarget.value=''; setOpen(false); }}/></label></div>
     </div>}
   </div>;
 }
@@ -618,7 +648,11 @@ function SlidePicture({project, slide: s, command, upload, limits, caption, setC
 // What the service is: the server's text (code_commands.ABOUT); this copy until the config loads.
 const ABOUT = 'Присылаете материалы, в общих чертах ставите задачу, и сервис делает презентацию с инфографикой в PowerPoint.\n\n'
   + 'Можно и без материалов: достаточно назвать тему, а нужные сведения он сам найдёт в интернете.';
-const OUT_OF_GENERATIONS = 'Бесплатные генерации закончились';
+const ABOUT_EN = 'Send your materials, outline the task, and the service makes a presentation with infographics in PowerPoint.\n\n'
+  + 'No materials? Just name the topic, and it will find the facts on the web.';
+// The server's error starts so (in either language): the support button is offered with it.
+const OUT_OF_GENERATIONS = ['Бесплатные генерации закончились', 'Your free presentations have run out'];
+const outOfGenerations = (text?: string | null) => OUT_OF_GENERATIONS.some(start => text?.startsWith(start));
 function SupportProject({support}: {support?: Support}) {
   const [open, setOpen] = useState(false);
   const [note, setNote] = useState('');
@@ -627,10 +661,10 @@ function SupportProject({support}: {support?: Support}) {
     setNote('');
     try {
       const {url} = await api<{ url: string }>('/support/invoice', { method: 'POST', body: JSON.stringify({stars: n}) });
-      if (await payStars(url) === 'paid') setNote('Спасибо за поддержку!');
-    } catch { setNote('Не удалось открыть оплату звёздами. Попробуйте позже или через PayPal.'); }
+      if (await payStars(url) === 'paid') setNote(t('Спасибо за поддержку!'));
+    } catch { setNote(t('Не удалось открыть оплату звёздами. Попробуйте позже или через PayPal.')); }
   };
-  return <div className="support">{!open ? <button type="button" className="secondary" onClick={() => setOpen(true)}>Поддержать проект</button> : <>
+  return <div className="support">{!open ? <button type="button" className="secondary" onClick={() => setOpen(true)}>{t('Поддержать проект')}</button> : <>
     <div className="form-actions support-actions">{canPayStars() && support.stars.map(n => <button type="button" key={n} className="secondary" onClick={() => void stars(n)}>⭐ {n}</button>)}
       <a className="secondary" href={support.paypal} target="_blank" rel="noopener" onClick={e => { e.preventDefault(); openExternal(support.paypal); }}>PayPal</a></div>
     {note && <p className="hint" role="status">{note}</p>}</>}</div>;
@@ -649,7 +683,7 @@ function Downloads({project}: {project: Project}) {
   }, [project.id, project.files.map(f => f.kind).join()]);
   useEffect(() => {
     if (!inTelegram() || !project.files.length) return;
-    const load = () => void fetchLinks().catch(() => setError('Не удалось подготовить ссылки на файлы. Обновите страницу.'));
+    const load = () => void fetchLinks().catch(() => setError(t('Не удалось подготовить ссылки на файлы. Обновите страницу.')));
     load();
     const timer = window.setInterval(load, 4*60*1000);
     return () => window.clearInterval(timer);
@@ -659,18 +693,18 @@ function Downloads({project}: {project: Project}) {
     e.preventDefault();
     const link = links[file.kind];
     if (link && Date.now() - link.at < 4*60*1000) { setError(''); telegramDownload(window.location.origin + link.path, link.file_name); }
-    else { setError('Готовим ссылку на файл, нажмите ещё раз через секунду.'); void fetchLinks().catch(() => setError('Не удалось подготовить ссылку на файл.')); }
+    else { setError(t('Готовим ссылку на файл, нажмите ещё раз через секунду.')); void fetchLinks().catch(() => setError(t('Не удалось подготовить ссылку на файл.'))); }
   }}>↓ {file.label}</a>)}</div>
-    {inTelegram() && <p className="hint">Файл откроется в окне загрузки Telegram. Его также можно получить в чате с ботом.</p>}
+    {inTelegram() && <p className="hint">{t('Файл откроется в окне загрузки Telegram. Его также можно получить в чате с ботом.')}</p>}
     {error && <div className="alert error" role="alert">{error}</div>}</>;
 }
 function Background({project,command,proMessage}: Props & {proMessage: string}) {
   const [comment,setComment] = useState('');
   const [pro,setPro] = useState(false);
   const changed = project.backgrounds.length > 1;
-  return <section className="card form-card"><span className="eyebrow">ШАГ 4 / СОГЛАСОВАНИЕ ФОНА</span><h2>Оформление ваших слайдов</h2><p>Фон для ваших слайдов. Контент будет добавлен на следующем этапе.</p><div className="background-grid">{project.backgrounds.map(bg=><div key={bg.choice}><img src={bg.url} alt={`Вариант фона ${bg.choice}`}/><button className="primary" onClick={()=>void command('accept_background',{choice:bg.choice})}>Принять {project.backgrounds.length>1?`вариант ${bg.choice}`:'фон'} →</button></div>)}</div>
-    {project.can_change_background&&!changed&&<details><summary>Доработать по комментарию</summary><p>Можно подготовить один дополнительный вариант.</p><label>Что изменить?<textarea rows={3} maxLength={20000} value={comment} onChange={e=>setComment(e.target.value)} placeholder="Опишите: что понравилось, а что нужно доработать"/></label><div className="form-actions"><button className="secondary" disabled={!comment.trim()} onClick={()=>void command('change_background',{change:'edit',text:comment})}>Доработать по комментарию</button></div></details>}
-    <div className="form-actions">{changed&&<button className="secondary" onClick={()=>setPro(true)}>Нарисовать заново</button>}<button className="secondary" onClick={()=>void command('standard_background')}>Выбрать типовое оформление</button></div>
+  return <section className="card form-card"><span className="eyebrow">{t('ШАГ 4 / СОГЛАСОВАНИЕ ФОНА')}</span><h2>{t('Оформление ваших слайдов')}</h2><p>{t('Фон для ваших слайдов. Контент будет добавлен на следующем этапе.')}</p><div className="background-grid">{project.backgrounds.map(bg=><div key={bg.choice}><img src={bg.url} alt={t('Вариант фона {0}', bg.choice)}/><button className="primary" onClick={()=>void command('accept_background',{choice:bg.choice})}>{project.backgrounds.length>1 ? t('Принять вариант {0} →', bg.choice) : t('Принять фон →')}</button></div>)}</div>
+    {project.can_change_background&&!changed&&<details><summary>{t('Доработать по комментарию')}</summary><p>{t('Можно подготовить один дополнительный вариант.')}</p><label>{t('Что изменить?')}<textarea rows={3} maxLength={20000} value={comment} onChange={e=>setComment(e.target.value)} placeholder={t('Опишите: что понравилось, а что нужно доработать')}/></label><div className="form-actions"><button className="secondary" disabled={!comment.trim()} onClick={()=>void command('change_background',{change:'edit',text:comment})}>{t('Доработать по комментарию')}</button></div></details>}
+    <div className="form-actions">{changed&&<button className="secondary" onClick={()=>setPro(true)}>{t('Нарисовать заново')}</button>}<button className="secondary" onClick={()=>void command('standard_background')}>{t('Выбрать типовое оформление')}</button></div>
     {pro&&<div className="note"><ProNote message={proMessage}/></div>}
   </section>;
 }

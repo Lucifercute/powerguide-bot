@@ -109,6 +109,18 @@ async def migrate(conn):
         if 'max_slides' not in columns:
             await conn.execute('ALTER TABLE invite_codes ADD COLUMN max_slides INTEGER NOT NULL DEFAULT 6')
         await conn.execute('INSERT OR IGNORE INTO schema_migrations VALUES (7)')
+    if 8 not in versions:  # the interface language (15.12.2026): the accounts made before keep Russian
+        from bot.i18n import SCHEMA as LANGUAGES
+        await conn.execute(LANGUAGES)
+        async with conn.execute('PRAGMA table_info(sessions)') as cur:
+            columns = {r[1] for r in await cur.fetchall()}
+        if 'lang' not in columns:
+            await conn.execute("ALTER TABLE sessions ADD COLUMN lang TEXT NOT NULL DEFAULT 'ru'")
+        await conn.execute("INSERT OR IGNORE INTO user_languages(user_id, lang) "
+                           "SELECT user_id, 'ru' FROM sessions UNION SELECT user_id, 'ru' FROM allowed_users")
+        await conn.execute("INSERT OR IGNORE INTO user_languages(user_id, lang) "
+                           "SELECT account_id, 'ru' FROM invite_codes WHERE account_id IS NOT NULL")
+        await conn.execute('INSERT OR IGNORE INTO schema_migrations VALUES (8)')
 
 
 class Conflict(ValueError):

@@ -31,6 +31,34 @@ def telegram_user(init_data: str, token: str, now: float | None = None) -> int:
     return uid
 
 
+def telegram_language(init_data: str) -> str | None:
+    """The language_code of the Telegram user in initData (checked by telegram_user before)."""
+    try:
+        return json.loads(dict(parse_qsl(init_data, keep_blank_values=True)).get('user', '{}')).get('language_code')
+    except (ValueError, AttributeError):
+        return None
+
+
+def request_language(request: Request) -> str:
+    """The language for a request: the account's (set by current_user), else the browser's."""
+    from bot import i18n
+    return i18n.LANG.get() or i18n.detect(request.headers.get('accept-language'))
+
+
+async def _set_language(settings, uid: int, request: Request) -> None:
+    """The account's language for this request (bot.i18n); the first time — the browser's."""
+    from bot import i18n
+    from bot.db import Database
+    db = Database(settings.db_path)
+    await db.connect(migrate=False)
+    try:
+        i18n.LANG.set(await i18n.remember(db, uid, i18n.detect(request.headers.get('accept-language'))))
+    except Exception:  # a database without the table (old tests): Russian
+        i18n.LANG.set(i18n.RU)
+    finally:
+        await db.close()
+
+
 def is_loopback(request: Request) -> bool:
     return (
         request.client is not None
@@ -137,6 +165,7 @@ async def current_user(request: Request):
                 await db.close()
             if not allowed:
                 raise HTTPException(403, 'Для доступа к ПрезентацИИ нужен инвайт-код.')
+        await _set_language(settings, data['uid'], request)
         return data
     except (ValueError, KeyError, TypeError, binascii.Error):
         raise HTTPException(401, 'Войдите по инвайт-коду') from None

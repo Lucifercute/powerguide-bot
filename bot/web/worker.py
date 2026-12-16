@@ -96,6 +96,8 @@ class Worker:
 
         from bot import chat_feed
         start = await project(db, sid)
+        from bot import i18n  # the presentation's language: its prompts, the job's messages (this task only)
+        i18n.LANG.set(i18n.normal((start or {}).get('lang')) or i18n.RU)
         chat = start['user_id'] if start and start['origin'] == 'chat' and self.bot and job['action'] != 'deliver' else None
         quiet = await chat_feed.autopilot(db, sid)  # «без вопросов»: no steps' names, the wait goes on
         going_on = False
@@ -247,6 +249,8 @@ async def main():
     bot = Bot(config.bot_token, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
     from bot import chat_feed
     chat_feed.install(bot, settings.db_path)
+    from bot.i18n_bot import TranslateMiddleware
+    bot.session.middleware(TranslateMiddleware(settings.db_path))  # English: the texts on the way out
     worker = Worker(settings, create_pipeline(config), QuestionBank(config.questions_path), bot)
     for signum in (signal.SIGINT, signal.SIGTERM):
         asyncio.get_running_loop().add_signal_handler(signum, worker.stopping.set)

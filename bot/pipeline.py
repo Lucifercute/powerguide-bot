@@ -176,7 +176,7 @@ def volume_choice(answer: str | None, limit: int = MAX_SLIDES) -> str | None:
     for choice in choices:
         if text == choice.lower().replace("–", "-"):
             return choice
-    if re.search(r"мин|час", text):
+    if re.search(r"мин|час|\bmin|hour", text):
         return None
     numbers = [int(n) for n in re.findall(r"\d+", text) if int(n) <= 100]  # not a year
     top = max(numbers) if numbers else 0
@@ -207,9 +207,12 @@ def usage_choice(answer: str | None) -> str | None:
     for choice in USAGE_CHOICES:
         if text == choice.lower():
             return choice
-    talk = bool(re.search(r"выступ|доклад|показ|презентовать|на экране|в зале|конференц", text))
-    mail = bool(re.search(r"рассыл|отправ|почт|читат|прочт|самостоятельн|без докладчик|раздат", text))
-    if (talk and mail) or re.search(r"вс[её] вместе|оба|универсальн|на все случаи|и то,? и другое", text):
+    # English answers too (the English prompts, 15.12.2026); the saved value stays the Russian button
+    talk = bool(re.search(r"выступ|доклад|показ|презентовать|на экране|в зале|конференц"
+                          r"|\btalk|speech|speak|present(?:ing|ed)? (?:it|live)|on (?:a |the )?screen|conference|meeting|pitch", text))
+    mail = bool(re.search(r"рассыл|отправ|почт|читат|прочт|самостоятельн|без докладчик|раздат"
+                          r"|mail|\bsend|\bread|handout|without (?:a |the )?(?:speaker|presenter)|on (?:their|its) own", text))
+    if (talk and mail) or re.search(r"вс[её] вместе|оба|универсальн|на все случаи|и то,? и другое|\bboth\b", text):
         return USAGE_CHOICES[2]
     if mail:
         return USAGE_CHOICES[1]
@@ -260,7 +263,7 @@ STYLE_PROMPT = "05_style"
 RATIO_ANSWER_KEY = "design.ratio"
 RESEARCH_ANSWER_KEY = "source.research"  # «Нужен ли поиск информации в открытых источниках?»
 # An answer starting like this turns web search off; anything else (incl. «Не указано») leaves it to 02a.
-_NO_SEARCH = re.compile(r"^\W*(нет\b|не\s+(нуж|треб|надо|ищ|стоит))", re.IGNORECASE)
+_NO_SEARCH = re.compile(r"^\W*(нет\b|не\s+(нуж|треб|надо|ищ|стоит)|no\b|not\s+(need|requir|necessar)|none\b)", re.IGNORECASE)
 # Aspect ratios the image models accept (ImageConfig.aspect_ratio).
 SUPPORTED_RATIOS = ("1:1", "2:3", "3:2", "3:4", "4:3", "4:5", "5:4", "9:16", "16:9", "21:9")
 DEFAULT_RATIO = "16:9"
@@ -270,7 +273,8 @@ _URL = re.compile(r"https?://[^\s\])>»\"']+")
 
 def load_prompt(prompts_dir: Path, name: str) -> str:
     """Prompts are read on every call, so they can be edited without restarting the bot."""
-    return (prompts_dir / f"{name}.md").read_text(encoding="utf-8").strip()
+    from bot import i18n  # an English presentation: prompts/en/<name>.md if there is one
+    return i18n.read(prompts_dir / f"{name}.md").strip()
 
 
 def format_answers(survey: Survey, answers: dict[str, str]) -> str:

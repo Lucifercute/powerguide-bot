@@ -68,6 +68,9 @@ class PilotMiddleware(BaseMiddleware):
                                             event.data if callback else None,
                                             not callback and bool(getattr(message, 'successful_payment', None))):
                     return await handler(event, data)  # support and payments: whatever the presentation is doing
+                from bot.i18n_bot import is_language_event
+                if is_language_event(None if callback else getattr(message, 'text', None), event.data if callback else None):
+                    return await handler(event, data)  # /language: also before the invite code
                 if not await is_allowed(db, self.settings, user.id):
                     event = await self.let_in(event, message, db, user, callback)
                     if event is None:

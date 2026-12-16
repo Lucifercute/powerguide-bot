@@ -1,5 +1,6 @@
 type TelegramApp = {
   initData: string;
+  initDataUnsafe?: { user?: { language_code?: string } };
   colorScheme: 'dark' | 'light';
   ready(): void;
   expand(): void;
@@ -20,6 +21,7 @@ declare global {
 // Platform-specific behavior stays here. Screens and API work in a browser too.
 const telegram = () => window.Telegram?.WebApp;
 export const initData = () => telegram()?.initData || '';
+export const telegramLanguage = () => telegram()?.initDataUnsafe?.user?.language_code;
 export function setupPlatform() {
   const tg = telegram();
   const theme = () => {

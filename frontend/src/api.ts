@@ -1,3 +1,4 @@
+import { lang, t } from './i18n';
 export type Summary = { id: number; number: number; title: string; status: string; origin: string; created_at: string };
 export type Project = Summary & {
   revision: number; stage: string; description: string;
@@ -14,9 +15,9 @@ export type Project = Summary & {
 };
 // Pictures for the slides on step 1: taken out of the source files (own=false) or added by the user.
 export type Picture = { key: string; url: string; source: string; width: number; height: number; own: boolean; use: boolean };
-export type Config = { dev_login: boolean; modes: string[]; max_slides: number; max_photo_slides: number; photo_min?: [number, number]; request_code_url?: string; slide_types: string[]; pro_message?: string; volume_choices?: string[]; volume_pro?: string; usage_choices?: string[]; support?: Support; about?: string };
+export type Config = { dev_login: boolean; modes: string[]; max_slides: number; max_photo_slides: number; photo_min?: [number, number]; request_code_url?: string; slide_types: string[]; pro_message?: string; volume_choices?: string[]; volume_pro?: string; usage_choices?: string[]; support?: Support; about?: string; lang?: 'ru' | 'en' };
 export type Support = { paypal: string; stars: number[] };
-export type Me = { user_id: number; is_dev: boolean; is_guest?: boolean; name?: string; telegram?: boolean; generations_left?: number | null; generations_limit?: number | null; slide_limit?: number; volume_choices?: string[]; volume_pro?: string };
+export type Me = { user_id: number; is_dev: boolean; is_guest?: boolean; name?: string; telegram?: boolean; generations_left?: number | null; generations_limit?: number | null; slide_limit?: number; volume_choices?: string[]; volume_pro?: string; lang?: 'ru' | 'en' };
 export type Preset = { number: number; preview: string };
 export class ApiError extends Error {
   constructor(public status: number, message: string) { super(message); }
@@ -24,11 +25,12 @@ export class ApiError extends Error {
 export async function api<T>(path: string, options: RequestInit = {}): Promise<T> {
   const headers = new Headers(options.headers);
   if (options.body && !(options.body instanceof FormData)) headers.set('Content-Type', 'application/json');
+  headers.set('Accept-Language', lang());  // before sign-in: the language shown; after: the account's wins
   const response = await fetch('/api/v1' + path, { ...options, headers, credentials: 'same-origin' });
   if (!response.ok) {
     const body = await response.json().catch(() => ({}));
-    throw new ApiError(response.status, typeof body.detail === 'string' ? body.detail : 'Не удалось выполнить действие. Проверьте данные и повторите.');
+    throw new ApiError(response.status, typeof body.detail === 'string' ? body.detail : t('Не удалось выполнить действие. Проверьте данные и повторите.'));
   }
   return response.status === 204 ? undefined as T : response.json();
 }
-export const statusLabel = (status: string) => ({ in_progress: 'В работе', completed: 'Готово', cancelled: 'Отменена' }[status] || status);
+export const statusLabel = (status: string) => t({ in_progress: 'В работе', completed: 'Готово', cancelled: 'Отменена' }[status] || status);

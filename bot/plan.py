@@ -132,7 +132,7 @@ _TYPE_ALIASES = {
     "text": "текст", "title": "титульный", "title slide": "титульный", "cover": "титульный",
     "титул": "титульный", "обложка": "титульный", "table": "таблица", "chart": "диаграмма",
     "graph": "диаграмма", "график": "диаграмма", "diagram": "схема", "scheme": "схема", "schema": "схема",
-    "infographic": "схема", "инфографика": "схема",
+    "infographic": "схема", "инфографика": "схема", "photo": "фото",
 }
 _TYPE_STEMS = (("титул", "титульный"), ("таблиц", "таблица"), ("диаграм", "диаграмма"), ("схем", "схема"))
 _PICTURE_WORDS = ("иллюстрац", "изображ", "картин", "фото", "image", "illustration", "picture")
@@ -307,8 +307,10 @@ def parse_slide_edit(text: str, number: int, photo: bool = False) -> str:
     """The user's edited slide N, checked: ЗАГОЛОВОК, ТИП and СОДЕРЖАНИЕ in this order, a known
     type and nonempty content. Schemes may use ordinary prose: visual structure is
     developed by the generation stage. The «СЛАЙД N» line may be kept or removed.
-    Returns the text without that line; raises SlideFormatError."""
-    text = text.strip()
+    Returns the text without that line; raises SlideFormatError. The English interface shows the slide
+    with TITLE / TYPE / CONTENT and English types (bot.i18n): they are taken as the Russian ones."""
+    text = _EN_FIELD.sub(lambda m: m.group(1) + _EN_NAMES[m.group(2).upper()] + m.group(3), text.strip())
+    text = re.sub(r"^[ \t#*_]*SLIDE[ \t]+(\d+)", r"СЛАЙД \1", text, count=1, flags=re.IGNORECASE)
     header = _SLIDE_HEADER.match(text)
     if header:
         if int(header.group(1)) != number:
@@ -327,7 +329,9 @@ def parse_slide_edit(text: str, number: int, photo: bool = False) -> str:
         raise SlideFormatError("сохраните порядок строк: ЗАГОЛОВОК, ТИП, СОДЕРЖАНИЕ.")
     if not fields["ЗАГОЛОВОК"].group(2).strip():
         raise SlideFormatError("заголовок пустой.")
-    kind = _slide_type(fields["ТИП"].group(2))
+    kind = known_type(fields["ТИП"].group(2)) if re.search("[a-z]", fields["ТИП"].group(2), re.I) \
+        else _slide_type(fields["ТИП"].group(2))
+    kind = kind or _slide_type(fields["ТИП"].group(2))
     if photo and kind != PHOTO_TYPE:
         raise SlideFormatError(f"у фото-слайда тип «{PHOTO_TYPE}».")
     if not photo and kind not in SLIDE_TYPES:
@@ -337,6 +341,8 @@ def parse_slide_edit(text: str, number: int, photo: bool = False) -> str:
     content = text[fields["СОДЕРЖАНИЕ"].start(2) :].strip()
     if not content:
         raise SlideFormatError("содержание пустое.")
+    if kind != _slide_type(fields["ТИП"].group(2)):  # an English type: saved in Russian, as the plan has it
+        text = text[:fields["ТИП"].start(2)] + kind + text[fields["ТИП"].end(2):]
     return text
 
 

@@ -2,6 +2,8 @@ from dataclasses import dataclass
 import json
 from pathlib import Path
 
+from bot import i18n
+
 PREVIEW_FILE = "preview.jpg"  # what the user sees: a collage of sample slides
 BACKGROUND_FILES = ("background.png", "background.jpg")  # the slides are drawn on it
 STYLE_FILE = "style.md"  # used instead of the result of prompt 05
@@ -36,7 +38,7 @@ class PresetStore:
             background = next((folder / name for name in BACKGROUND_FILES if (folder / name).exists()), None)
             style = folder / STYLE_FILE
             if preview.exists() and background is not None and style.exists():
-                presets.append(Preset(int(folder.name), preview, background, style.read_text(encoding="utf-8").strip()))
+                presets.append(Preset(int(folder.name), preview, background, i18n.read(style).strip()))
         return sorted(presets, key=lambda p: p.number)
 
     def get(self, number: int) -> Preset | None:
@@ -48,7 +50,7 @@ class PresetStore:
         result = {}
         passport = folder / 'style_html.md'
         if passport.is_file():
-            result['style_description'] = passport.read_text(encoding='utf-8').strip()
+            result['style_description'] = i18n.read(passport).strip()
         fonts = folder / 'fonts.json'
         if fonts.is_file():
             result['font_policy'] = json.loads(fonts.read_text(encoding='utf-8'))

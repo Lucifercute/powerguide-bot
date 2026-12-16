@@ -6,6 +6,8 @@ from bot.search import WebSearch
 
 
 def create_pipeline(config):
+    from bot import i18n
+    i18n.add_roots(config.prompts_dir, config.presets_dir)  # English presentations: prompts/en, presets/en
     pipeline = Pipeline(
         llm=TextLLM(config.gemini_api_key, config.gemini_text_models,
                     config.vertex_api_key, config.vertex_text_models),

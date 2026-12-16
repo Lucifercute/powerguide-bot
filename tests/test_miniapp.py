@@ -81,7 +81,8 @@ class MiniAppTests(unittest.IsolatedAsyncioTestCase):
         self.app = create_app(self.settings)
         self.life = self.app.router.lifespan_context(self.app)
         await self.life.__aenter__()
-        self.client = httpx.AsyncClient(transport=httpx.ASGITransport(app=self.app,client=('127.0.0.1',123)),base_url='http://127.0.0.1')
+        self.client = httpx.AsyncClient(transport=httpx.ASGITransport(app=self.app,client=('127.0.0.1',123)),base_url='http://127.0.0.1',
+                                         headers={'accept-language':'ru-RU'})  # the texts below are Russian; English: test_i18n
         response = await self.client.post('/api/v1/auth/dev')
         self.assertEqual(response.status_code,200)
         self.db = Database(self.settings.db_path)
@@ -693,7 +694,7 @@ class MiniAppTests(unittest.IsolatedAsyncioTestCase):
         connections=[Database(path) for _ in range(3)]
         try:
             await asyncio.gather(*(db.connect() for db in connections))
-            self.assertEqual((await row(connections[0],'SELECT count(*) AS n FROM schema_migrations'))['n'],7)  # 3: invite codes, 4: costs and code limits, 5: numbers in the account, 6: job times, 7: slides per code
+            self.assertEqual((await row(connections[0],'SELECT count(*) AS n FROM schema_migrations'))['n'],8)  # 3: invite codes, 4: costs and code limits, 5: numbers in the account, 6: job times, 7: slides per code, 8: languages
             sid=await connections[0].start_session(42)
         finally:
             for db in connections:await db.close()

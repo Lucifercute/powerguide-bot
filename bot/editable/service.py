@@ -17,7 +17,7 @@ from pathlib import Path
 from google.genai import types
 from PIL import Image as PILImage
 
-from bot import costs
+from bot import costs, i18n
 from bot.llm import LLMError
 from bot.pipeline import (PLAN, TZ, DATA, STYLE, STYLE_PRESET, slide_ceiling, UNIVERSAL_DIR, for_reading,
                           STYLE_PASSPORT, STYLE_PASSPORT_ALT, BACKGROUND_CHOICE)
@@ -315,7 +315,7 @@ class EditableService:
             details = self.presets.path / str(int(preset)) / 'style_html_details.md'
             if for_reading(await db.get_answers(session_id)) and details.is_file() and context.get('style_description'):
                 # A presentation also read on a computer: the passport's addition for the details floor.
-                context['style_description'] += '\n\n' + details.read_text(encoding='utf-8').strip()
+                context['style_description'] += '\n\n' + i18n.read(details).strip()
         elif (chosen := artifacts.get(STYLE_PASSPORT_ALT if artifacts.get(BACKGROUND_CHOICE) == '2' else STYLE_PASSPORT)):
             # The personal style made from the user's reference (or from the background alone).
             own = Passport.from_json(chosen)

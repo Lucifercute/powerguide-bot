@@ -163,6 +163,10 @@ async def _move_account(db, old: int, new: int) -> None:
     # New presentations go on after the highest number of both.
     await db.conn.execute('INSERT INTO account_numbers(user_id,last) SELECT ?, COALESCE(max(number),0) FROM sessions '
                           'WHERE user_id=? ON CONFLICT(user_id) DO UPDATE SET last=max(last, excluded.last)', (new, new))
+    # The language chosen on the site goes with the account (unless chosen in Telegram already).
+    await db.conn.execute('INSERT INTO user_languages(user_id,lang,chosen) SELECT ?, lang, 1 FROM user_languages '
+                          'WHERE user_id=? AND chosen=1 ON CONFLICT(user_id) DO UPDATE SET lang=excluded.lang, '
+                          'chosen=1 WHERE user_languages.chosen=0', (new, old))
     # The presentations made on the site are not sent to the chat afterwards.
     await db.conn.execute("INSERT OR IGNORE INTO artifacts(session_id,kind,content) "
                           "SELECT id,'notification_disabled','1' FROM sessions WHERE user_id=? AND status!='in_progress'",

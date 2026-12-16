@@ -17,7 +17,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from bot import support
+from bot import i18n, support
 from bot.db import Database
 from bot.results import editable_slide_kind
 from bot.pipeline import (
@@ -43,7 +43,8 @@ from bot.plan import (plan_slides, parse_slide_edit, replace_slide, missing_data
 from bot.presets import PresetStore
 from bot.questions import QuestionBank
 from bot.user_images import UserImage
-from bot.web.auth import current_user, telegram_user, issue_session, is_loopback, issue_download, download_claims
+from bot.web.auth import (current_user, telegram_user, issue_session, is_loopback, issue_download, download_claims,
+                           telegram_language, request_language)
 from bot.web.settings import WebSettings
 from bot.web.storage import (Conflict, QuotaExceeded, row, rows, project, latest_job,
                              update_project, enqueue, cancel, result_files)
@@ -52,6 +53,29 @@ from bot.web.uploads import source_file, inspect_image, reference_document
 
 class Login(BaseModel):
     init_data: str = Field(max_length=16000)
+
+
+def english_view(view: dict) -> dict:
+    """A project for the app in English: the service's own words (the job's progress and errors, the
+    questions, the files, the notes made by the code); the person's texts and the plan stay as they are."""
+    if i18n.current() != i18n.EN:
+        return view
+    tr = i18n.tr
+    if not view['title'] or view['title'] == NEW_TITLE:
+        view['title'] = tr(NEW_TITLE)
+    if view.get('job'):
+        view['job'] = {k: tr(v) if isinstance(v, str) else v for k, v in view['job'].items()}
+    view['questions'] = [{**q, 'text': tr(q['text']), 'brief': tr(q['brief'])} for q in view['questions']]
+    view['files'] = [{**f, 'label': tr(f['label'])} for f in view['files']]
+    view['pictures'] = [{**pic, 'source': tr(pic['source'])} for pic in view['pictures']]
+    view['slides'] = [{**s, 'reason': tr(s['reason']), 'source': tr(s['source'])} for s in view['slides']]
+    view['text_report'] = tr(view['text_report'])
+    view['pictures_hidden'] = tr(view['pictures_hidden']) if isinstance(view['pictures_hidden'], str) else view['pictures_hidden']
+    return view
+
+
+class Language(BaseModel):
+    lang: Literal['ru', 'en']
 
 
 class CodeLogin(BaseModel):
@@ -141,17 +165,17 @@ def create_app(settings: WebSettings | None = None):
             # trust forwarded identities, but accept HTTPS for this exact Host.
             same_origins = {str(request.base_url).rstrip('/'), 'https://' + request.headers.get('host','')}
             if origin and origin.rstrip('/') not in same_origins:
-                return JSONResponse({'detail': 'Запрос с другого сайта запрещён'}, status_code=403)
+                return JSONResponse({'detail': i18n.tr('Запрос с другого сайта запрещён', request_language(request))}, status_code=403)
             try:
                 if int(request.headers.get('content-length', '0')) > 21_000_000:
-                    return JSONResponse({'detail': 'Файл больше 20 МБ'}, status_code=413)
+                    return JSONResponse({'detail': i18n.tr('Файл больше 20 МБ', request_language(request))}, status_code=413)
             except ValueError:
-                return JSONResponse({'detail': 'Неверный размер запроса'}, status_code=400)
+                return JSONResponse({'detail': i18n.tr('Неверный размер запроса', request_language(request))}, status_code=400)
             if request.url.path.endswith('/uploads'):
                 try:
                     await current_user(request)
                 except HTTPException as error:
-                    return JSONResponse({'detail': error.detail}, status_code=error.status_code)
+                    return JSONResponse({'detail': i18n.tr(error.detail, request_language(request))}, status_code=error.status_code)
         response = await call_next(request)
         if request.url.path.startswith('/api/'):
             response.headers['Cache-Control'] = 'no-store'
@@ -159,17 +183,29 @@ def create_app(settings: WebSettings | None = None):
         response.headers['Referrer-Policy'] = 'same-origin'
         return response
 
+    def failure(request, detail, status):
+        """The error's text in the request's language (bot.i18n)."""
+        return JSONResponse({'detail': i18n.tr(detail, request_language(request))}, status_code=status)
+
     @app.exception_handler(Conflict)
     async def conflict(request, error):
-        return JSONResponse({'detail': str(error)}, status_code=409)
+        return failure(request, str(error), 409)
 
     @app.exception_handler(QuotaExceeded)
     async def quota(request, error):
-        return JSONResponse({'detail': str(error)}, status_code=429)
+        return failure(request, str(error), 429)
 
     @app.exception_handler(ValueError)
     async def invalid(request, error):
-        return JSONResponse({'detail': str(error)}, status_code=422)
+        return failure(request, str(error), 422)
+
+    from fastapi.exception_handlers import http_exception_handler
+
+    @app.exception_handler(HTTPException)
+    async def http_error(request, error):
+        if isinstance(error.detail, str):
+            error = HTTPException(error.status_code, i18n.tr(error.detail, request_language(request)), error.headers)
+        return await http_exception_handler(request, error)
 
     async def database():
         db = Database(settings.db_path)
@@ -206,6 +242,7 @@ def create_app(settings: WebSettings | None = None):
                 uid = telegram_user(body.init_data, settings.bot_token)
             except (ValueError, KeyError, TypeError):
                 raise HTTPException(401, 'Не удалось проверить вход. Откройте приложение заново из Telegram') from None
+            await i18n.remember(db, uid, i18n.detect(telegram_language(body.init_data)))
             result = await access.redeem(db, uid, '', body.code)
             if result != 'ok':
                 raise HTTPException(*CODE_REPLIES[result])
@@ -240,8 +277,9 @@ def create_app(settings: WebSettings | None = None):
         return {'dev_login': settings.dev_auth and is_loopback(request),
                 'modes': [m for m, enabled in [('standard', settings.standard_enabled), ('editable', settings.editable_enabled)] if enabled],
                 'max_slides': MAX_SLIDES, 'max_photo_slides': MAX_PHOTO_SLIDES, 'photo_min': [PHOTO_MIN_WIDTH, PHOTO_MIN_HEIGHT], 'request_code_url': REQUEST_CODE_URL, 'slide_types': list(SLIDE_TYPES),
-                'pro_message': PRO_STUB, 'volume_choices': list(volume_choices()), 'volume_pro': VOLUME_PRO, 'usage_choices': list(USAGE_CHOICES),
-                'support': {'paypal': support.PAYPAL_URL, 'stars': list(support.STARS)}, 'about': ABOUT}
+                'pro_message': i18n.tr(PRO_STUB, request_language(request)), 'volume_choices': list(volume_choices()), 'volume_pro': VOLUME_PRO, 'usage_choices': list(USAGE_CHOICES),
+                'support': {'paypal': support.PAYPAL_URL, 'stars': list(support.STARS)},
+                'about': i18n.tr(ABOUT, request_language(request)), 'lang': request_language(request)}
 
     @app.post('/api/v1/support/invoice')
     async def support_invoice(body: SupportInvoice, user=Depends(current_user)):
@@ -250,6 +288,8 @@ def create_app(settings: WebSettings | None = None):
             raise HTTPException(422, 'Такой суммы нет')
         from aiogram import Bot
         bot = Bot(settings.bot_token)
+        from bot.i18n_bot import TranslateMiddleware
+        bot.session.middleware(TranslateMiddleware(settings.db_path))  # the invoice in the person's language
         try:
             return {'url': await bot.create_invoice_link(**support.invoice(body.stars))}
         finally:
@@ -269,6 +309,7 @@ def create_app(settings: WebSettings | None = None):
             uid = telegram_user(body.init_data, settings.bot_token)
         except (ValueError, KeyError, TypeError):
             raise HTTPException(401, 'Не удалось проверить вход. Откройте приложение заново из Telegram') from None
+        await i18n.remember(db, uid, i18n.detect(telegram_language(body.init_data)))
         from bot.web.access import is_allowed
         if not await is_allowed(db, settings, uid):
             raise HTTPException(403, 'Для доступа к ПрезентацИИ нужен инвайт-код.')
@@ -293,7 +334,14 @@ def create_app(settings: WebSettings | None = None):
         return {'user_id': user['uid'], 'is_dev': user.get('dev', False), 'is_guest': bool(user.get('invite')),
                 'name': user.get('name', ''), 'telegram': user['uid'] > 0 and not user.get('dev'),
                 'generations_left': found['left'], 'generations_limit': found['limit'],
-                'slide_limit': slides, 'volume_choices': list(volume_choices(slides)), 'volume_pro': volume_pro(slides)}
+                'slide_limit': slides, 'volume_choices': list(volume_choices(slides)), 'volume_pro': volume_pro(slides),
+                'lang': i18n.current()}
+
+    @app.post('/api/v1/language')
+    async def language(body: Language, user=Depends(current_user), db=Depends(database)):
+        """The RU/EN switch: the interface and the new presentations (bot.i18n), the same in the bot."""
+        await i18n.choose(db, user['uid'], body.lang)
+        return {'lang': body.lang}
 
     async def view(db, p):
         sid = p['id']
@@ -359,7 +407,7 @@ def create_app(settings: WebSettings | None = None):
             return {'image': root+f'/assets/{user_image_kind(n)}?v={version}', 'caption': image.caption or '', 'source': short_source(image.source),
                     'fit': image.fit, 'reason': image.reason, 'picture': by_path.get(image.path),
                     'width': image.width, 'height': image.height}
-        return {
+        return english_view({
             'id': sid, 'number': p.get('number') or sid, 'title': p['title'] or NEW_TITLE,
             'origin': p['origin'], 'status': p['status'], 'stage': stage, 'revision': p['revision'],
             'created_at': p['created_at'], 'description': a.get(DESCRIPTION, ''), 'note': a.get(SOURCES_NOTE, ''),
@@ -382,12 +430,12 @@ def create_app(settings: WebSettings | None = None):
             'mode': a.get('generation_mode'), 'files': [{'kind': k,'label': v['label'],'url': root+'/files/'+k} for k,v in files.items() if Path(v['path']).is_file()],
             'previews': previews,
             'text_report': a.get('text_report', ''),
-        }
+        })
 
     @app.get('/api/v1/projects')
     async def projects(user=Depends(current_user), db=Depends(database)):
         ps = await rows(db, "SELECT * FROM sessions WHERE user_id=? AND NOT EXISTS (SELECT 1 FROM artifacts WHERE session_id=sessions.id AND kind='delete_requested') ORDER BY id DESC", (user['uid'],))
-        return [{'id': p['id'], 'number': p.get('number') or p['id'], 'title': p['title'] or NEW_TITLE, 'status': p['status'], 'origin': p['origin'], 'created_at': p['created_at']} for p in ps]
+        return [{'id': p['id'], 'number': p.get('number') or p['id'], 'title': i18n.tr(p['title'] or NEW_TITLE) if not p['title'] else p['title'], 'status': p['status'], 'origin': p['origin'], 'created_at': p['created_at']} for p in ps]
 
     @app.post('/api/v1/projects', status_code=201)
     async def create(body: CreateProject, user=Depends(current_user), db=Depends(database)):

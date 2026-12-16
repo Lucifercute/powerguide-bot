@@ -104,7 +104,8 @@ async def build(llm, prompts_dir: Path, presets_dir: Path, references: list[Imag
     """Prompt 05h → the passport, then the code's checks. Raises LLMError.
     title_field: ((x, y, w, h) in %, colour) of the background's field for slide titles."""
     available = manifest()
-    example = (presets_dir / str(EXAMPLE_PRESET) / 'style_html.md').read_text(encoding='utf-8')
+    from bot import i18n
+    example = i18n.read(presets_dir / str(EXAMPLE_PRESET) / 'style_html.md')
     fonts_list = '\n'.join(f'- {f} — {CLASSES.get(f, "без засечек, нейтральный")}' for f in available)
     zones = describe(busy_mask(background.data))
     if title_field:
@@ -126,7 +127,7 @@ async def build(llm, prompts_dir: Path, presets_dir: Path, references: list[Imag
     except ValidationError as e:
         raise LLMError(f'malformed passport: {text[:200]}', quota_exceeded=False) from e
     result = finish(answer, example, available, list(reference_fonts),
-                    (presets_dir / str(EXAMPLE_PRESET) / 'style_html_details.md').read_text(encoding='utf-8'), zones)
+                    i18n.read(presets_dir / str(EXAMPLE_PRESET) / 'style_html_details.md'), zones)
     if title_field:
         result.title_field = [list(title_field[0]), title_field[1]]
     return result
