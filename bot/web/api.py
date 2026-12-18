@@ -123,6 +123,7 @@ class Command(BaseModel):
     ratio: Literal['16:9', '4:3'] = '16:9'
     answers: dict[str, str] = Field(default_factory=dict, max_length=50)
     autopilot: bool = False  # confirm_survey: «Сделать презентацию без вопросов»
+    deck: str | None = Field(default=None, max_length=10)  # confirm_survey: «Язык презентации» (i18n.NAMES or auto)
     number: int = Field(default=1, ge=1, le=10)
     text: str = Field(default='', max_length=20000)
     # Slide form (edit_slide): field names are not editable, only their values.
@@ -411,6 +412,7 @@ def create_app(settings: WebSettings | None = None):
             'id': sid, 'number': p.get('number') or sid, 'title': p['title'] or NEW_TITLE,
             'origin': p['origin'], 'status': p['status'], 'stage': stage, 'revision': p['revision'],
             'created_at': p['created_at'], 'description': a.get(DESCRIPTION, ''), 'note': a.get(SOURCES_NOTE, ''),
+            'deck': {'detected': i18n.request_language(a.get(DESCRIPTION), p.get('lang')), 'chosen': a.get(i18n.DECK_CHOICE)},
             'answers': (answers := await db.get_answers(sid)), 'max_slides': slide_ceiling(answers), 'questions': [{'key': q.key, 'text': q.text, 'brief': q.label} for q in QuestionBank(settings.questions_path).load().questions],
             'sources': [{'position': f.position, 'name': f.name, 'comment': f.comment} for f in sources],
             'sources_confirmed': a.get(SOURCES_CONFIRMED) == str(len(sources)),
@@ -557,6 +559,10 @@ def create_app(settings: WebSettings | None = None):
                     for q in questions:
                         answer = volume if q.key == VOLUME_KEY else usage if q.key == USAGE_KEY else body.answers.get(q.key,'').strip() or SKIPPED_ANSWER
                         await db.save_answer(sid, q.key, q.text, answer)
+                    if body.deck is not None and body.deck not in i18n.NAMES and body.deck != i18n.AUTO:
+                        raise ValueError('Неизвестный язык презентации')
+                    if body.deck and body.deck != i18n.request_language(a.get(DESCRIPTION), p.get('lang')):
+                        await db.save_artifact(sid, i18n.DECK_CHOICE, body.deck, 'user')
                     if body.autopilot:
                         await db.save_artifact(sid, AUTOPILOT, '', 'user')
                     await db.save_artifact(sid, SURVEY_CONFIRMED, '', 'user')

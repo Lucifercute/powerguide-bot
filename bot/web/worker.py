@@ -101,7 +101,8 @@ class Worker:
         i18n.LANG.set(i18n.normal((start or {}).get('lang')) or i18n.RU)
         # The presentation's own language: that of the request; the messages stay in the interface's.
         description = await db.get_artifact(sid, 'description')
-        i18n.DECK.set(i18n.request_language(description, i18n.current()))
+        chosen = await db.get_artifact(sid, i18n.DECK_CHOICE)  # «Язык презентации» in the brief
+        i18n.DECK.set(i18n.presentation_language(description, chosen, i18n.current()))
         i18n.DECK_SAMPLE.set(description)  # a Latin-script language other than English: the model sees the text
         chat = start['user_id'] if start and start['origin'] == 'chat' and self.bot and job['action'] != 'deliver' else None
         quiet = await chat_feed.autopilot(db, sid)  # «без вопросов»: no steps' names, the wait goes on

@@ -26,7 +26,7 @@ from aiogram.types import (
 )
 
 from bot.db import Database
-from bot import chat_feed, presentation
+from bot import chat_feed, i18n, presentation
 from bot.llm import Image, LLMError
 from bot.pipeline import (
     ASKED_QUESTIONS,
@@ -118,6 +118,7 @@ SURVEY_CONFIRM = "survey_confirm"  # also sessions.waiting_for while the summary
 SURVEY_AUTOPILOT = "survey_autopilot"  # «Сделать презентацию без вопросов»: the brief confirmed, the rest goes by itself
 SURVEY_EDIT = "survey_edit"
 SURVEY_SHOW = "survey_show"
+DECK_PREFIX = "deck:"  # «Изменить язык» under the brief: deck:menu, deck:more, deck:<code> (i18n.NAMES or auto)
 SKIP_QUESTION_PREFIX = "skip_question:"  # + question key: «Пропустить / Не знаю» under a question
 EDIT_QUESTION_PREFIX = "edit_question:"  # + question key: re-ask this question from the summary
 USAGE_PREFIX = "usage:"  # + 0/1/2: a usage button (USAGE_CHOICES)
@@ -155,8 +156,40 @@ summary_keyboard = InlineKeyboardMarkup(
         [InlineKeyboardButton(text="Сделать презентацию без вопросов", callback_data=SURVEY_AUTOPILOT)],
         [InlineKeyboardButton(text="Согласовывать ход работы", callback_data=SURVEY_CONFIRM)],
         [InlineKeyboardButton(text="Исправить", callback_data=SURVEY_EDIT)],
+        [InlineKeyboardButton(text="Изменить язык", callback_data=f"{DECK_PREFIX}menu")],
     ]
 )
+
+
+def deck_name(code: str) -> str:
+    """«Язык презентации» in the interface's language; AUTO — a Latin-script one the code does not name."""
+    if code == i18n.AUTO:
+        return "As in the description" if i18n.current() == i18n.EN else "Как в описании"
+    return (i18n.NAMES if i18n.current() == i18n.EN else i18n.RU_NAMES).get(code, code)
+
+
+def deck_keyboard(chosen: str, detected: str, more: bool = False) -> InlineKeyboardMarkup:
+    """The brief's language buttons: the detected language and the interface's; the rest under «Другие…»."""
+    first = [detected] + ([i18n.current()] if i18n.current() != detected else [])
+    mark = lambda code: deck_name(code) + (" ✓" if code == chosen else "")
+    if not more:
+        rows = [[InlineKeyboardButton(text=mark(c), callback_data=f"{DECK_PREFIX}{c}")] for c in first]
+        rows.append([InlineKeyboardButton(text="Другие…", callback_data=f"{DECK_PREFIX}more")])
+        rows.append([InlineKeyboardButton(text="Назад", callback_data=SURVEY_SHOW)])
+        return InlineKeyboardMarkup(inline_keyboard=rows)
+    rest = sorted((c for c in i18n.NAMES if c not in first), key=deck_name)
+    buttons = [InlineKeyboardButton(text=mark(c), callback_data=f"{DECK_PREFIX}{c}") for c in rest]
+    rows = [buttons[i:i + 2] for i in range(0, len(buttons), 2)]
+    rows.append([InlineKeyboardButton(text="← Назад", callback_data=f"{DECK_PREFIX}menu")])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+async def deck_languages(db: Database, session_id: int) -> tuple[str, str]:
+    """(the presentation's language, the detected one): chosen in the brief, else that of the request."""
+    description = await db.get_artifact(session_id, DESCRIPTION)
+    chosen = await db.get_artifact(session_id, i18n.DECK_CHOICE)
+    detected = i18n.request_language(description, i18n.current())
+    return i18n.presentation_language(description, chosen, i18n.current()), detected
 
 
 def skip_keyboard(question: Question) -> InlineKeyboardMarkup:
@@ -493,10 +526,12 @@ async def show_answer(target: Message, db: Database, bank: QuestionBank, session
             chat_id=target.chat.id, message_id=ids[-1], reply_markup=None)
 
 
-def brief_text(survey: Survey, answers: dict[str, str]) -> str:
+def brief_text(survey: Survey, answers: dict[str, str], deck: str | None = None) -> str:
     """«Бриф на презентацию»: every survey point in short — the user's answers and the ones the
-    analysis found in the description and files. Built by the code, no model."""
+    analysis found in the description and files. Built by the code, no model. First — the presentation's language."""
     lines = [f"<b>{BRIEF_TITLE}</b>"]
+    if deck:
+        lines.append(f"<b>Язык презентации:</b> {escape(deck_name(deck))}")
     for q in survey.questions:
         answer = answers.get(q.key, SKIPPED_ANSWER).strip() or SKIPPED_ANSWER
         shown = "не указано" if answer == SKIPPED_ANSWER else answer
@@ -509,7 +544,8 @@ def brief_text(survey: Survey, answers: dict[str, str]) -> str:
 async def show_summary(message: Message, db: Database, bank: QuestionBank, session_id: int) -> None:
     """The brief, for a final check before the pipeline runs."""
     await db.set_waiting_for(session_id, SURVEY_CONFIRM)
-    blocks = [brief_text(bank.load(), await db.get_answers(session_id))]
+    deck, _ = await deck_languages(db, session_id)
+    blocks = [brief_text(bank.load(), await db.get_answers(session_id), deck)]
     chunks = split_message("\n\n".join(blocks))
     async with chat_feed.fresh(message, "brief"):  # shown again after a fix: the old brief goes
         for chunk in chunks[:-1]:
@@ -1367,6 +1403,24 @@ async def on_survey_show(callback: CallbackQuery, db: Database) -> None:
     if await session_with_summary(callback, db) is None:
         return
     await callback.message.edit_reply_markup(reply_markup=summary_keyboard)
+
+
+@router.callback_query(F.data.startswith(DECK_PREFIX))
+async def on_deck(callback: CallbackQuery, db: Database, bank: QuestionBank) -> None:
+    """«Изменить язык» under the brief: the two languages, «Другие…», a choice."""
+    await ack(callback)
+    session_id = await session_with_summary(callback, db)
+    if session_id is None:
+        return
+    value = callback.data.removeprefix(DECK_PREFIX)
+    deck, detected = await deck_languages(db, session_id)
+    if value in ("menu", "more"):
+        await callback.message.edit_reply_markup(reply_markup=deck_keyboard(deck, detected, value == "more"))
+        return
+    if value not in i18n.NAMES and value != i18n.AUTO:
+        return
+    await db.save_artifact(session_id, i18n.DECK_CHOICE, "" if value == detected else value, "user")
+    await show_summary(callback.message, db, bank, session_id)
 
 
 @router.callback_query(F.data == SOURCES_DONE)

@@ -367,7 +367,12 @@ def wrong_language(plan: str) -> bool:
     found, wanted = plan_language(plan), i18n.deck()
     if found is None or found == wanted:
         return False
-    return not (wanted == i18n.AUTO and found in (i18n.EN, i18n.AUTO))
+    # A Latin-script language other than English: words are a weaker sign than letters, so only English or
+    # another script counts as wrong; an unclear Latin text (AUTO) or a neighbour language is not judged.
+    latin = {i18n.AUTO, *i18n._LATIN_SETS}
+    if wanted in latin:
+        return found not in latin and not (wanted == i18n.AUTO and found == i18n.EN)
+    return True
 
 
 def build_prompt(

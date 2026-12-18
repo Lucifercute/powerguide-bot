@@ -61,7 +61,32 @@ def deck() -> str:
 AUTO = 'auto'  # Latin letters, not English: «the language of the author's description» (DECK_SAMPLE shows it)
 DECK_SAMPLE: contextvars.ContextVar[str | None] = contextvars.ContextVar('deck_sample', default=None)
 NAMES = {RU: 'Russian', EN: 'English', 'th': 'Thai', 'zh': 'Chinese', 'ja': 'Japanese', 'ko': 'Korean',
-         'ar': 'Arabic', 'he': 'Hebrew', 'el': 'Greek', 'hi': 'Hindi', 'ka': 'Georgian', 'hy': 'Armenian'}
+         'ar': 'Arabic', 'he': 'Hebrew', 'el': 'Greek', 'hi': 'Hindi', 'ka': 'Georgian', 'hy': 'Armenian',
+         'es': 'Spanish', 'pt': 'Portuguese', 'fr': 'French', 'de': 'German', 'it': 'Italian', 'nl': 'Dutch',
+         'pl': 'Polish', 'tr': 'Turkish', 'vi': 'Vietnamese', 'id': 'Indonesian'}
+# The brief's «Язык презентации» (18.12.2026): the names for the Russian interface; English — NAMES.
+RU_NAMES = {RU: 'Русский', EN: 'Английский', 'th': 'Тайский', 'zh': 'Китайский', 'ja': 'Японский', 'ko': 'Корейский',
+            'ar': 'Арабский', 'he': 'Иврит', 'el': 'Греческий', 'hi': 'Хинди', 'ka': 'Грузинский', 'hy': 'Армянский',
+            'es': 'Испанский', 'pt': 'Португальский', 'fr': 'Французский', 'de': 'Немецкий', 'it': 'Итальянский',
+            'nl': 'Нидерландский', 'pl': 'Польский', 'tr': 'Турецкий', 'vi': 'Вьетнамский', 'id': 'Индонезийский'}
+DECK_CHOICE = 'deck_lang'  # artifact: the language chosen in the brief; it wins over the detected one
+# Latin-script languages other than English (18.12.2026): their common words and, where there are, letters
+# of their own. A word or a letter of its own scores; only a clear lead names the language, else AUTO.
+_LATIN_WORDS = {
+    'es': 'el los las del que para con una por como pero muy sobre nuestro nuestra nuestros y es son está hay más',
+    'pt': 'os do da dos das não para com uma em que nosso nossa ao pelo pela é são está mais também',
+    'fr': 'le la les des du et est pour une dans avec sur nous notre nos vous qui pas au aux ce cette sont',
+    'de': 'der die das und ist nicht mit für ein eine von zu den dem wir unsere auf sich auch im sind',
+    'it': 'il gli della delle dei che per con una sono non è nostro nostra anche alla nel degli questo',
+    'nl': 'het een van voor met niet zijn ons onze wij ook op dat deze naar en is de',
+    'pl': 'się nie jest na dla oraz że jak czy przez nasz nasza do od też w z i są',
+    'tr': 've bir bu için ile olarak çok daha gibi ama olan bizim sunum ne',
+    'vi': 'và của là các cho trong những được một không với có này người',
+    'id': 'dan yang untuk dengan di ini itu dari kami akan tidak pada adalah dalam ke',
+}
+_LATIN_SETS = {code: frozenset(words.split()) for code, words in _LATIN_WORDS.items()}
+_LATIN_LETTERS = {'es': 'ñ¿¡', 'pt': 'ãõ', 'de': 'ß', 'pl': 'łąęśźżń', 'tr': 'ğşı', 'vi': 'đơưạảấầẩẫậắằẳẵặẹẻẽếềểễệỉịọỏốồổỗộớờởỡợụủứừửữựỳỵỷỹ'}
+_WORD = re.compile(r'[^\W\d_]+')
 # Scripts that name their language; checked before Han, so Japanese with kanji stays Japanese.
 _SCRIPTS = (('th', r'\u0E00-\u0E7F'), ('ja', r'\u3040-\u30FF'), ('ko', r'\uAC00-\uD7AF\u1100-\u11FF'),
             ('ar', r'\u0600-\u06FF'), ('he', r'\u0590-\u05FF'), ('el', r'\u0370-\u03FF'),
@@ -94,8 +119,27 @@ def text_language(text: str | None, min_letters: int = 12) -> str | None:
     if sum(counts.values()) / total > 0.1:
         return None
     words = len(text.split())
+    english = len(_ENGLISH_WORDS.findall(text))
+    latin_code = latin_language(text, english)
+    if latin_code:
+        return latin_code
     # Words shared with other Latin languages («in», «a», «on») are not counted: one English word in ten is enough.
-    return EN if len(_ENGLISH_WORDS.findall(text)) * 10 >= min(words, 40) or words < 4 else AUTO
+    return EN if english * 10 >= min(words, 40) or words < 4 else AUTO
+
+
+def latin_language(text: str, english: int = 0) -> str | None:
+    """A Latin-script language other than English by its common words and letters; None — not clear."""
+    tokens = [t.lower() for t in _WORD.findall(text)]
+    if len(tokens) < 4:
+        return None
+    lower = text.lower()
+    scores = {code: sum(t in words for t in tokens) + 2 * sum(lower.count(ch) > 0 for ch in _LATIN_LETTERS.get(code, ''))
+              for code, words in _LATIN_SETS.items()}
+    ranked = sorted(scores.items(), key=lambda kv: -kv[1])
+    (code, best), (_, second) = ranked[0], ranked[1]
+    if best >= max(3, min(len(tokens), 40) // 10) and best > english and best >= second * 1.5:
+        return code
+    return None
 
 
 def language_name(code: str | None = None) -> str | None:
@@ -110,6 +154,11 @@ def request_language(description: str | None, fallback: str | None = None) -> st
     if en != ru:
         return EN if en else RU
     return text_language(description) or normal(fallback) or RU
+
+
+def presentation_language(description: str | None, chosen: str | None, fallback: str | None = None) -> str:
+    """The language chosen in the brief, else the one of the request (request_language)."""
+    return chosen if chosen in NAMES or chosen == AUTO else request_language(description, fallback)
 
 
 @contextmanager

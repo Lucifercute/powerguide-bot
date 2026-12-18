@@ -70,6 +70,7 @@ EN = {
     'Пропустить / Не знаю': 'Skip / Not sure',
     'Готово': 'Done',
     'Назад': 'Back',
+    'Язык презентации': 'Presentation language', 'Изменить язык': 'Change language', 'Другие…': 'Other…',
     '← Назад': '← Back',
     'Отмена': 'Cancel',
     'Принять': 'Accept',

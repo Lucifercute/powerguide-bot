@@ -14,8 +14,8 @@ COMMAND = 'language'
 # The menu of commands: in Russian for those with Russian in Telegram, in English for the rest.
 COMMANDS = {i18n.RU: ((COMMAND, 'Язык / Language'),), i18n.EN: ((COMMAND, 'Language / Язык'),)}
 ASK = 'Выберите язык / Choose the language'
-DONE = {i18n.RU: 'Готово: интерфейс на русском. Новые презентации — на русских промптах.',
-        i18n.EN: 'Done: the interface is in English. New presentations are made with the English prompts.'}
+DONE = {i18n.RU: 'Готово: интерфейс на русском. Язык презентации определяем по вашему описанию — его можно поменять в брифе.',
+        i18n.EN: 'Done: the interface is in English. The presentation language follows your description — you can change it in the brief.'}
 _TEXT_FIELDS = ('text', 'caption', 'title', 'description', 'question', 'explanation')
 
 router = Router(name='language')

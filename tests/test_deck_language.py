@@ -1,6 +1,7 @@
 """The presentation's language is that of the request (17.12.2026): detection, the note for the model,
 the check of the plan and its one translation."""
 import unittest
+from unittest import mock
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -62,7 +63,8 @@ class RequestLanguageTests(unittest.TestCase):
     def test_other_scripts_and_latin_languages(self):
         self.assertEqual(i18n.request_language('ประวัติศาสตร์ของอาณาจักรอยุธยา สำหรับนักเรียนมัธยม', 'en'), 'th')
         self.assertEqual(i18n.request_language('中国茶的历史', 'en'), 'zh')
-        self.assertEqual(i18n.request_language('Geschichte der Rennwagen von Mercedes für Schüler', 'en'), i18n.AUTO)
+        self.assertEqual(i18n.request_language('Geschichte der Rennwagen von Mercedes für Schüler', 'en'), 'de')
+        self.assertEqual(i18n.request_language('Historien om svenska bilar för elever på gymnasiet', 'en'), i18n.AUTO)
         i18n.DECK.set('th')
         self.assertIn('LANGUAGE OF THE PRESENTATION: Thai', language_note())
         self.assertTrue(wrong_language(EN_PLAN))
@@ -125,3 +127,49 @@ class FixLanguageTests(unittest.IsolatedAsyncioTestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class LatinLanguagesTests(unittest.TestCase):
+    """Latin-script languages named by their words and letters (18.12.2026); the brief's choice wins."""
+
+    SAMPLES = {
+        'es': 'Presentación de nuestro nuevo reloj inteligente para los clientes y distribuidores, con las funciones de salud',
+        'pt': 'Apresentação do nosso novo relógio inteligente para os clientes, com as funções de saúde e não só',
+        'fr': 'Présentation de notre nouvelle montre pour les clients et les distributeurs, avec des fonctions de santé',
+        'de': 'Präsentation unserer neuen Smartwatch für die Kunden und Händler, mit den Gesundheitsfunktionen und nicht nur',
+        'it': 'Presentazione del nostro nuovo orologio per i clienti e i distributori, con le funzioni della salute che sono utili',
+        'nl': 'Presentatie van ons nieuwe horloge voor de klanten en dealers, met de functies voor gezondheid en het welzijn',
+        'pl': 'Prezentacja naszego nowego zegarka dla klientów i dystrybutorów, z funkcjami zdrowia, które są ważne',
+        'tr': 'Yeni akıllı saatimizin müşteriler ve bayiler için sunumu, sağlık özellikleri ile birlikte çok daha iyi',
+        'vi': 'Bài thuyết trình về đồng hồ thông minh mới của chúng tôi cho khách hàng và các đại lý với tính năng sức khỏe',
+        'id': 'Presentasi jam tangan pintar baru kami untuk pelanggan dan distributor, dengan fitur kesehatan yang lengkap',
+        'en': 'Presentation of our new smart watch for customers and dealers, with the health features and what they mean',
+    }
+
+    def test_samples(self):
+        from bot.i18n import text_language
+        for code, text in self.SAMPLES.items():
+            with self.subTest(code=code):
+                self.assertEqual(text_language(text), code)
+
+    def test_brief_choice_wins(self):
+        from bot.i18n import presentation_language
+        text = self.SAMPLES['es']
+        self.assertEqual(presentation_language(text, None, 'ru'), 'es')
+        self.assertEqual(presentation_language(text, '', 'ru'), 'es')
+        self.assertEqual(presentation_language(text, 'en', 'ru'), 'en')
+        self.assertEqual(presentation_language(text, 'xx', 'ru'), 'es')
+
+    def test_plan_language_check(self):
+        from bot import i18n
+        from bot.pipeline import wrong_language
+        cases = [('es', 'es', False), ('es', 'auto', False), ('es', 'fr', False), ('es', 'en', True), ('es', 'th', True),
+                 ('auto', 'en', False), ('en', 'es', True), ('th', 'en', True)]
+        for wanted, found, wrong in cases:
+            with self.subTest(wanted=wanted, found=found):
+                token = i18n.DECK.set(wanted)
+                try:
+                    with mock.patch('bot.pipeline.plan_language', return_value=found):
+                        self.assertEqual(wrong_language('plan'), wrong)
+                finally:
+                    i18n.DECK.reset(token)

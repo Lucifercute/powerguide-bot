@@ -354,6 +354,35 @@ function surveyChoices(): Record<string, {label?: string; options: string[]}> {
   };
 }
 
+// «Язык презентации» in the brief (18.12.2026): the names in both interfaces (the server's i18n.NAMES).
+const DECK_NAMES: Record<string, [string, string]> = {
+  ru: ['Русский', 'Russian'], en: ['Английский', 'English'], th: ['Тайский', 'Thai'], zh: ['Китайский', 'Chinese'],
+  ja: ['Японский', 'Japanese'], ko: ['Корейский', 'Korean'], ar: ['Арабский', 'Arabic'], he: ['Иврит', 'Hebrew'],
+  el: ['Греческий', 'Greek'], hi: ['Хинди', 'Hindi'], ka: ['Грузинский', 'Georgian'], hy: ['Армянский', 'Armenian'],
+  es: ['Испанский', 'Spanish'], pt: ['Португальский', 'Portuguese'], fr: ['Французский', 'French'], de: ['Немецкий', 'German'],
+  it: ['Итальянский', 'Italian'], nl: ['Нидерландский', 'Dutch'], pl: ['Польский', 'Polish'], tr: ['Турецкий', 'Turkish'],
+  vi: ['Вьетнамский', 'Vietnamese'], id: ['Индонезийский', 'Indonesian'],
+  auto: ['Как в описании', 'As in the description'],
+};
+const deckName = (code: string) => (DECK_NAMES[code] ?? [code, code])[language() === 'en' ? 1 : 0];
+
+function DeckLanguage({detected, value, onChange}: {detected: string; value: string; onChange: (code: string) => void}) {
+  const first = [detected, ...(language() !== detected ? [language()] : [])];
+  const rest = Object.keys(DECK_NAMES).filter(code => code !== 'auto' && !first.includes(code))
+    .sort((x, y) => deckName(x).localeCompare(deckName(y), language()));
+  return <div className="deck-language">
+    <span className="field-label">{t('Язык презентации')}</span>
+    <div className="opts" role="group" aria-label={t('Язык презентации')}>
+      {first.map(code => <button type="button" key={code} className={'chip' + (value === code ? ' on' : '')} aria-pressed={value === code} onClick={() => onChange(code)}>{deckName(code)}</button>)}
+      <select aria-label={t('Другой язык')} value={first.includes(value) ? '' : value} onChange={e => e.target.value && onChange(e.target.value)}>
+        <option value="">{t('Другие…')}</option>
+        {rest.map(code => <option key={code} value={code}>{deckName(code)}</option>)}
+      </select>
+    </div>
+    <p className="hint">{value === detected ? t('Определили по описанию. На этом языке будут план, слайды и текст доклада.') : t('На этом языке будут план, слайды и текст доклада. Ответы брифа останутся как есть — они только задание.')}</p>
+  </div>;
+}
+
 const researchKey = 'source.research';
 const RESEARCH_HINTS = [
   'Найдём недостающие сведения и, где не хватит ваших изображений, до 3 изображений из открытых источников. Ответственность за использование изображений несёте вы.',
@@ -421,10 +450,13 @@ function Survey({project,command,volume,usage,proMessage}: Props & {volume: {cho
     const choice = question.key === volumeKey ? {options: volume.choices} : question.key === usageKey ? {options: usage} : choices[question.key];
     return [question.key, choice ? normalizeSurveyChoice(question.key, raw, choice.options) : raw === 'Не указано' || raw === 'Not specified' ? '' : raw];
   })));
-  const confirm = (autopilot: boolean) => void command('confirm_survey', {answers, autopilot});
+  const detected = project.deck?.detected || language();
+  const [deck, setDeck] = useState(project.deck?.chosen || detected);
+  const confirm = (autopilot: boolean) => void command('confirm_survey', {answers, autopilot, deck});
   return <section className="card form-card">
     <span className="eyebrow">{t('ШАГ 2 / БРИФ')}</span><h2>{t('Проверьте бриф на презентацию')}</h2>
     <p>{t('Дополните или исправьте его. Если нет идей — поля можно оставить пустыми. Укажите только число слайдов в презентации.')}</p>
+    <DeckLanguage detected={detected} value={deck} onChange={setDeck}/>
     <div className="survey-grid">{project.questions.map(question => {
       const choice = choices[question.key];
       const value = answers[question.key] || '';

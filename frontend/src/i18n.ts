@@ -119,6 +119,9 @@ const EN: Record<string, string> = {
     'We will find the missing facts. No images from the internet: where you have no images, we will draw illustrations.',
   'Работаем только с вашим описанием и материалами. Где нет ваших изображений, нарисуем иллюстрации.':
     'We work only with your description and materials. Where you have no images, we will draw illustrations.',
+  'Язык презентации': 'Presentation language', 'Другой язык': 'Other language', 'Другие…': 'Other…',
+  'Определили по описанию. На этом языке будут план, слайды и текст доклада.': 'Detected from your description. The plan, the slides and the speech will be in this language.',
+  'На этом языке будут план, слайды и текст доклада. Ответы брифа останутся как есть — они только задание.': 'The plan, the slides and the speech will be in this language. The brief stays as it is — it is only the task.',
   'Ранее найденный ответ: {0}': 'Answer found earlier: {0}',
   'Для выступления — примерно 1–2 минуты на слайд.': 'For a talk, about 1–2 minutes per slide.',
   'Не выбрано': 'Not chosen', 'Выберите объём': 'Choose the length',

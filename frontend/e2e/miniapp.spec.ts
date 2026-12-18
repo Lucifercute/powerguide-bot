@@ -73,6 +73,7 @@ test('complete creation through real API and worker with TEST model responses', 
   await page.getByLabel('Зрителей').selectOption('не знаю');
   await page.getByRole('button', { name: '3–4 слайда' }).click();
   await page.getByLabel('Что нужно сделать?').selectOption('Разработать презентацию с нуля');
+  await expect(page.getByRole('group', { name: 'Язык презентации' }).getByRole('button', { name: 'Русский' })).toHaveAttribute('aria-pressed', 'true');
   await expect(page.getByRole('button', { name: 'Тексты и изображения' })).toHaveAttribute('aria-pressed', 'true');
   await page.getByRole('button', { name: 'Не искать' }).click();
   await agree.click();
