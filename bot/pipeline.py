@@ -9,7 +9,9 @@ from google.genai import types
 from pydantic import BaseModel, TypeAdapter, ValidationError
 
 from bot.llm import Image, ImageLLM, LLMError, TextLLM
-from bot.plan import PICTURE_MAX_WORDS, PICTURE_MAX_WORDS_READING, keep_slides, normalize_plan, picture_slides, plan_slides, title_slide
+from bot import i18n
+from bot.plan import (PICTURE_MAX_WORDS, PICTURE_MAX_WORDS_READING, keep_slides, normalize_plan, picture_slides,
+                      plan_slides, slide_fields, title_slide)
 from bot.questions import Survey
 from bot.search import SearchResult, WebSearch
 from bot.sources import SourceFile
@@ -263,7 +265,14 @@ STYLE_PROMPT = "05_style"
 RATIO_ANSWER_KEY = "design.ratio"
 RESEARCH_ANSWER_KEY = "source.research"  # «Нужен ли поиск информации в открытых источниках?»
 # An answer starting like this turns web search off; anything else (incl. «Не указано») leaves it to 02a.
-_NO_SEARCH = re.compile(r"^\W*(нет\b|не\s+(нуж|треб|надо|ищ|стоит)|no\b|not\s+(need|requir|necessar)|none\b)", re.IGNORECASE)
+_NO_SEARCH = re.compile(r"^\W*(нет\b|не\s+(нуж|треб|надо|ищ|иск|стоит)|no\b|not\s+(need|requir|necessar)|none\b|don'?t\s+search|do\s+not\s+search)", re.IGNORECASE)
+# The Mini App answers with buttons: «Тексты и изображения» / «Только тексты» / «Не искать».
+# Search, but no pictures from the internet: the «Только тексты» button or a chat answer like «да, без фото».
+_NO_WEB_PICTURES = re.compile(
+    r"только\s+текст|без\s+(фото|картин|изображ|иллюстрац|снимк)|не\s+(бери|брать|ищи|искать|нужн\w*)\s+(фото|картин|изображ|снимк)"
+    r"|texts?\s+only|only\s+texts?|no\s+(photo|picture|image)s?\b|without\s+(photo|picture|image)s?",
+    re.IGNORECASE,
+)
 # Aspect ratios the image models accept (ImageConfig.aspect_ratio).
 SUPPORTED_RATIOS = ("1:1", "2:3", "3:2", "3:4", "4:3", "4:5", "5:4", "9:16", "16:9", "21:9")
 DEFAULT_RATIO = "16:9"
@@ -282,7 +291,10 @@ def format_answers(survey: Survey, answers: dict[str, str]) -> str:
     for group in survey.groups:
         lines = [group.title]
         for q in group.questions:
-            lines.append(f"{q.number}. {q.text}\nОтвет: {answers.get(q.key, '—')}")
+            answer = answers.get(q.key, '—')
+            if answer == SKIPPED_ANSWER:  # an English request: no Russian words of the code in it (17.12.2026)
+                answer = answer if i18n.deck() == i18n.RU else i18n.tr(answer, i18n.EN)
+            lines.append(f"{q.number}. {q.text}\nОтвет: {answer}")
         blocks.append("\n".join(lines))
     return "\n\n".join(blocks)
 
@@ -312,6 +324,50 @@ def clean_title(text: str) -> str:
     if len(line) > MAX_TITLE:
         line = line[:MAX_TITLE].rsplit(' ', 1)[0].rstrip(',;:—-') + '…'
     return line
+
+
+# The presentation's language set by the code (17.12.2026): the English prompts asked for «the language of
+# the brief», yet a plan came out Russian (session 60: skipped answers «Не указано», Russian labels and
+# notes of the code). The line goes last, where the model reads it after everything Russian.
+RU_LANGUAGE_NOTE = ("\n\nЯЗЫК ПРЕЗЕНТАЦИИ: русский. Все тексты для пользователя — на русском, даже если данные или часть "
+                    "запроса на другом языке; имена и названия — как принято в русском тексте.")
+_PLAN_LABELS = re.compile(r"Форма:|Блоки:|Связи:|\[ЗАПОЛНИТЬ:", re.IGNORECASE)
+
+
+def target_language() -> str:
+    """The presentation's language in words for the model: «Thai»; for AUTO — by the author's own text."""
+    name = i18n.language_name()
+    if name:
+        return name
+    sample = " ".join((i18n.DECK_SAMPLE.get() or "").split())[:300]
+    return f"the language of the author's description «{sample}»" if sample else "the language of the brief"
+
+
+def language_note() -> str:
+    if i18n.deck() == i18n.RU:
+        return RU_LANGUAGE_NOTE
+    language = target_language()
+    return (f"\n\nLANGUAGE OF THE PRESENTATION: {language}. Write every text for the user in {language}, even if the "
+            "brief, the data, the answers or the notes of this request are in English or Russian. Only the labels of "
+            "the format stay in Russian, exactly as given.")
+
+
+def plan_language(plan: str) -> str | None:
+    """Language of the plan's own texts (titles and content, without the Russian labels), or None."""
+    texts = []
+    for text in plan_slides(plan).values():
+        fields = slide_fields(text)
+        texts += [fields.title, fields.content]
+    return i18n.text_language(_PLAN_LABELS.sub(" ", "\n".join(texts)), min_letters=40)
+
+
+def wrong_language(plan: str) -> bool:
+    """The plan is in another language than the presentation's (a mixed or short one is not judged; for a
+    Latin-script language other than English only another script counts as wrong)."""
+    found, wanted = plan_language(plan), i18n.deck()
+    if found is None or found == wanted:
+        return False
+    return not (wanted == i18n.AUTO and found in (i18n.EN, i18n.AUTO))
 
 
 def build_prompt(
@@ -362,7 +418,7 @@ def build_prompt(
             f"{template}\n\n"
             f"ТЕХНИЧЕСКОЕ ЗАДАНИЕ НА ПРЕЗЕНТАЦИЮ\n\n{artifacts[TZ.kind]}\n\n"
             f"СТРУКТУРА ДАННЫХ\n\n{artifacts[DATA.kind]}"
-            f"{slide_limit_note(answers)}"
+            f"{slide_limit_note(answers)}{language_note()}"
         )
     raise ValueError(f"unknown step: {step.kind}")
 
@@ -384,6 +440,11 @@ def search_declined(answer: str | None) -> bool:
     """The user said web search is not needed («нет», «не нужен», «не требуется»…). Decided here,
     not by the models: the ТЗ turns «нет» into «не требуется», and 02a read that as «not forbidden»."""
     return bool(_NO_SEARCH.match(answer or ""))
+
+
+def web_pictures_declined(answer: str | None) -> bool:
+    """No pictures from the internet: web search declined altogether, or texts only."""
+    return search_declined(answer) or bool(_NO_WEB_PICTURES.search(answer or ""))
 
 
 def _ratio_value(ratio: str) -> float:
@@ -578,7 +639,29 @@ class Pipeline:
             result, fixes = normalize_plan(result)
             if fixes:  # how often the model breaks the plan format: the code fixes it, the log counts it
                 log.warning("Plan format fixed by the code (%d): %s", len(fixes), "; ".join(fixes))
+            result = await self.fix_language(result)
         return result, model
+
+    async def fix_language(self, plan: str) -> str:
+        """A plan in the other language than the presentation's is translated once, the format kept;
+        if that fails, the plan stays as it is (the user sees it before the slides are made)."""
+        if not wrong_language(plan):
+            return plan
+        language = target_language()
+        log.warning("Plan came out in %s, the presentation is %s: translating", plan_language(plan), i18n.deck())
+        try:
+            translated, _ = await self.llm.generate(
+                f"Translate the texts of this slide plan into {language}. Keep the format exactly: the labels "
+                "(СЛАЙД N, ЗАГОЛОВОК, ТИП and its values, СОДЕРЖАНИЕ, «Форма:», «Блоки:», «Связи:», НЕ ХВАТАЕТ ДАННЫХ, "
+                "ОПОРА НА СТРУКТУРУ, «Слайд N», [ЗАПОЛНИТЬ: …]) stay in Russian as they are; numbers, dates and "
+                "units stay as they are. Return only the whole plan.\n\nPLAN\n\n" + plan)
+            translated, _ = normalize_plan(strip_review_request(translated))
+            if list(plan_slides(translated)) == list(plan_slides(plan)) and not wrong_language(translated):
+                return translated
+            log.warning("Plan translation rejected: other slides or still the wrong language")
+        except LLMError as e:
+            log.warning("Plan translation failed: %s", e)
+        return plan
 
     async def place_pictures(self, plan: str, pictures, max_words: int = PICTURE_MAX_WORDS) -> list[PicturePlacement]:
         """Prompt 03-3: which source pictures go on which plan slides. The model looks at a small
@@ -658,7 +741,7 @@ class Pipeline:
             shorter, _ = await self.llm.generate(
                 f"Сократи послайдовый план до {ceiling} слайдов, включая титульный и завершающий: объединяй "
                 "близкие темы, второстепенное убирай. Формат плана не меняй: те же поля и разделы, слайды "
-                f"«СЛАЙД 1» … «СЛАЙД N» подряд. Верни только план целиком.\n\nПЛАН\n\n{plan}"
+                f"«СЛАЙД 1» … «СЛАЙД N» подряд. Верни только план целиком.\n\nПЛАН\n\n{plan}{language_note()}"
             )
             shorter = strip_review_request(shorter)
             slides = plan_slides(shorter)
@@ -678,7 +761,7 @@ class Pipeline:
                 f"ТЕХНИЧЕСКОЕ ЗАДАНИЕ НА ПРЕЗЕНТАЦИЮ\n\n{artifacts[TZ.kind]}\n\n"
                 f"СТРУКТУРА ДАННЫХ\n\n{artifacts[DATA.kind]}\n\n"
                 f"ПОСЛАЙДОВЫЙ ПЛАН ПРЕЗЕНТАЦИИ\n\n{plan}"
-                f"{slide_limit_note(answers or {})}"
+                f"{slide_limit_note(answers or {})}{language_note()}"
             )
         except (LLMError, OSError) as e:  # OSError: no prompt file, e.g. after rolling the prompts back
             log.warning("Plan check failed, keeping the plan as is: %s", e)

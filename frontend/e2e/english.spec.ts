@@ -27,7 +27,7 @@ test('an English browser goes through the presentation in English and can switch
   await page.getByRole('button', { name: '3–4 slides' }).click();
   await page.getByLabel('Audience size').selectOption('not sure');
   await page.getByLabel('What needs to be done?').selectOption('Create a presentation from scratch');
-  await page.getByLabel('Web search').selectOption('no');
+  await page.getByRole('button', { name: "Don't search" }).click();
   await shot(page, '3-brief');
   await page.getByRole('button', { name: 'Review each step' }).click();
   await expect(page.getByRole('heading', { name: 'First, the right story' })).toBeVisible({ timeout: 15000 });

@@ -56,7 +56,7 @@ def volume_found(found: dict[str, str]) -> dict[str, str]:
 PLAN_STAGES = {TZ.kind: 'materials', DATA.kind: 'search', PLAN.kind: 'plan'}  # for the cost report
 
 
-async def prepare_plan(db, bank, pipeline, sid, progress):
+async def prepare_plan(db, bank, pipeline, sid, progress, files_dir=None):
     answers = await db.get_answers(sid)
     for step in STEPS:
         if await db.get_artifact(sid, step.kind) is not None:
@@ -71,6 +71,10 @@ async def prepare_plan(db, bank, pipeline, sid, progress):
             await db.save_artifact(sid, step.kind, result, model)
     async with costs.stage('plan'):
         await place_source_pictures(db, pipeline, sid, progress)
+    if files_dir is not None:  # photos from the internet on the slides still without a picture (bot.web_photos)
+        from bot.web_photos import place_web_photos
+        async with costs.stage('pictures'):
+            await place_web_photos(db, pipeline, sid, progress, Path(files_dir) / str(sid) / 'web')
 
 
 def load_pictures(text: str | None) -> list[SourcePicture]:

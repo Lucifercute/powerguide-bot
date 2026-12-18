@@ -193,7 +193,7 @@ function shapeXML(o,id){
  return `<p:sp><p:nvSpPr><p:cNvPr id="${id}" name="${esc(o.name||'Editable shape')}"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr>${transform(o)}${geometry}${fillXML(o.fill)}${strokeXML(o.stroke)}</p:spPr></p:sp>`;
 }
 function textXML(o,id){
- const props=`<a:rPr lang="ru-RU" sz="${Math.round(o.fontSize*60)}" b="${o.bold?1:0}" i="${o.italic?1:0}"${o.spacing?` spc="${Math.round(o.spacing*60)}"`:''}>${solid(o.color)}<a:latin typeface="${esc(o.font)}"/><a:ea typeface="${esc(o.font)}"/><a:cs typeface="${esc(o.font)}"/></a:rPr>`;
+ const props=`<a:rPr lang="${document.documentElement.lang==='en'?'en-US':'ru-RU'}" sz="${Math.round(o.fontSize*60)}" b="${o.bold?1:0}" i="${o.italic?1:0}"${o.spacing?` spc="${Math.round(o.spacing*60)}"`:''}>${solid(o.color)}<a:latin typeface="${esc(o.font)}"/><a:ea typeface="${esc(o.font)}"/><a:cs typeface="${esc(o.font)}"/></a:rPr>`;
  // A wrapped paragraph stays one editable box: the browser's line breaks become
  // explicit breaks and the CSS line pitch becomes exact line spacing.
  const lines=o.lines||[o.text],spacing=o.pitch?`<a:lnSpc><a:spcPts val="${Math.round(o.pitch*60)}"/></a:lnSpc>`:'';

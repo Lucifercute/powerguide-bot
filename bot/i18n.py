@@ -8,7 +8,11 @@ presentation is English; missing files fall back to the Russian ones.
 Language of an account: chosen (/language in the bot, the RU/EN switch in the app) or, until then, detected
 once — from Telegram's language_code or the browser's; Russian for ru, uk, be, kk, English for all others.
 The accounts that existed before 15.12.2026 keep Russian (migration 8). A presentation keeps the language it
-was started in (sessions.lang)."""
+was started in (sessions.lang): the language of its messages.
+
+The language of the presentation itself (17.12.2026, decision of the user) is the language of the request: an
+explicit ask («на английском», «in Russian») first, then the letters of the description; only when the text
+says nothing — the interface language (request_language). It picks the prompts (deck, localize)."""
 import contextvars
 import logging
 import re
@@ -22,6 +26,7 @@ RU, EN = 'ru', 'en'
 LANGUAGES = (RU, EN)
 RUSSIAN_SPEAKING = {'ru', 'uk', 'be', 'kk'}
 LANG: contextvars.ContextVar[str | None] = contextvars.ContextVar('lang', default=None)
+DECK: contextvars.ContextVar[str | None] = contextvars.ContextVar('deck', default=None)  # the presentation's language
 log = logging.getLogger(__name__)
 
 SCHEMA = '''CREATE TABLE IF NOT EXISTS user_languages (
@@ -44,6 +49,67 @@ def normal(lang) -> str | None:
 
 def current() -> str:
     return LANG.get() or RU
+
+
+def deck() -> str:
+    """The language of the presentation being made: its prompts and texts; by default the interface's.
+    ru / en, a language of its own script (th, zh, ja, …) or AUTO — a Latin-script one other than English.
+    Every language but Russian takes the English prompts."""
+    return DECK.get() or current()
+
+
+AUTO = 'auto'  # Latin letters, not English: «the language of the author's description» (DECK_SAMPLE shows it)
+DECK_SAMPLE: contextvars.ContextVar[str | None] = contextvars.ContextVar('deck_sample', default=None)
+NAMES = {RU: 'Russian', EN: 'English', 'th': 'Thai', 'zh': 'Chinese', 'ja': 'Japanese', 'ko': 'Korean',
+         'ar': 'Arabic', 'he': 'Hebrew', 'el': 'Greek', 'hi': 'Hindi', 'ka': 'Georgian', 'hy': 'Armenian'}
+# Scripts that name their language; checked before Han, so Japanese with kanji stays Japanese.
+_SCRIPTS = (('th', r'\u0E00-\u0E7F'), ('ja', r'\u3040-\u30FF'), ('ko', r'\uAC00-\uD7AF\u1100-\u11FF'),
+            ('ar', r'\u0600-\u06FF'), ('he', r'\u0590-\u05FF'), ('el', r'\u0370-\u03FF'),
+            ('hi', r'\u0900-\u097F'), ('ka', r'\u10A0-\u10FF'), ('hy', r'\u0530-\u058F'), ('zh', r'\u4E00-\u9FFF'))
+_SCRIPT = {code: re.compile(f'[{chars}]') for code, chars in _SCRIPTS}
+_CYRILLIC = re.compile(r'[А-Яа-яЁё]')
+_LATIN = re.compile(r'[A-Za-zÀ-ÖØ-öø-ÿ]')
+_ENGLISH_WORDS = re.compile(r'\b(?:the|and|of|to|for|with|is|are|how|what|about|from|by|our|your|this|that|needs?|should)\b', re.IGNORECASE)
+_ASK_EN = re.compile(r'на\s+английск|по-английски|англоязычн|\bin\s+english\b|\benglish\s+(?:version|language)\b', re.IGNORECASE)
+_ASK_RU = re.compile(r'на\s+русск|по-русски|русскоязычн|\bin\s+russian\b|\brussian\s+(?:version|language)\b', re.IGNORECASE)
+
+
+def text_language(text: str | None, min_letters: int = 12) -> str | None:
+    """The language by the letters of the text; None — too short or mixed. A Russian text keeps Latin names
+    («Blue Bird», «Napier»), so a third of Cyrillic letters is enough for Russian; so for other scripts.
+    Latin: English if English words are there, else AUTO."""
+    text = text or ''
+    # A Chinese, Japanese or Korean sign is a syllable or a word: it weighs as three letters.
+    counts = {code: len(rx.findall(text)) * (3 if code in ('zh', 'ja', 'ko') else 1) for code, rx in _SCRIPT.items()}
+    counts[RU] = len(_CYRILLIC.findall(text))
+    latin = len(_LATIN.findall(text))
+    total = latin + sum(counts.values())
+    if total < min_letters:
+        return None
+    if counts['ja'] and counts['zh']:  # kanji in a Japanese text
+        counts['ja'] += counts.pop('zh')
+    code, most = max(counts.items(), key=lambda kv: kv[1])
+    if most / total >= 0.35:
+        return code
+    if sum(counts.values()) / total > 0.1:
+        return None
+    words = len(text.split())
+    # Words shared with other Latin languages («in», «a», «on») are not counted: one English word in ten is enough.
+    return EN if len(_ENGLISH_WORDS.findall(text)) * 10 >= min(words, 40) or words < 4 else AUTO
+
+
+def language_name(code: str | None = None) -> str | None:
+    """English name of the language for the model; None for AUTO."""
+    return NAMES.get(code or deck())
+
+
+def request_language(description: str | None, fallback: str | None = None) -> str:
+    """The presentation's language: asked for in so many words, else the description's letters, else
+    `fallback` (the interface language)."""
+    en, ru = bool(_ASK_EN.search(description or '')), bool(_ASK_RU.search(description or ''))
+    if en != ru:
+        return EN if en else RU
+    return text_language(description) or normal(fallback) or RU
 
 
 @contextmanager
@@ -223,7 +289,7 @@ def add_roots(*folders) -> None:
 
 def localize(path: Path) -> Path:
     """An English presentation: <root>/en/<the same path> if that file exists, else the path itself."""
-    if current() != EN:
+    if deck() == RU:
         return Path(path)
     full = Path(path).resolve()
     for root in ROOTS:

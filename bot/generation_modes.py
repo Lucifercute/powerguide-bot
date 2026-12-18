@@ -88,7 +88,8 @@ async def continue_generation(message, db, pipeline, files_dir, session_id):
 async def run_editable(message, db, pipeline, files_dir, session_id):
     try:
         html, pptx = await pipeline.editable_service.generate(db, session_id, files_dir, chat_feed.reporter(message))
-        pictures = await prepare_editable(db, session_id)  # the HTML stays inside: pictures, PDF, PPTX go out
+        pictures = await prepare_editable(db, session_id, pipeline)  # the HTML stays inside: pictures, PDF, PPTX go out
+        pptx = Path(await db.get_artifact(session_id, 'editable_pptx') or pptx)  # with the speech in the notes
         await chat_feed.sweep(message)  # only the steps' results stay above the files
         with chat_feed.group('result', role=chat_feed.KEEP):
             if pictures and await db.get_artifact(session_id, 'editable_sent_slides') is None:
@@ -99,6 +100,10 @@ async def run_editable(message, db, pipeline, files_dir, session_id):
             if await db.get_artifact(session_id, 'editable_sent_pptx') is None:
                 await message.answer_document(FSInputFile(pptx, filename='Презентация.pptx'))
                 await db.save_artifact(session_id, 'editable_sent_pptx', str(pptx))
+            speech = await db.get_artifact(session_id, 'editable_speech')
+            if speech and Path(speech).is_file() and await db.get_artifact(session_id, 'editable_sent_speech') is None:
+                await message.answer_document(FSInputFile(speech, filename=Path(speech).name))
+                await db.save_artifact(session_id, 'editable_sent_speech', '1')
             await message.answer('Презентация готова! Текст и элементы схем редактируются в PowerPoint.',
                                  reply_markup=result_keyboard())
         await db.finish_session(session_id)

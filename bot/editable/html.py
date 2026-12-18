@@ -301,7 +301,8 @@ def assemble(plan: VisualPlan, markups: dict, style_description: str = '') -> De
             '#presentation-viewport section.slide{position:relative!important;inset:auto!important;'
             'margin:0!important;transform:none!important;overflow:hidden}')
     css = '\n'.join([*dict.fromkeys(roots), base, *rules])
-    document = (f'<!DOCTYPE html><html lang="ru"><head><meta charset="utf-8"><title>{escape(plan.title)}</title>'
+    from bot import i18n  # the presentation's language: PowerPoint's spelling check (17.12.2026)
+    document = (f'<!DOCTYPE html><html lang="{i18n.deck()}"><head><meta charset="utf-8"><title>{escape(plan.title)}</title>'
                 f'<style>{css}</style></head><body><div id="presentation-viewport">'
                 + '\n'.join(sections) + '</div></body></html>')
     return Deck(title=plan.title, html=document, images=images)

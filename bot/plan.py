@@ -191,12 +191,35 @@ def _normal_slide(text: str) -> tuple[str, list[str]]:
     return text, fixes
 
 
+_LABELS = ("СЛАЙД", *FIELDS)
+_LABEL_LIKE = re.compile(r"^([ \t#*_]*)(\S{4,14}?)(?=[ \t*_]*(?::|[ \t]+\d))", re.MULTILINE)
+
+
+def _repair_labels(plan: str) -> tuple[str, list[str]]:
+    """A label with a letter of another script that looks the same («СОдЕРЖАНИЕ» with the Thai «ด»,
+    a Latin «C»): written over with the label, so the slide is read. Only at a line's start, only
+    one or two letters off a known label of the same length."""
+    fixes = []
+
+    def fix(match):
+        word = match.group(2)
+        # Only a word of mixed scripts: a Russian word near a label («Заголовки») stays as it is.
+        if word.upper() in _LABELS or not re.search(r"[А-ЯЁа-яё]", word) or not re.search(r"[^\W\dА-ЯЁа-яё_]", word):
+            return match.group(0)
+        for label in _LABELS:
+            if len(word) == len(label) and sum(a != b for a, b in zip(word.upper(), label)) <= 2:
+                fixes.append(f"метка «{word}» → «{label}»")
+                return match.group(1) + label
+        return match.group(0)
+    return _LABEL_LIKE.sub(fix, plan), fixes
+
+
 def normalize_plan(plan: str) -> tuple[str, list[str]]:
     """The model's plan brought to the format by the code, without the model: slides numbered
     1…N in order, field names in Russian, a known slide type («text» → «текст», unknown → «текст»),
     fields of a slide without them. Returns the plan and the list of fixes (for the log: how often
     the model breaks the format). Empty fields are not filled: that is the plan check's job."""
-    fixes = []
+    plan, fixes = _repair_labels(plan)
     sections = list(_SECTION_HEADER.finditer(plan))
     slides_end = sections[0].start() if sections else len(plan)
     headers = list(_SLIDE_HEADER.finditer(plan, 0, slides_end))

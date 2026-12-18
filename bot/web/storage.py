@@ -184,7 +184,8 @@ async def cancel(db, sid):
 async def result_files(db, sid):
     artifacts = await db.get_artifacts(sid)
     # The editable mode's HTML stays inside: the person gets the PDF and the PPTX.
-    kinds = {'result_pdf': 'PDF', 'result_pptx': 'PowerPoint', 'editable_pdf': 'PDF', 'editable_pptx': 'PowerPoint'}
+    kinds = {'result_pdf': 'PDF', 'result_pptx': 'PowerPoint', 'editable_pdf': 'PDF', 'editable_pptx': 'PowerPoint',
+             'editable_speech': 'Текст доклада'}
     mode = artifacts.get('generation_mode')
     if mode == 'standard':
         kinds = {k:v for k,v in kinds.items() if k.startswith('result_')}

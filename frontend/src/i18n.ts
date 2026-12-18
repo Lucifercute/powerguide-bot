@@ -113,6 +113,12 @@ const EN: Record<string, string> = {
     'Add to it or correct it. If you have no ideas, the fields can stay empty. Only the number of slides is required.',
   'В презентации для рассылки слайды получат дополнительные пояснения, необходимые для понимания слайдов без участия спикера.':
     'In a presentation for a mailing, the slides get extra explanations so they can be understood without a speaker.',
+  'Найдём недостающие сведения и, где не хватит ваших изображений, до 3 изображений из открытых источников. Ответственность за использование изображений несёте вы.':
+    'We will find the missing facts and, where your images are not enough, up to 3 images from open sources. You are responsible for how the images are used.',
+  'Найдём недостающие сведения. Изображения из интернета не берём — где нет ваших изображений, нарисуем иллюстрации.':
+    'We will find the missing facts. No images from the internet: where you have no images, we will draw illustrations.',
+  'Работаем только с вашим описанием и материалами. Где нет ваших изображений, нарисуем иллюстрации.':
+    'We work only with your description and materials. Where you have no images, we will draw illustrations.',
   'Ранее найденный ответ: {0}': 'Answer found earlier: {0}',
   'Для выступления — примерно 1–2 минуты на слайд.': 'For a talk, about 1–2 minutes per slide.',
   'Не выбрано': 'Not chosen', 'Выберите объём': 'Choose the length',

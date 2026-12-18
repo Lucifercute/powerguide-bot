@@ -78,7 +78,8 @@ class Worker:
             if path.stat().st_size > 49_000_000:
                 await message.answer('Презентация готова. Файл больше лимита Telegram — скачайте его в приложении.')
                 continue
-            await message.answer_document(FSInputFile(path, filename='Презентация' + path.suffix))
+            name = path.name if kind == 'editable_speech' else 'Презентация' + path.suffix  # «Текст доклада.docx» / «Speech.docx»
+            await message.answer_document(FSInputFile(path, filename=name))
             await db.save_artifact(sid, marker, '1')
         from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton, WebAppInfo
         buttons = [[InlineKeyboardButton(text='Новая презентация', callback_data='new_presentation')]]
@@ -98,6 +99,10 @@ class Worker:
         start = await project(db, sid)
         from bot import i18n  # the presentation's language: its prompts, the job's messages (this task only)
         i18n.LANG.set(i18n.normal((start or {}).get('lang')) or i18n.RU)
+        # The presentation's own language: that of the request; the messages stay in the interface's.
+        description = await db.get_artifact(sid, 'description')
+        i18n.DECK.set(i18n.request_language(description, i18n.current()))
+        i18n.DECK_SAMPLE.set(description)  # a Latin-script language other than English: the model sees the text
         chat = start['user_id'] if start and start['origin'] == 'chat' and self.bot and job['action'] != 'deliver' else None
         quiet = await chat_feed.autopilot(db, sid)  # «без вопросов»: no steps' names, the wait goes on
         going_on = False

@@ -345,13 +345,27 @@ function surveyChoices(): Record<string, {label?: string; options: string[]}> {
   if (language() === 'en') return {
     'audience.viewers': {options: ['1', 'up to 5', 'up to 20', 'up to 100', 'over 100', 'not sure']},
     'source.task': {label: t('Что нужно сделать?'), options: ['Create a presentation from scratch', 'Rework an existing presentation']},
-    'source.research': {options: ['yes', 'no']},
+    'source.research': {options: ['Texts and images', 'Texts only', "Don't search"]},
   };
   return {
     'audience.viewers': {options: ['1', 'до 5', 'до 20', 'до 100', 'больше 100', 'не знаю']},
     'source.task': {label: 'Что нужно сделать?', options: ['Разработать презентацию с нуля', 'Переработать существующую презентацию']},
-    'source.research': {options: ['да', 'нет']},
+    'source.research': {options: ['Тексты и изображения', 'Только тексты', 'Не искать']},
   };
+}
+
+const researchKey = 'source.research';
+const RESEARCH_HINTS = [
+  'Найдём недостающие сведения и, где не хватит ваших изображений, до 3 изображений из открытых источников. Ответственность за использование изображений несёте вы.',
+  'Найдём недостающие сведения. Изображения из интернета не берём — где нет ваших изображений, нарисуем иллюстрации.',
+  'Работаем только с вашим описанием и материалами. Где нет ваших изображений, нарисуем иллюстрации.',
+];
+// Web search, as the server reads it (search_declined, web_pictures_declined): «нет…» — no search,
+// «только тексты» / «без фото» — search without pictures, anything else (an older «да» too) — texts and images.
+function researchChoice(value: string, options: string[]): string {
+  if (/только\s+текст|без\s+(?:фото|картин|изображ|иллюстрац|снимк)|не\s+(?:бери|брать|ищи|искать|нужн\S*)\s+(?:фото|картин|изображ|снимк)|texts?\s+only|only\s+texts?|no\s+(?:photo|picture|image)s?\b|without\s+(?:photo|picture|image)s?/.test(value)) return options[1];
+  if (/^\W*(?:нет(?![а-я])|не\s+(?:нуж|треб|надо|ищ|иск|стоит)|no\b|not\s+(?:need|requir|necessar)|none\b|don'?t\s+search|do\s+not\s+search)/.test(value)) return options[2];
+  return options[0];
 }
 
 function normalizeSurveyChoice(key: string, answer: string, options: string[]): string {
@@ -359,7 +373,7 @@ function normalizeSurveyChoice(key: string, answer: string, options: string[]): 
   const value = normalize(answer);
   const exact = options.find(option => normalize(option) === value);
   if (exact) return exact;
-  if (!value || value === 'не указано') return '';
+  if (!value || value === 'не указано' || value === 'not specified') return key === 'source.research' ? options[0] : '';
 
   if (key === usageKey) {  // as the server reads it (usage_choice)
     const talk = /выступ|доклад|показ|презентовать|на экране|в зале|конференц/.test(value);
@@ -395,12 +409,7 @@ function normalizeSurveyChoice(key: string, answer: string, options: string[]): 
     if (/^(?:создать |разработать )?(?:презентацию )?с нуля$/.test(value)) return options[0];
     if (/^(?:переработать|оптимизировать)(?: (?:уже )?существующую)?(?: презентацию)?$/.test(value)) return options[1];
   }
-  if (key === 'source.research') {
-    if (/^(?:не нужен|не нужно|не требуется|нет, не (?:нужен|нужно|требуется))$/.test(value)) return 'нет';
-    if (/^(?:нужен|нужно|требуется|да, (?:нужен|нужно|требуется))$/.test(value)) return 'да';
-    if (/^(?:not needed|no need|not required)$/.test(value)) return options[1];
-    if (/^(?:needed|required|yes, (?:needed|please))$/.test(value)) return options[0];
-  }
+  if (key === 'source.research') return researchChoice(value, options);
   return '';
 }
 
@@ -428,6 +437,13 @@ function Survey({project,command,volume,usage,proMessage}: Props & {volume: {cho
         </div>
         <p className="hint">{t('В презентации для рассылки слайды получат дополнительные пояснения, необходимые для понимания слайдов без участия спикера.')}</p>
         {!value && raw && !['не указано', 'not specified'].includes(raw.toLowerCase()) && <p className="hint survey-previous-answer">{t('Ранее найденный ответ: {0}', raw)}</p>}
+      </div>;
+      if (question.key === researchKey && choice) return <div key={question.key}>
+        <span className="field-label">{question.brief || question.text}</span>
+        <div className="opts" role="group" aria-label={question.brief || question.text}>
+          {choice.options.map(option => <button type="button" key={option} className={'chip' + (value === option ? ' on' : '')} aria-pressed={value === option} onClick={() => change(option)}>{option}</button>)}
+        </div>
+        <p className="hint">{t(RESEARCH_HINTS[Math.max(0, choice.options.indexOf(value))])}</p>
       </div>;
       if (question.key === volumeKey) return <div key={question.key}>
         <span className="field-label">{question.brief || question.text}</span>

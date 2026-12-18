@@ -169,6 +169,7 @@ EN = {
     'пропущено': 'skipped',
     'не указано': 'not specified',
     'Не указано': 'Not specified',
+    'Текст доклада': 'Speech text',
     'Проверьте бриф на презентацию ⬇️': 'Check the presentation brief ⬇️',
     'Если всё верно — выберите, как продолжить: «Сделать презентацию без вопросов» или «Согласовывать ход работы». Чтобы изменить пункт — «Исправить».':
         'If everything is right, choose how to continue: “Make the presentation without questions” or “Review each step”. To change an item, tap “Edit”.',

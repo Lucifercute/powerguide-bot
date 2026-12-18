@@ -39,7 +39,7 @@ class PresentationEngine:
             await db.save_artifact(sid, ASKED_QUESTIONS, json.dumps(missing), model)
             await update_project(db, sid, stage='survey', waiting_for=None)  # the brief is always checked
         elif action == 'plan':
-            await presentation.prepare_plan(db, self.bank, pipeline, sid, progress)
+            await presentation.prepare_plan(db, self.bank, pipeline, sid, progress, self.files_dir)
             from bot.plan import plan_slides
             slides = plan_slides(await db.get_artifact(sid, PLAN.kind))
             ceiling = slide_ceiling(await db.get_answers(sid))
@@ -68,7 +68,7 @@ class PresentationEngine:
                     await pipeline.editable_service.generate(db, sid, self.files_dir, progress)
                 from bot.results import prepare_editable
                 async with costs.stage('files'):
-                    await prepare_editable(db, sid)  # pictures of the slides and the PDF; the HTML stays inside
+                    await prepare_editable(db, sid, pipeline)  # pictures, the PDF and the speech; the HTML stays inside
             elif mode == 'standard':
                 a = await db.get_artifacts(sid)
                 if not all(a.get(k) and Path(a[k]).is_file() for k in ('result_pdf', 'result_pptx')):

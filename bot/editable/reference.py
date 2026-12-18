@@ -25,6 +25,7 @@ from PIL import Image as PILImage
 from pptx import Presentation
 
 from bot.llm import Image, LLMError
+from bot import i18n
 
 log = logging.getLogger(__name__)
 
@@ -376,7 +377,7 @@ def add_slide_numbers(pptx_path: Path, spec: dict, font: str | None = None) -> N
         ppr = etree.SubElement(p, f'{{{a}}}pPr', algn=align)
         p.insert(0, ppr)
         fld = etree.SubElement(p, f'{{{a}}}fld', id='{B6F15528-21DE-4FAA-801E-634DDDAF4B2B}', type='slidenum')
-        rpr = etree.SubElement(fld, f'{{{a}}}rPr', lang='ru-RU', sz=str(int(round(spec.get('size', 12) * 100))))
+        rpr = etree.SubElement(fld, f'{{{a}}}rPr', lang=('en-US' if i18n.deck() == i18n.EN else 'ru-RU'), sz=str(int(round(spec.get('size', 12) * 100))))
         fill = etree.SubElement(rpr, f'{{{a}}}solidFill')
         etree.SubElement(fill, f'{{{a}}}srgbClr', val=(spec.get('color') or '7F7F7F').upper())
         if font:

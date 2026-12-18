@@ -13,8 +13,9 @@ def editable_slide_kind(number: int) -> str:
     return f'editable_slide_{number:02d}'
 
 
-async def prepare_editable(db, sid) -> list[Path]:
+async def prepare_editable(db, sid, pipeline=None) -> list[Path]:
     """The pictures of the slides (taken while the PPTX was checked) and the PDF of them; done once.
+    With the pipeline — also the speech (bot.speech: notes in the PPTX and the Word document).
     Returns the pictures in slide order, or [] when they are not there."""
     from bot.pipeline import PLAN
     from bot.plan import plan_slides
@@ -32,4 +33,7 @@ async def prepare_editable(db, sid) -> list[Path]:
     if await db.get_artifact(sid, EDITABLE_PDF) is None or not pdf.is_file():
         pdf.write_bytes(await asyncio.to_thread(build_pdf, pictures))
         await db.save_artifact(sid, EDITABLE_PDF, str(pdf), 'auto')
+    if pipeline is not None:
+        from bot.speech import prepare_speech
+        await prepare_speech(db, pipeline, sid)
     return pictures

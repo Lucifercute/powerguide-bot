@@ -854,7 +854,7 @@ async def run_pipeline(
     Intermediate results are not shown to the user. They are saved after each step,
     so after a failure the retry continues from the failed step instead of starting over.
     """
-    await presentation.prepare_plan(db, bank, pipeline, session_id, chat_feed.reporter(message))
+    await presentation.prepare_plan(db, bank, pipeline, session_id, chat_feed.reporter(message), files_dir)
     if files_dir is not None and presets is not None and await presentation.is_autopilot(db, session_id):
         preset = await presentation.autopilot_design(db, pipeline, presets, files_dir, session_id)
         if preset is not None:  # without prepared styles the steps are asked as usual; nothing is shown
