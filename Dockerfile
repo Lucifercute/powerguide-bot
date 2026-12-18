@@ -11,9 +11,12 @@ FROM python:3.12-slim
 
 # LibreOffice turns Word/PowerPoint sources into PDF (bot/sources.py); fonts with Cyrillic for it.
 # Chromium renders and checks editable slides before the PPTX export (bot/editable/browser.py).
+# Noto: the scripts a presentation may be written in (bot/i18n.text_language) — Thai, Arabic, Hebrew,
+# Devanagari, Georgian, Armenian (core) and Chinese, Japanese, Korean (cjk); without them Chromium draws boxes.
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
         libreoffice-writer-nogui libreoffice-impress-nogui fonts-dejavu fonts-liberation fonts-crosextra-carlito \
+        fonts-noto-core fonts-noto-cjk \
         chromium \
     && rm -rf /var/lib/apt/lists/*
 
