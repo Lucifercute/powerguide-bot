@@ -12,9 +12,9 @@ test('an English browser goes through the presentation in English and can switch
   const errors: string[] = [];
   page.on('pageerror', error => errors.push(error.message));
   await page.goto('/');
-  await expect(page.getByText('You need an invite code to use the service.')).toBeVisible();
+  await expect(page.getByText('You need an invite code to use PresentAItion.')).toBeVisible();
   await expect(page.getByText('Send your materials, outline the task')).toBeVisible();
-  await expect(page).toHaveTitle('PowerGuide — presentations');
+  await expect(page).toHaveTitle('PresentAItion — PowerGuide');
   await shot(page, '1-sign-in');
   await page.getByRole('button', { name: /Open the local version/ }).click();
   await expect(page.getByRole('heading', { name: 'My presentations' })).toBeVisible();

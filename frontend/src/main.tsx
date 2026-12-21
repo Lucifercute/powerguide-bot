@@ -173,9 +173,11 @@ function App() {
     setConfig(await api<Config>('/config'));
     if (me) { await refreshList(); if (currentId.current) setProject(await api<Project>(`/projects/${currentId.current}`)); }
   });
+  // The service name (21.12.2026): «ПрезентацИИя» in Russian, «PresentAItion» in English — AI / ИИ in colour.
+  const brandName = lang === 'en' ? <>Present<span className="ii">AI</span>tion</> : <>Презентац<span className="ii">ИИ</span>я</>;
   return <div className="app-shell">
     <aside className="sidebar">
-      <button className="brand" onClick={home}><img className="brand-logo" src={brandIcon} alt=""/><span className="brand-text"><b>Презентац<span className="ii">ИИ</span>я</b><small className="brand-by">{t('технология PowerGuide')}</small><small className="brand-tag">{t('презентации с ИИ')}</small></span></button>
+      <button className="brand" onClick={home}><img className="brand-logo" src={brandIcon} alt=""/><span className="brand-text"><b>{brandName}</b><small className="brand-by">{t('технология PowerGuide')}</small><small className="brand-tag">{t('презентации с ИИ')}</small></span></button>
       <div className="side-content">
         <h2>{t('От замысла')}<br/>{t('к убедительным')}<br/>{t('слайдам.')}</h2><p>{t('Соберите материалы,')}<br/>{t('согласуйте план —')}<br/>{t('остальное сделает ИИ.')}</p>
         <div className="side-deck" aria-hidden="true"><div className="deck-back"/><div className="deck-front"><span>POWERGUIDE</span><strong>{t('Идеи, которые')}<br/>{t('видно.')}</strong><div className="deck-circle"/><div className="deck-lines"/></div></div>
@@ -183,7 +185,7 @@ function App() {
       <div className="pilot"><span className="dot"/> {t('Закрытый пилот')} <span className="version">v0.1</span></div>
     </aside>
     <main>
-      <header className="topbar"><div><span className="mobile-brand"><img className="brand-logo logo-light" src={brandIconLight} alt=""/><img className="brand-logo logo-dark" src={brandIcon} alt=""/><span><b>Презентац<span className="ii">ИИ</span>я</b><small>{t('технология PowerGuide')}</small></span></span><span className="desktop-breadcrumb">{project ? <>{t('Мои презентации')} <span>/</span> {t('Презентация {0}', project.number)}</> : t('Мои презентации')}</span></div>
+      <header className="topbar"><div><span className="mobile-brand"><img className="brand-logo logo-light" src={brandIconLight} alt=""/><img className="brand-logo logo-dark" src={brandIcon} alt=""/><span><b>{brandName}</b><small>{t('технология PowerGuide')}</small></span></span><span className="desktop-breadcrumb">{project ? <>{t('Мои презентации')} <span>/</span> {t('Презентация {0}', project.number)}</> : t('Мои презентации')}</span></div>
         <div className="topbar-tools"><LanguageSwitch value={lang} choose={chooseLanguage}/>
         {me && <div className="account"><span className="avatar">{me.is_dev ? (lang === 'en' ? 'L' : 'Л') : me.is_guest ? (lang === 'en' ? 'T' : 'Т') : (lang === 'en' ? 'P' : 'П')}</span><span>{me.is_dev ? t('Локальный просмотр') : me.is_guest ? me.name || t('Тестовый аккаунт') : me.generations_limit != null ? t('Презентации') : t('Участник пилота')}{me.generations_limit != null && <small>{t('Осталось {0} из {1}', me.generations_left ?? 0, me.generations_limit)}</small>}</span></div>}</div>
       </header>

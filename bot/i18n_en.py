@@ -28,7 +28,7 @@ EN = {
     'Бесплатные генерации закончились. Чтобы сделать ещё презентации, напишите нам: https://t.me/PowerGuide_ru':
         'Your free presentations have run out. To make more, write to us: https://t.me/PowerGuide_ru',
     'Войдите по инвайт-коду': 'Sign in with your invite code',
-    'Для доступа к ПрезентацИИ нужен инвайт-код.': 'You need an invite code to use the service.',
+    'Для доступа к ПрезентацИИ нужен инвайт-код.': 'You need an invite code to use PresentAItion.',
     'Некорректные данные входа': 'Invalid sign-in data',
     'Подпись Telegram не прошла проверку': 'The Telegram signature did not pass the check',
     'Вход устарел. Откройте приложение заново из Telegram': 'The sign-in has expired. Open the app from Telegram again',

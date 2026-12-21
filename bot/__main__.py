@@ -66,11 +66,15 @@ async def main() -> None:
                 ])
 
     from bot.web.code_commands import code_admin_ids, COMMANDS, ABOUT, ABOUT_SHORT, NO_CODE
-    from bot.i18n_bot import set_descriptions, set_menus
+    from bot.i18n_bot import set_descriptions, set_menus, set_names
     try:  # «Что умеет этот бот?» before /start and the profile line: the same text as with the codes
         await set_descriptions(bot, f'{ABOUT}\n\n{NO_CODE}', ABOUT_SHORT)
     except Exception as error:
         logging.getLogger(__name__).warning('Bot description not set: %s', error)
+    try:
+        await set_names(bot)
+    except Exception as error:
+        logging.getLogger(__name__).warning('Bot name not set: %s', error)
     try:  # /language for everyone; the code commands in the menu of the admins' chats only
         await set_menus(bot, COMMANDS, code_admin_ids())
     except Exception as error:  # a chat the bot has not met yet: no menu, the commands still work

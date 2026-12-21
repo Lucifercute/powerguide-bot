@@ -114,6 +114,18 @@ async def set_descriptions(bot, description: str, short: str) -> None:
         await bot.set_my_short_description(i18n.tr(short, lang), language_code=code)
 
 
+NAMES = {i18n.RU: 'ПрезентацИИя — PowerGuide', i18n.EN: 'PresentAItion — PowerGuide'}
+
+
+async def set_names(bot) -> None:
+    """The bot's name in the chat list and header (21.12.2026): Russian for ru, uk, be, kk; English for the rest.
+    Telegram limits setMyName hard, so only a name that differs is sent."""
+    for code in (*sorted(i18n.RUSSIAN_SPEAKING), None):  # the Russian ones first: until then they fall back to the default
+        name = NAMES[i18n.RU if code else i18n.EN]
+        if (await bot.get_my_name(language_code=code)).name != name:
+            await bot.set_my_name(name, language_code=code)
+
+
 async def set_menus(bot, admin_commands=(), admins=()) -> None:
     """The command menu: /language for everyone, in the two languages; the admins' chats — with their commands."""
     from aiogram.types import BotCommand, BotCommandScopeChat, BotCommandScopeDefault

@@ -9,7 +9,7 @@ let current: Lang = 'ru';
 export const lang = () => current;
 export const setLang = (value: Lang) => {
   current = value; document.documentElement.lang = value;
-  document.title = value === 'en' ? 'PowerGuide — presentations' : 'PowerGuide — презентации';
+  document.title = value === 'en' ? 'PresentAItion — PowerGuide' : 'PowerGuide — презентации';
 };
 export const detect = (code?: string | null): Lang => RUSSIAN.includes((code || '').toLowerCase().split(/[-_]/)[0]) ? 'ru' : 'en';
 // Before sign-in: the choice made on this device, else Telegram's language, else the browser's.
@@ -40,7 +40,7 @@ const EN: Record<string, string> = {
   'Закрыть сообщение': 'Close the message',
   'Открываем PowerGuide…': 'Opening PowerGuide…',
   'ВАША ПРЕЗЕНТАЦИЯ': 'YOUR PRESENTATION', 'Начните с идеи.': 'Start with an idea.',
-  'Добро пожаловать': 'Welcome', 'Для доступа к ПрезентацИИ нужен инвайт-код.': 'You need an invite code to use the service.',
+  'Добро пожаловать': 'Welcome', 'Для доступа к ПрезентацИИ нужен инвайт-код.': 'You need an invite code to use PresentAItion.',
   'Нет кода?': 'No code?', 'Запросить': 'Request one', 'Открыть локальную версию': 'Open the local version',
   'ИДЕЯ → ПЛАН → СЛАЙДЫ': 'IDEA → PLAN → SLIDES', '＋ Новая презентация': '＋ New presentation',
   'ПРОДОЛЖИТЬ РАБОТУ': 'CONTINUE', 'Открыть →': 'Open →', 'Все презентации': 'All presentations',
