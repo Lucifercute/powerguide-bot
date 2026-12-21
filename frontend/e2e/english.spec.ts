@@ -32,7 +32,7 @@ test('an English browser goes through the presentation in English and can switch
   await page.getByLabel('Other language').selectOption('es');
   await expect(page.getByText('The brief stays as it is')).toBeVisible();
   await shot(page, '3-brief');
-  await page.getByRole('button', { name: 'Review each step' }).click();
+  await page.getByRole('button', { name: 'Review each step →' }).click();
   await expect(page.getByRole('heading', { name: 'First, the right story' })).toBeVisible({ timeout: 15000 });
   await expect(page.getByRole('combobox', { name: 'Type of slide 1' }).locator('option:checked')).toHaveText('text');
   await shot(page, '4-plan');

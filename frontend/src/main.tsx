@@ -442,6 +442,17 @@ function normalizeSurveyChoice(key: string, answer: string, options: string[]): 
   return '';
 }
 
+// «Без вопросов»: when the presentation will be ready, by the server's estimate (plan + slides + the queue).
+function minutesWord(n: number) {
+  if (language() === 'en') return n === 1 ? 'minute' : 'minutes';
+  const d = n % 10, h = n % 100;
+  return d === 1 && h !== 11 ? 'минуту' : d >= 2 && d <= 4 && (h < 12 || h > 14) ? 'минуты' : 'минут';
+}
+function readyIn(minutes?: [number, number] | null) {
+  if (!minutes) return t('Всё сделает сервис сам');
+  const lo = Math.max(1, minutes[0]), hi = Math.max(lo + 1, minutes[1]);
+  return t('Всё сделает сервис сам, презентация будет готова через {0}', `${lo}–${hi} ${minutesWord(hi)}`);
+}
 function Survey({project,command,volume,usage,proMessage}: Props & {volume: {choices: string[]; pro: string}; usage: string[]; proMessage: string}) {
   const choices = surveyChoices();
   const [pro, setPro] = useState(false);
@@ -453,7 +464,7 @@ function Survey({project,command,volume,usage,proMessage}: Props & {volume: {cho
   const detected = project.deck?.detected || language();
   const [deck, setDeck] = useState(project.deck?.chosen || detected);
   const confirm = (autopilot: boolean) => void command('confirm_survey', {answers, autopilot, deck});
-  return <section className="card form-card">
+  return <><section className="card form-card">
     <span className="eyebrow">{t('ШАГ 2 / БРИФ')}</span><h2>{t('Проверьте бриф на презентацию')}</h2>
     <p>{t('Дополните или исправьте его. Если нет идей — поля можно оставить пустыми. Укажите только число слайдов в презентации.')}</p>
     <DeckLanguage detected={detected} value={deck} onChange={setDeck}/>
@@ -498,8 +509,8 @@ function Survey({project,command,volume,usage,proMessage}: Props & {volume: {cho
         {choice && !value && raw && !['не указано', 'not specified'].includes(raw.toLowerCase()) && <p className="hint survey-previous-answer">{t('Ранее найденный ответ: {0}', raw)}</p>}
       </div>;
     })}</div>
-    <div className="form-actions"><button className="secondary" disabled={!answers[volumeKey]} title={answers[volumeKey] ? undefined : t('Выберите объём')} onClick={() => confirm(false)}>{t('Согласовывать ход работы')}</button><button className="primary" disabled={!answers[volumeKey]} title={answers[volumeKey] ? undefined : t('Выберите объём')} onClick={() => confirm(true)}>{t('Сделать презентацию без вопросов →')}</button></div>
-  </section>;
+  </section>
+  <div className="next-step"><h3>{t('Как продолжим?')}</h3><div className="form-actions equal"><div className="choice"><button className="primary" disabled={!answers[volumeKey]} title={answers[volumeKey] ? undefined : t('Выберите объём')} onClick={() => confirm(true)}>{t('Сделать презентацию без вопросов →')}</button><p className="hint">{readyIn(project.autopilot_minutes)}</p></div><div className="choice"><button className="primary" disabled={!answers[volumeKey]} title={answers[volumeKey] ? undefined : t('Выберите объём')} onClick={() => confirm(false)}>{t('Согласовывать ход работы →')}</button><p className="hint">{t('Возможность изменить план презентации и стиль слайдов')}</p></div></div></div></>;
 }
 type SlideDraft = { title: string; type: string; content: string };
 const sameSlide = (draft: SlideDraft, slide: Project['slides'][number]) =>

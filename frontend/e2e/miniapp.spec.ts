@@ -67,11 +67,13 @@ test('complete creation through real API and worker with TEST model responses', 
   await page.getByRole('button', { name: /Продолжить →/ }).click();
   await expect(page.getByRole('heading', { name: 'Проверьте бриф на презентацию' })).toBeVisible({ timeout: 15000 });
   await expect(page.getByRole('heading', { name: 'ТЕСТ: название презентации' })).toBeVisible();  // made by the TEST model
-  const agree = page.getByRole('button', { name: 'Согласовывать ход работы' });
+  const agree = page.getByRole('button', { name: 'Согласовывать ход работы →' });
   await expect(agree).toBeDisabled();
   await page.getByRole('button', { name: 'Только выступление' }).click();
   await page.getByLabel('Зрителей').selectOption('не знаю');
   await page.getByRole('button', { name: '3–4 слайда' }).click();
+  await expect(page.getByRole('heading', { name: 'Как продолжим?' })).toBeVisible();
+  await page.screenshot({ path: '../snapshots/miniapp-ui/survey-390.png', fullPage: true });
   await page.getByLabel('Что нужно сделать?').selectOption('Разработать презентацию с нуля');
   await expect(page.getByRole('group', { name: 'Язык презентации' }).getByRole('button', { name: 'Русский' })).toHaveAttribute('aria-pressed', 'true');
   await expect(page.getByRole('button', { name: 'Тексты и изображения' })).toHaveAttribute('aria-pressed', 'true');
@@ -149,7 +151,7 @@ test('slide form keeps the field names fixed, offers known types and unlocks the
   await page.getByRole('button', { name: /Продолжить →/ }).click();
   await expect(page.getByRole('heading', { name: 'Проверьте бриф на презентацию' })).toBeVisible({ timeout: 15000 });
   await page.getByRole('button', { name: '3–4 слайда' }).click();
-  await page.getByRole('button', { name: 'Согласовывать ход работы' }).click();
+  await page.getByRole('button', { name: 'Согласовывать ход работы →' }).click();
   const title1 = page.getByRole('textbox', { name: 'Заголовок слайда 1', exact: true });
   const type1 = page.getByRole('combobox', { name: 'Тип слайда 1', exact: true });
   const content1 = page.getByRole('textbox', { name: 'Содержание слайда 1', exact: true });

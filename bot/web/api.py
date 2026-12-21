@@ -8,7 +8,7 @@ import secrets
 import shutil
 import time
 from collections import defaultdict, deque
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 from typing import Annotated, Literal
 
@@ -397,6 +397,15 @@ def create_app(settings: WebSettings | None = None):
             job_view.update(chat_feed.job_estimate(job['action'], job.get('started_at') or job['created_at'],
                                                    await chat_feed.estimate(db, sid, job['action']), queue))
 
+        autopilot_minutes = None
+        if stage == 'survey':  # «Сделать презентацию без вопросов»: plan + slides, and the queue if it is full
+            from bot import chat_feed
+            lo, hi = map(sum, zip(await chat_feed._usual(db, 'plan'), await chat_feed._usual(db, 'generate')))
+            with suppress(Exception):
+                if queue := await chat_feed.queue_wait(db, settings.concurrency):
+                    lo, hi = lo + queue[1], hi + queue[2]
+            autopilot_minutes = [lo, hi]
+
         def slide_image(n):
             if user_image_kind(n) not in a:
                 return {'image': None, 'caption': '', 'source': None, 'fit': None, 'reason': None, 'picture': None,
@@ -419,7 +428,7 @@ def create_app(settings: WebSettings | None = None):
             'pictures': pictures, 'pictures_hidden': hidden_pictures(a),
             'slides': [{'number': n, 'text': text, **vars(slide_fields(text)), 'missing': missing.get(n, []),
                         **slide_image(n)} for n, text in slides.items()],
-            'notes': general, 'job': job_view,
+            'notes': general, 'job': job_view, 'autopilot_minutes': autopilot_minutes,
             'busy': busy, 'actions': actions,
             # Only the background is agreed on: no sample slide, no fonts.
             'backgrounds': [{'choice': choice, 'url': root+f'/assets/{kind}'}

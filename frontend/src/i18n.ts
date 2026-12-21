@@ -125,7 +125,7 @@ const EN: Record<string, string> = {
   'Ранее найденный ответ: {0}': 'Answer found earlier: {0}',
   'Для выступления — примерно 1–2 минуты на слайд.': 'For a talk, about 1–2 minutes per slide.',
   'Не выбрано': 'Not chosen', 'Выберите объём': 'Choose the length',
-  'Согласовывать ход работы': 'Review each step', 'Сделать презентацию без вопросов →': 'Make the presentation without questions →',
+  'Согласовывать ход работы →': 'Review each step →', 'Как продолжим?': 'How shall we continue?', 'Всё сделает сервис сам, презентация будет готова через {0}': 'The service does everything itself; the presentation will be ready in {0}', 'Всё сделает сервис сам': 'The service does everything itself', 'Возможность изменить план презентации и стиль слайдов': 'You can change the presentation plan and the slide style', 'Сделать презентацию без вопросов →': 'Make the presentation without questions →',
   'Только выступление': 'A talk only', 'Рассылка': 'A mailing', 'И выступление, и рассылка': 'Both a talk and a mailing',
   '3–4 слайда': '3–4 slides', '5–6 слайдов': '5–6 slides', '7–10 слайдов': '7–10 slides',
   '6+ слайдов в Pro-версии': '6+ slides in the Pro version', '10+ слайдов в Pro-версии': '10+ slides in the Pro version',

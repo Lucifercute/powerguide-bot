@@ -3,6 +3,7 @@ export type Summary = { id: number; number: number; title: string; status: strin
 export type Project = Summary & {
   revision: number; stage: string; description: string;
   deck?: { detected: string; chosen?: string | null };
+  autopilot_minutes?: [number, number] | null;
   answers: Record<string, string>; max_slides?: number; questions: { key: string; text: string; brief?: string }[];
   sources: { position: number; name: string; comment: string }[]; sources_confirmed: boolean; notes: string[];
   pictures: Picture[]; pictures_hidden: {dropped: number; over: number; unread: number};
