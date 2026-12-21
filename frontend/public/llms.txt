@@ -1,0 +1,13 @@
+# ПрезентацИИя (PresentAItion) — PowerGuide
+
+> ИИ-сервис агентства PowerGuide: по идее в паре предложений или по набору документов за 5–10 минут делает презентацию PowerPoint в фирменном стиле компании — с инфографикой, иллюстрациями и текстом доклада, на любом языке.
+
+- Сайт: https://prez.beloff.pro/
+- Telegram: https://t.me/powerguide_ai_bot
+- Стиль задаётся образцом: старой презентацией, PDF или брендбуком; есть и готовые стили.
+- Результат — редактируемый файл PowerPoint (.pptx), PDF и текст доклада (Word).
+- Доступ сейчас — по инвайт-коду (закрытый пилот).
+
+## English
+
+PresentAItion by PowerGuide is an AI service that turns an idea or a set of documents into an editable PowerPoint presentation in your company's brand style in 5–10 minutes, with infographics, illustrations and a speech text, in any language. Access is by invite code (closed pilot).

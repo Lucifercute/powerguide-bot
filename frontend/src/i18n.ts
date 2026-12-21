@@ -9,7 +9,7 @@ let current: Lang = 'ru';
 export const lang = () => current;
 export const setLang = (value: Lang) => {
   current = value; document.documentElement.lang = value;
-  document.title = value === 'en' ? 'PresentAItion — PowerGuide' : 'PowerGuide — презентации';
+  document.title = value === 'en' ? 'PresentAItion — PowerGuide' : 'ПрезентацИИя — презентации с ИИ в вашем фирменном стиле';
 };
 export const detect = (code?: string | null): Lang => RUSSIAN.includes((code || '').toLowerCase().split(/[-_]/)[0]) ? 'ru' : 'en';
 // Before sign-in: the choice made on this device, else Telegram's language, else the browser's.
