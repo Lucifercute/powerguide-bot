@@ -45,7 +45,7 @@ test('an English browser goes through the presentation in English and can switch
   await expect(page.getByRole('heading', { name: 'My presentations' })).toBeVisible();
   await page.getByRole('button', { name: /CONTINUE/ }).click();
   await page.getByRole('button', { name: /The plan is good/ }).click();
-  await expect(page.getByRole('heading', { name: 'Choose the design' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Choose the design', exact: true })).toBeVisible();
   await shot(page, '5-design');
   await page.getByRole('button', { name: /Choose the design automatically/ }).click();
   await expect(page.getByRole('heading', { name: 'The design of your slides' })).toBeVisible({ timeout: 15000 });

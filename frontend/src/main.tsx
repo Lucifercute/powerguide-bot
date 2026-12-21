@@ -229,8 +229,9 @@ function App() {
                   <div className="preset-grid">{presets.map(p => <button key={p.number} className="preset" onClick={() => void command('select_style',{preset:p.number})}><img src={p.preview} alt={t('Пример оформления стиля {0}', p.number)}/><span>{t('Стиль {0} →', p.number)}</span></button>)}</div>
                   {!project.standard_only && <><label className="upload-box">{t('＋ Загрузить референс')} <small>{t('Картинка (JPG, PNG, WebP) до 10 МБ или файл PDF / PowerPoint (.pptx) до 20 МБ')}</small><input type="file" accept="image/jpeg,image/png,image/webp,application/pdf,.pdf,.pptx,application/vnd.openxmlformats-officedocument.presentationml.presentation" onChange={e => { void upload('reference',e.currentTarget.files); e.currentTarget.value=''; }}/></label>
                   {project.reference && (project.reference_kind === 'image' ? <img className="reference" src={project.reference} alt={t('Ваш референс')}/> : <p className="hint">{t('Ваш референс: {0}', project.reference_name || t('файл'))}</p>)}
-                  <div className="form-actions"><button className="primary" onClick={() => void command('select_style')}>{project.reference ? t('Создать фон по референсу') : t('Подобрать дизайн автоматически')} →</button></div></>}
+                  </>}
                 </section>}
+                {project.stage === 'style' && !project.standard_only && <div className="next-step"><h3>{project.reference ? t('Нарисуем фон по вашему референсу') : t('Нет референса — подберём оформление сами')}</h3><div className="form-actions equal"><div className="choice"><button className="primary" onClick={() => void command('select_style')}>{project.reference ? t('Создать фон по референсу') : t('Подобрать дизайн автоматически')} →</button></div></div></div>}
                 {project.stage === 'background' && <Background project={project} command={command} proMessage={config?.pro_message ?? PRO_MESSAGE}/>}
                 {project.stage === 'mode' && <section className="card form-card"><div className="form-actions"><button className="primary" onClick={() => void command('generate',{mode: config?.modes.includes('editable') ? 'editable' : 'standard'})}>{t('Создать презентацию →')}</button></div></section>}
                 {project.stage === 'complete' && <section className="card form-card"><h2>{t('Ваша презентация готова')}</h2><p>{t('Скачайте результат, слайды показаны ниже.')}</p><Downloads project={project}/><SupportProject support={config?.support}/>
@@ -443,15 +444,10 @@ function normalizeSurveyChoice(key: string, answer: string, options: string[]): 
 }
 
 // «Без вопросов»: when the presentation will be ready, by the server's estimate (plan + slides + the queue).
-function minutesWord(n: number) {
-  if (language() === 'en') return n === 1 ? 'minute' : 'minutes';
-  const d = n % 10, h = n % 100;
-  return d === 1 && h !== 11 ? 'минуту' : d >= 2 && d <= 4 && (h < 12 || h > 14) ? 'минуты' : 'минут';
-}
 function readyIn(minutes?: [number, number] | null) {
-  if (!minutes) return t('Всё сделает сервис сам');
+  if (!minutes) return t('Сервис всё сделает сам');
   const lo = Math.max(1, minutes[0]), hi = Math.max(lo + 1, minutes[1]);
-  return t('Всё сделает сервис сам, презентация будет готова через {0}', `${lo}–${hi} ${minutesWord(hi)}`);
+  return t('Сервис всё сделает сам, презентация будет готова через {0}–{1} мин', lo, hi);
 }
 function Survey({project,command,volume,usage,proMessage}: Props & {volume: {choices: string[]; pro: string}; usage: string[]; proMessage: string}) {
   const choices = surveyChoices();
@@ -603,8 +599,9 @@ function Plan({project,command,upload,slideTypes,limits,proMessage}: Props & Upl
         {s.type !== TITLE && <div className="slide-delete"><button type="button" className="text-button danger" disabled={dirty} title={dirty ? t('Сначала сохраните изменения слайдов') : undefined} onClick={() => setDialog({kind: 'delete', number: s.number})}>{t('Удалить слайд')}</button></div>}
       </div></article>;
     })}
-    <div className="card form-card"><div className="form-actions">{dirty&&<span className="hint" role="status">{t('Несохранённые слайды: {0}. Нажмите «Сохранить слайд» под каждой изменённой карточкой.', dirtyNumbers.join(', '))}</span>}<button className="primary" disabled={dirty||!project.slides.length||project.slides.some(s=>!s.type)} onClick={()=>void command('accept_plan')}>{t('План подходит, перейти к дизайну →')}</button></div>
+    <div className="next-step"><div className="next-step-text"><h3>{t('Дальше выберем оформление слайдов')}</h3>{dirty&&<p className="hint" role="status">{t('Несохранённые слайды: {0}. Нажмите «Сохранить слайд» под каждой изменённой карточкой.', dirtyNumbers.join(', '))}</p>}
       {project.slides.some(s=>!s.type) && <p className="hint">{t('Выберите тип для слайдов: {0}.', project.slides.filter(s=>!s.type).map(s=>s.number).join(', '))}</p>}</div>
+      <div className="form-actions equal"><div className="choice"><button className="primary" disabled={dirty||!project.slides.length||project.slides.some(s=>!s.type)} onClick={()=>void command('accept_plan')}>{t('План подходит, перейти к дизайну →')}</button></div></div></div>
     {dialog && <PlanModal key={dialog.kind + dialog.number} project={project} command={command} dialog={dialog} limits={limits} proMessage={proMessage} close={() => setDialog(null)}/>}
   </section>;
 }
@@ -761,11 +758,12 @@ function Background({project,command,proMessage}: Props & {proMessage: string}) 
   const [comment,setComment] = useState('');
   const [pro,setPro] = useState(false);
   const changed = project.backgrounds.length > 1;
-  return <section className="card form-card"><span className="eyebrow">{t('ШАГ 4 / СОГЛАСОВАНИЕ ФОНА')}</span><h2>{t('Оформление ваших слайдов')}</h2><p>{t('Фон для ваших слайдов. Контент будет добавлен на следующем этапе.')}</p><div className="background-grid">{project.backgrounds.map(bg=><div key={bg.choice}><img src={bg.url} alt={t('Вариант фона {0}', bg.choice)}/><button className="primary" onClick={()=>void command('accept_background',{choice:bg.choice})}>{project.backgrounds.length>1 ? t('Принять вариант {0} →', bg.choice) : t('Принять фон →')}</button></div>)}</div>
-    {project.can_change_background&&!changed&&<details><summary>{t('Доработать по комментарию')}</summary><p>{t('Можно подготовить один дополнительный вариант.')}</p><label>{t('Что изменить?')}<textarea rows={3} maxLength={20000} value={comment} onChange={e=>setComment(e.target.value)} placeholder={t('Опишите: что понравилось, а что нужно доработать')}/></label><div className="form-actions"><button className="secondary" disabled={!comment.trim()} onClick={()=>void command('change_background',{change:'edit',text:comment})}>{t('Доработать по комментарию')}</button></div></details>}
-    <div className="form-actions">{changed&&<button className="secondary" onClick={()=>setPro(true)}>{t('Нарисовать заново')}</button>}<button className="secondary" onClick={()=>void command('standard_background')}>{t('Выбрать типовое оформление')}</button></div>
+  return <><section className="card form-card"><span className="eyebrow">{t('ШАГ 4 / СОГЛАСОВАНИЕ ФОНА')}</span><h2>{t('Оформление ваших слайдов')}</h2><p>{t('Фон для ваших слайдов. Контент будет добавлен на следующем этапе.')}</p><div className="background-grid">{project.backgrounds.map(bg=><div key={bg.choice}><img src={bg.url} alt={t('Вариант фона {0}', bg.choice)}/>{changed&&<button className="primary" onClick={()=>void command('accept_background',{choice:bg.choice})}>{t('Принять вариант {0} →', bg.choice)}</button>}</div>)}</div>
+    <div className="background-row">{project.can_change_background&&!changed&&<details><summary>{t('Доработать по комментарию')}</summary><p>{t('Можно подготовить один дополнительный вариант.')}</p><label>{t('Что изменить?')}<textarea rows={3} maxLength={20000} value={comment} onChange={e=>setComment(e.target.value)} placeholder={t('Опишите: что понравилось, а что нужно доработать')}/></label><div className="form-actions"><button className="secondary" disabled={!comment.trim()} onClick={()=>void command('change_background',{change:'edit',text:comment})}>{t('Доработать по комментарию')}</button></div></details>}
+    <div className="form-actions">{changed&&<button className="secondary" onClick={()=>setPro(true)}>{t('Нарисовать заново')}</button>}<div className="std-choice"><button className="secondary" onClick={()=>void command('standard_background')}>{t('Выбрать типовое оформление')}</button><p className="hint">{t('Вернуться к готовым стилям вместо этого фона')}</p></div></div></div>
     {pro&&<div className="note"><ProNote message={proMessage}/></div>}
-  </section>;
+  </section>
+  {!changed&&project.backgrounds[0]&&<div className="next-step"><h3>{t('Дальше сервис сделает слайды по плану на этом фоне')}</h3><div className="form-actions equal"><div className="choice"><button className="primary" onClick={()=>void command('accept_background',{choice:project.backgrounds[0].choice})}>{t('Принять фон →')}</button></div></div></div>}</>;
 }
 
 createRoot(document.getElementById('root')!).render(<React.StrictMode><App/></React.StrictMode>);
