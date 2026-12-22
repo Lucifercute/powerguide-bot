@@ -101,6 +101,7 @@ from bot.user_images import MAX_CAPTION_CHARS, UserImage
 from bot.runtime import _running, load_user_images, save_image, load_image, session_ratio
 from bot.generation_modes import continue_generation, router as generation_modes_router
 from bot.jobs import session_locks
+from bot.telegram_safe import ack, set_buttons
 
 log = logging.getLogger(__name__)
 router = Router()
@@ -1293,14 +1294,6 @@ async def session_at_background(callback: CallbackQuery, db: Database, stages: s
     return None
 
 
-async def ack(callback: CallbackQuery) -> None:
-    """Confirm a button press (stops the spinner on the button). Telegram accepts it only
-    within a short time; a press delivered late (the bot was asleep, offline or restarting)
-    must still be handled, so a refused confirmation is ignored."""
-    with suppress(TelegramBadRequest):
-        await callback.answer()
-
-
 @router.message(CommandStart())
 async def cmd_start(message: Message) -> None:
     await message.answer(
@@ -1378,7 +1371,7 @@ async def on_survey_confirm(
     session_id = await session_with_summary(callback, db)
     if session_id is None:
         return
-    await callback.message.edit_reply_markup(reply_markup=None)
+    await set_buttons(callback.message)
     if callback.data == SURVEY_AUTOPILOT:
         await db.save_artifact(session_id, AUTOPILOT, "", model="user")
     await db.save_artifact(session_id, SURVEY_CONFIRMED, "", model="user")
@@ -1394,15 +1387,18 @@ async def on_survey_edit(callback: CallbackQuery, db: Database, bank: QuestionBa
     session_id = await session_with_summary(callback, db)
     if session_id is None:
         return
-    await callback.message.edit_reply_markup(reply_markup=edit_question_keyboard(bank.load().questions))
+    if not await set_buttons(callback.message, edit_question_keyboard(bank.load().questions)):
+        await show_summary(callback.message, db, bank, session_id)  # the old brief is out of reach: a new one
 
 
 @router.callback_query(F.data == SURVEY_SHOW)
-async def on_survey_show(callback: CallbackQuery, db: Database) -> None:
+async def on_survey_show(callback: CallbackQuery, db: Database, bank: QuestionBank) -> None:
     await ack(callback)
-    if await session_with_summary(callback, db) is None:
+    session_id = await session_with_summary(callback, db)
+    if session_id is None:
         return
-    await callback.message.edit_reply_markup(reply_markup=summary_keyboard)
+    if not await set_buttons(callback.message, summary_keyboard):
+        await show_summary(callback.message, db, bank, session_id)
 
 
 @router.callback_query(F.data.startswith(DECK_PREFIX))
@@ -1415,7 +1411,8 @@ async def on_deck(callback: CallbackQuery, db: Database, bank: QuestionBank) -> 
     value = callback.data.removeprefix(DECK_PREFIX)
     deck, detected = await deck_languages(db, session_id)
     if value in ("menu", "more"):
-        await callback.message.edit_reply_markup(reply_markup=deck_keyboard(deck, detected, value == "more"))
+        if not await set_buttons(callback.message, deck_keyboard(deck, detected, value == "more")):
+            await show_summary(callback.message, db, bank, session_id)
         return
     if value not in i18n.NAMES and value != i18n.AUTO:
         return
@@ -1434,7 +1431,7 @@ async def on_sources_done(callback: CallbackQuery, db: Database, bank: QuestionB
         if session_id is None or await db.get_waiting_for(session_id) != WAIT_SOURCES:
             await callback.message.answer("Это сообщение уже неактуально.", reply_markup=start_keyboard)
             return
-        await callback.message.edit_reply_markup(reply_markup=None)
+        await set_buttons(callback.message)
         await db.save_artifact(session_id, SOURCES_DONE, "", model="user")
         await db.set_waiting_for(session_id, None)
     await chat_feed.sweep(callback.message)
@@ -1473,8 +1470,7 @@ async def on_to_miniapp(callback: CallbackQuery, db: Database) -> None:
         return
     async with db.transaction():
         await update_project(db, session_id, origin="miniapp", stage=stage, waiting_for=waiting)
-    with suppress(TelegramBadRequest):
-        await callback.message.edit_reply_markup(reply_markup=None)
+    await set_buttons(callback.message)
     await callback.message.answer("Презентация перенесена в приложение — продолжайте там.",
                                   reply_markup=InlineKeyboardMarkup(inline_keyboard=[[button]]))
 
@@ -1494,7 +1490,7 @@ async def on_pictures_choice(callback: CallbackQuery, db: Database, bank: Questi
     session_id = await session_choosing_pictures(callback, db)
     if session_id is None:
         return
-    await callback.message.edit_reply_markup(reply_markup=None)
+    await set_buttons(callback.message)
     await choose_pictures(callback.message, db, bank, pipeline, session_id,
                           None if callback.data == PICTURES_ALL else [])
 
@@ -1518,7 +1514,7 @@ async def on_skip_question(callback: CallbackQuery, db: Database, bank: Question
     if current is None or current[1].key != key:  # an old question's button
         await callback.message.answer("Этот вопрос уже неактуален.")
         return
-    await callback.message.edit_reply_markup(reply_markup=None)
+    await set_buttons(callback.message)
     await db.save_answer(session_id, key, current[1].text, SKIPPED_ANSWER)
     await show_answer(callback.message, db, bank, session_id, current, SKIPPED_ANSWER)
     await ask_next_question(callback.message, db, bank, session_id)
@@ -1536,7 +1532,7 @@ async def on_usage(callback: CallbackQuery, db: Database, bank: QuestionBank) ->
     value = callback.data.removeprefix(USAGE_PREFIX)
     if value not in ("0", "1", "2"):
         return
-    await callback.message.edit_reply_markup(reply_markup=None)
+    await set_buttons(callback.message)
     choice = USAGE_CHOICES[int(value)]
     await db.save_answer(session_id, USAGE_KEY, current[1].text, choice)
     await show_answer(callback.message, db, bank, session_id, current, choice)
@@ -1564,7 +1560,7 @@ async def on_volume(callback: CallbackQuery, db: Database, bank: QuestionBank) -
         return
     if value not in {str(i) for i in range(len(choices))}:
         return
-    await callback.message.edit_reply_markup(reply_markup=None)
+    await set_buttons(callback.message)
     choice = choices[int(value)]
     await db.save_answer(session_id, VOLUME_KEY, current[1].text, choice)
     await show_answer(callback.message, db, bank, session_id, current, choice)
@@ -1584,7 +1580,7 @@ async def on_edit_question(callback: CallbackQuery, db: Database, bank: Question
     if key not in {q.key for q in bank.load().questions}:  # questions.yaml was edited and the question is gone
         await callback.message.answer("Такого вопроса больше нет.")
         return
-    await callback.message.edit_reply_markup(reply_markup=None)
+    await set_buttons(callback.message)
     asked = json.loads((await db.get_artifacts(session_id)).get(ASKED_QUESTIONS) or "[]")
     if key not in asked:  # a point the analysis found: it is asked now like the others
         await db.save_artifact(session_id, ASKED_QUESTIONS, json.dumps(asked + [key], ensure_ascii=False), "user")
@@ -1600,7 +1596,7 @@ async def on_plan_accept(callback: CallbackQuery, db: Database, presets: PresetS
     session_id = await session_with_plan(callback, db)
     if session_id is None:
         return
-    await callback.message.edit_reply_markup(reply_markup=None)
+    await set_buttons(callback.message)
     for message_id in (await plan_messages(db, session_id)).values():
         with suppress(TelegramBadRequest):  # deleted by the user, or already without buttons
             await callback.bot.edit_message_reply_markup(
@@ -1809,8 +1805,7 @@ async def on_slide_delete(callback: CallbackQuery, db: Database) -> None:
 @router.callback_query(F.data == SLIDE_DELETE_NO)
 async def on_slide_delete_no(callback: CallbackQuery) -> None:
     await ack(callback)
-    with suppress(TelegramBadRequest):
-        await callback.message.edit_reply_markup(reply_markup=None)
+    await set_buttons(callback.message)
     await callback.message.answer("Слайд не удалён.")
 
 
@@ -1828,8 +1823,7 @@ async def on_slide_delete_yes(callback: CallbackQuery, db: Database) -> None:
         await callback.message.answer(f"{e}")
         return
     await db.set_waiting_for(session_id, None)
-    with suppress(TelegramBadRequest):
-        await callback.message.edit_reply_markup(reply_markup=None)
+    await set_buttons(callback.message)
     await callback.message.answer(f"Слайд {number} удалён. План с новой нумерацией:")
     await show_plan(callback.message, db, session_id)
 
@@ -1847,7 +1841,7 @@ async def on_slide_action_cancel(callback: CallbackQuery, db: Database) -> None:
     if waiting_for.startswith(tuple(FIELD_NAMES)) and chat_feed.installed():
         await chat_feed.drop(callback.bot, callback.message.chat.id, "slide_prompt")
         return
-    await callback.message.edit_reply_markup(reply_markup=None)
+    await set_buttons(callback.message)
     await callback.message.answer(f"Отменено. {PLAN_REMINDER}")
 
 
@@ -1861,7 +1855,7 @@ async def on_caption_skip(callback: CallbackQuery, db: Database) -> None:
         await callback.message.answer("Эта кнопка уже неактуальна.")
         return
     await db.set_waiting_for(session_id, None)
-    await callback.message.edit_reply_markup(reply_markup=None)
+    await set_buttons(callback.message)
     await callback.message.answer(f"Фото для слайда {number} добавлено без подписи.")
 
 
@@ -1874,7 +1868,7 @@ async def on_style_ref_skip(
     if session_id is None or await db.get_waiting_for(session_id) != WAIT_STYLE_REF:
         await callback.message.answer("Это сообщение уже неактуально.", reply_markup=start_keyboard)
         return
-    await callback.message.edit_reply_markup(reply_markup=None)
+    await set_buttons(callback.message)
     await db.save_artifact(session_id, STYLE_REF, "", model="user")
     await db.set_waiting_for(session_id, None)
     await chat_feed.sweep(callback.message)
@@ -1896,7 +1890,7 @@ async def on_style_preset(
     if preset is None:
         await callback.message.answer("Этого стиля больше нет. Выберите другой или пришлите свою картинку.")
         return
-    await callback.message.edit_reply_markup(reply_markup=None)
+    await set_buttons(callback.message)
     path = save_image(files_dir, session_id, "Фон", load_image(str(preset.background)))
     # The waiting state is cleared last: if saving stops halfway, the button still works.
     await db.save_artifact(session_id, STYLE, preset.style, model=f"preset:{preset.number}")
@@ -1923,7 +1917,7 @@ async def on_background_accept(
     if session_id in _running:  # the second background is being drawn right now
         await callback.message.answer("Работа уже идёт, подождите немного.")
         return
-    await callback.message.edit_reply_markup(reply_markup=None)
+    await set_buttons(callback.message)
     await db.set_waiting_for(session_id, None)
     await db.save_artifact(session_id, BACKGROUND_ACCEPTED, "", model="user")
     await chat_feed.keep(callback.message, "background")
@@ -1937,7 +1931,7 @@ async def on_background_edit(callback: CallbackQuery, db: Database) -> None:
     session_id = await session_at_background(callback, db, {BG_OFFERED})
     if session_id is None:
         return
-    await callback.message.edit_reply_markup(reply_markup=None)
+    await set_buttons(callback.message)
     await db.save_artifact(session_id, BACKGROUND_ATTEMPT, ATTEMPT_EDIT, model="user")
     await db.set_waiting_for(session_id, WAIT_BACKGROUND_COMMENT)
     await callback.message.answer(BACKGROUND_COMMENT_REQUEST)
@@ -1981,7 +1975,7 @@ async def on_background_standard(callback: CallbackQuery, db: Database, presets:
     if not available:
         await callback.message.answer("Готовых стилей сейчас нет. Выберите фон кнопками выше.")
         return
-    await callback.message.edit_reply_markup(reply_markup=None)
+    await set_buttons(callback.message)
     await presentation.to_standard_styles(db, session_id)
     await chat_feed.sweep(callback.message)  # the drawn background is dropped: its messages go too
     await db.set_waiting_for(session_id, WAIT_STYLE_PRESET)
@@ -1997,7 +1991,7 @@ async def on_background_pick(
     if session_id is None:
         return
     choice = callback.data.removeprefix(BACKGROUND_PICK_PREFIX)
-    await callback.message.edit_reply_markup(reply_markup=None)
+    await set_buttons(callback.message)
     await db.save_artifact(session_id, BACKGROUND_CHOICE, choice, model="user")
     await db.save_artifact(session_id, BACKGROUND_ACCEPTED, "", model="user")
     variants = await chat_feed.batch_ids(callback.message, "background")  # the album: variant 1, variant 2
@@ -2122,7 +2116,8 @@ async def cmd_codes(message: Message, db: Database) -> None:
         texts = [str(error)]
     for text in texts:  # an invitation is one message, to forward as it is
         for start in range(0, len(text), 4000):
-            await message.answer(text[start:start + 4000], disable_web_page_preview=True)
+            # Plain text: names, notes and errors in it may hold «<», which the HTML mode refuses.
+            await message.answer(text[start:start + 4000], parse_mode=None, disable_web_page_preview=True)
 
 
 @router.message(F.text)

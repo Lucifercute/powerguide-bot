@@ -4,6 +4,7 @@ from aiogram.types import CallbackQuery, InlineKeyboardMarkup, InlineKeyboardBut
 
 from bot.db import Database
 from bot.jobs import session_locks
+from bot.telegram_safe import ack, set_buttons
 from bot.web.access import is_allowed, looks_like_code, redeem
 from bot.web.code_commands import code_admin_ids, is_code_command
 from bot.web.storage import project, latest_job, enqueue, Conflict, QuotaExceeded
@@ -15,6 +16,9 @@ INVITE_REPLIES = {
     'revoked': 'Этот код больше не действует. Попросите новый у того, кто его прислал.',
     'limited': 'Слишком много неверных кодов. Попробуйте через час.',
 }
+REDELIVER = 'redeliver:'  # + session id: the finished presentation did not reach the chat
+
+
 def quota_markup(error):
     """Out of generations: «Поддержать проект» under the message."""
     from bot import support
@@ -46,6 +50,21 @@ class PilotMiddleware(BaseMiddleware):
         await message.answer('Добро пожаловать! Доступ открыт.')
         return event.model_copy(update={'text': '/start'})
 
+    async def redeliver(self, message, db, user, data) -> None:
+        """«Отправить ещё раз» under a failed delivery: only what has not been sent yet goes."""
+        sid = data.removeprefix(REDELIVER)
+        p = await project(db, int(sid)) if sid.isdigit() else None
+        if not p or p['user_id'] != user.id or p['status'] != 'completed':
+            await message.answer('Эта кнопка уже неактуальна.')
+            return
+        try:
+            async with db.transaction():
+                await enqueue(db, p['id'], 'deliver', self.settings)
+        except Conflict as error:
+            await message.answer(str(error))
+            return
+        await set_buttons(message)
+
     async def __call__(self, handler, event, data):
         user = event.from_user
         if not user:
@@ -53,7 +72,7 @@ class PilotMiddleware(BaseMiddleware):
         callback = isinstance(event, CallbackQuery)
         message = event.message if callback else event
         if callback:
-            await event.answer()
+            await ack(event)  # refused when the press came late: it is handled all the same
         if message.chat.type != 'private':
             await message.answer('Создание презентаций доступно в личном чате с ботом.')
             return
@@ -78,6 +97,8 @@ class PilotMiddleware(BaseMiddleware):
                     message = event
                 if not callback and is_code_command(getattr(message, 'text', None)) and user.id in code_admin_ids():
                     return await handler(event, data)  # /codes: whatever the presentation is doing
+                if callback and (event.data or '').startswith(REDELIVER):
+                    return await self.redeliver(message, db, user, event.data)
                 active = await db.get_active_session(user.id)
                 p = await project(db, active) if active else None
                 code = event.data if callback else ''

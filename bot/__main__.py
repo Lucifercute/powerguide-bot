@@ -26,6 +26,8 @@ async def main() -> None:
     chat_feed.install(bot, config.db_path)  # a tidy chat: the bot records what it sends
     from bot.i18n_bot import TranslateMiddleware, LanguageMiddleware, router as language_router
     bot.session.middleware(TranslateMiddleware(config.db_path))  # English: the texts on the way out
+    from bot.telegram_safe import CallbackMessageMiddleware, RetryAfterMiddleware, on_error
+    bot.session.middleware(RetryAfterMiddleware())  # the last one: next to the network
     if not config.tavily_api_key:
         logging.warning("TAVILY_API_KEY is not set: step 02 will run without web search")
     if config.libreoffice_path is None:
@@ -43,6 +45,8 @@ async def main() -> None:
         presets=PresetStore(config.presets_dir),
     )
     dp.update.outer_middleware(LanguageMiddleware(config.db_path))  # before the pilot's: its replies too
+    dp.errors.register(on_error)  # nothing fails in silence
+    dp.callback_query.outer_middleware(CallbackMessageMiddleware())  # before the pilot's: it uses the message
     dp.include_router(language_router)
     from bot import support
     dp.include_router(support.router)  # before the main router: its catch-all message handler

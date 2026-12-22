@@ -505,4 +505,7 @@ EN = {
     'Приглашение не найдено': 'Invitation not found',
     'Образец': 'Sample', 'Образец_2': 'Sample_2', 'Фон_2': 'Background_2',
     'как на приложенном референсе': 'as in the attached reference',
+    'Что-то пошло не так, действие не выполнено. Попробуйте ещё раз.': 'Something went wrong and the action was not done. Please try again.',
+    'Презентация готова, но отправить её сюда не получилось.': 'Your presentation is ready, but it could not be sent here.',
+    'Отправить ещё раз': 'Send again',
 }

@@ -14,6 +14,7 @@ from bot.web.engine import PresentationEngine
 from bot.web.storage import row, rows, project, enqueue, update_project
 
 log = logging.getLogger(__name__)
+DELIVERY_PAUSES = (5, 20, 60)  # seconds before each new try: Telegram is out of reach or refuses for a while
 
 
 class Worker:
@@ -49,6 +50,33 @@ class Worker:
                     await h.show_background_choice(message, *h.background_pair(a), a[BACKGROUND_ATTEMPT])
                 else:
                     await h.show_background_offer(message, a)
+
+    async def deliver_again(self, db, sid):
+        """deliver with new tries on temporary failures: what was sent is marked and does not go twice."""
+        from aiogram.exceptions import TelegramNetworkError, TelegramRetryAfter, TelegramServerError
+        for pause in (*DELIVERY_PAUSES, None):
+            try:
+                return await self.deliver(db, sid)
+            except (TelegramNetworkError, TelegramRetryAfter, TelegramServerError) as error:
+                if pause is None:
+                    raise
+                log.warning('Delivery of session %s: %s; again in %s s', sid, error, pause)
+                await asyncio.sleep(pause)
+
+    async def not_delivered(self, db, sid, p, error):
+        """The files are ready but did not reach the chat: say so, with a button to send again."""
+        from aiogram.exceptions import TelegramForbiddenError
+        if (not self.bot or p['user_id'] <= 0 or isinstance(error, TelegramForbiddenError)  # the bot is blocked
+                or await db.get_artifact(sid, 'notification_disabled') is not None):
+            return
+        from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
+        from bot.web.chat import REDELIVER
+        try:
+            await self.bot.send_message(p['user_id'], 'Презентация готова, но отправить её сюда не получилось.',
+                                        reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+                                            InlineKeyboardButton(text='Отправить ещё раз', callback_data=f'{REDELIVER}{sid}')]]))
+        except Exception:
+            log.warning('Could not tell about the failed delivery of session %s', sid)
 
     async def autopilot_next(self, db, sid) -> bool:
         """«Без вопросов»: the plan is done and the style chosen, the slides are not queued yet."""
@@ -126,7 +154,7 @@ class Worker:
         account = None
         try:
             if job['action'] == 'deliver':
-                await self.deliver(db, sid)
+                await self.deliver_again(db, sid)
             else:
                 from bot.presets import PresetStore
                 from bot.web.access import limits
@@ -146,6 +174,8 @@ class Worker:
                 elif p and job['action'] != 'deliver' and (p['origin'] == 'chat' or p['status'] == 'completed'):
                     await enqueue(db, sid, 'deliver', self.settings)
         except asyncio.CancelledError:
+            if job['action'] == 'deliver' and self.stopping.is_set():  # a restart: sent after it, by itself
+                await db.conn.execute("UPDATE presentation_jobs SET status='queued',progress='В очереди',updated_at=datetime('now') WHERE id=? AND status='running'", (jid,))
             await db.conn.execute("UPDATE presentation_jobs SET status='interrupted',progress='Прервано. Нажмите «Продолжить»',updated_at=datetime('now') WHERE id=? AND status='running'", (jid,))
             await db.commit()
             raise
@@ -161,12 +191,14 @@ class Worker:
                     await self.bot.send_message(chat, OUT_OF_GENERATIONS, reply_markup=support.keyboard())
                 except Exception:
                     log.warning('Could not notify chat for job %s', jid)
-        except Exception:
+        except Exception as error:
             log.exception('Presentation job %s failed', jid)
             await db.conn.execute("UPDATE presentation_jobs SET status='failed',error=?,progress='Не удалось завершить шаг',updated_at=datetime('now') WHERE id=? AND status='running'", ('Прогресс сохранён. Можно повторить незавершённый шаг.', jid))
             await db.commit()
             p = await project(db, sid)
-            if self.bot and p and p['origin'] == 'chat' and p['status'] == 'in_progress':
+            if p and job['action'] == 'deliver' and p['status'] == 'completed':
+                await self.not_delivered(db, sid, p, error)
+            elif self.bot and p and p['origin'] == 'chat' and p['status'] == 'in_progress':
                 from bot.generation import retry_keyboard
                 if job['action'] == 'generate' and await db.get_artifact(sid, 'generation_mode') == 'editable':
                     from bot.generation_modes import failed_keyboard
@@ -209,6 +241,8 @@ class Worker:
                 raise RuntimeError('Обработчик заданий уже запущен для этой базы') from None
             db = Database(self.settings.db_path)
             await db.connect()
+            # A delivery cut off by a crash goes again by itself; the rest waits for the person.
+            await db.conn.execute("UPDATE presentation_jobs SET status='queued',progress='В очереди' WHERE status='running' AND action='deliver'")
             await db.conn.execute("UPDATE presentation_jobs SET status='interrupted',progress='Прервано. Нажмите «Продолжить»' WHERE status='running'")
             await db.commit()
             log.info('Worker started; concurrency=%d', self.settings.concurrency)
@@ -257,6 +291,8 @@ async def main():
     chat_feed.install(bot, settings.db_path)
     from bot.i18n_bot import TranslateMiddleware
     bot.session.middleware(TranslateMiddleware(settings.db_path))  # English: the texts on the way out
+    from bot.telegram_safe import RetryAfterMiddleware
+    bot.session.middleware(RetryAfterMiddleware())  # the last one: next to the network
     worker = Worker(settings, create_pipeline(config), QuestionBank(config.questions_path), bot)
     for signum in (signal.SIGINT, signal.SIGTERM):
         asyncio.get_running_loop().add_signal_handler(signum, worker.stopping.set)

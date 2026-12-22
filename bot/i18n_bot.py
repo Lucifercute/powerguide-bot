@@ -8,6 +8,7 @@ from aiogram.filters import Command
 from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
 
 from bot import i18n
+from bot.telegram_safe import ack
 
 CALLBACK = 'language:'
 COMMAND = 'language'
@@ -45,7 +46,7 @@ async def chosen(callback: CallbackQuery, db) -> None:
         return
     await i18n.choose(db, callback.from_user.id, lang)
     i18n.LANG.set(lang)
-    await callback.answer()
+    await ack(callback)
     if callback.message:
         await callback.message.answer(DONE[lang])
 

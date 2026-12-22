@@ -199,6 +199,8 @@ def create_app(settings: WebSettings | None = None):
             response.headers['Cache-Control'] = 'no-store'
         response.headers['X-Content-Type-Options'] = 'nosniff'
         response.headers['Referrer-Policy'] = 'same-origin'
+        # Only Telegram's web version may show the app in a frame: no clicks stolen by other sites.
+        response.headers['Content-Security-Policy'] = "frame-ancestors 'self' https://web.telegram.org https://*.telegram.org"
         return response
 
     def failure(request, detail, status):
@@ -243,11 +245,18 @@ def create_app(settings: WebSettings | None = None):
         if not settings.dev_auth or not is_loopback(request):
             raise HTTPException(403, 'Локальный вход здесь недоступен')
 
-    def session_response(uid, *, dev=False, invitation=None, code=None, request=None):
+    def session_response(uid, *, dev=False, invitation=None, code=None, request=None, telegram=False):
+        """telegram: the Mini App. In Telegram's web version it is a frame inside web.telegram.org, where a browser
+        keeps only a SameSite=None cookie; Partitioned ties it to that one outer site, so no other site can use it
+        (requests from other sites are also refused by Origin in boundary)."""
         from bot.web.auth import CODE_SESSION
         response = JSONResponse({'user_id': uid, 'is_dev': dev})
+        framed = telegram and not (request is not None and is_loopback(request))
         response.set_cookie('powerguide_session', issue_session(uid, settings, dev=dev, invitation=invitation, code=code),
-                            httponly=True, secure=not dev and not (request is not None and is_loopback(request)), samesite='lax', max_age=CODE_SESSION if code else 43200, path='/api')
+                            httponly=True, secure=not dev and not (request is not None and is_loopback(request)), samesite='none' if framed else 'lax', max_age=CODE_SESSION if code else 43200, path='/api')
+        if framed:  # Starlette knows «partitioned» only on Python 3.14
+            name, value = response.raw_headers[-1]
+            response.raw_headers[-1] = (name, value + b'; Partitioned')
         return response
 
     @app.post('/api/v1/auth/code')
@@ -265,7 +274,7 @@ def create_app(settings: WebSettings | None = None):
             await log_event(db, uid, 'login', detail=result, channel='telegram')
             if result != 'ok':
                 raise HTTPException(*CODE_REPLIES[result])
-            return session_response(uid, request=request)
+            return session_response(uid, request=request, telegram=True)
         result, code = await access.web_login(db, address, body.code)
         await log_event(db, code['account_id'] if code else 0, 'login', detail='ok' if code else result, channel='site')
         if code is None:
@@ -334,7 +343,7 @@ def create_app(settings: WebSettings | None = None):
         if not await is_allowed(db, settings, uid):
             await log_event(db, uid, 'login', detail='no_code', channel='telegram')
             raise HTTPException(403, 'Для доступа к ПрезентацИИ нужен инвайт-код.')
-        return session_response(uid)
+        return session_response(uid, telegram=True)
 
     @app.post('/api/v1/auth/dev')
     async def dev_login(request: Request):

@@ -11,6 +11,8 @@ from aiogram.filters import Command
 from aiogram.types import (CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, LabeledPrice, Message,
                            PreCheckoutQuery)
 
+from bot.telegram_safe import ack
+
 log = logging.getLogger(__name__)
 router = Router(name='support')
 
@@ -78,13 +80,13 @@ async def record(conn, charge_id: str, user_id: int, stars: int) -> None:
 
 @router.callback_query(F.data == CALLBACK)
 async def offer(callback: CallbackQuery) -> None:
-    await callback.answer()
+    await ack(callback)
     await callback.message.answer(BUTTON_TEXT, reply_markup=choices())  # the user's wording: nothing more (15.12.2026)
 
 
 @router.callback_query(F.data.startswith(STARS_CALLBACK))
 async def send_invoice(callback: CallbackQuery) -> None:
-    await callback.answer()
+    await ack(callback)
     stars = stars_of(callback.data)
     if stars is not None:
         await callback.message.answer_invoice(**invoice(stars))
