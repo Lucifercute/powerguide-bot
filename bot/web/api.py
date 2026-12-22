@@ -46,7 +46,7 @@ from bot.user_images import UserImage
 from bot.web.auth import (current_user, telegram_user, issue_session, is_loopback, issue_download, download_claims,
                            telegram_language, request_language)
 from bot.web.settings import WebSettings
-from bot.web.storage import (Conflict, QuotaExceeded, row, rows, project, latest_job,
+from bot.web.storage import (Conflict, QuotaExceeded, log_event, row, rows, project, latest_job,
                              update_project, enqueue, cancel, result_files)
 from bot.web.uploads import source_file, inspect_image, reference_document
 
@@ -804,6 +804,7 @@ def create_app(settings: WebSettings | None = None):
     @app.get('/api/v1/projects/{sid}/files/{kind}')
     async def download(sid: int, kind: str, user=Depends(current_user), db=Depends(database)):
         path = await result_path(db, sid, kind, user)
+        await log_event(db, user['uid'], 'download', sid, kind, 'site')
         return FileResponse(path, filename='PowerGuide'+path.suffix, content_disposition_type='attachment')
 
     @app.post('/api/v1/projects/{sid}/files/{kind}/link')
@@ -818,6 +819,7 @@ def create_app(settings: WebSettings | None = None):
     async def signed_download(token: str, db=Depends(database)):
         claims = download_claims(token, settings)
         path = await result_path(db, claims['sid'], claims['kind'], {'uid': claims['uid']})
+        await log_event(db, claims['uid'], 'download', claims['sid'], claims['kind'], 'telegram')
         # Headers recommended by Telegram for downloadFile (web clients fetch it cross-origin).
         return FileResponse(path, filename='PowerGuide'+path.suffix, content_disposition_type='attachment',
                             headers={'Access-Control-Allow-Origin': 'https://web.telegram.org'})

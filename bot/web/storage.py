@@ -4,6 +4,10 @@ Database connections belong to one HTTP request or one running job. Never hold a
 transaction while awaiting Google, Telegram, file conversion or another process.
 """
 import json
+import logging
+
+
+log = logging.getLogger(__name__)
 
 
 async def migrate(conn):
@@ -121,6 +125,27 @@ async def migrate(conn):
         await conn.execute("INSERT OR IGNORE INTO user_languages(user_id, lang) "
                            "SELECT account_id, 'ru' FROM invite_codes WHERE account_id IS NOT NULL")
         await conn.execute('INSERT OR IGNORE INTO schema_migrations VALUES (8)')
+    if 9 not in versions:  # what people do with the service (22.12.2026): downloads now, other events later
+        await conn.execute('''CREATE TABLE IF NOT EXISTS events (
+            id         INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id    INTEGER NOT NULL,
+            session_id INTEGER,
+            kind       TEXT    NOT NULL,  -- 'download'
+            detail     TEXT,              -- download: the file kind (pptx, pdf, speech …)
+            channel    TEXT,              -- download: 'site' | 'telegram' (the mini app in Telegram)
+            created_at TEXT    NOT NULL DEFAULT (datetime('now')))''')
+        await conn.execute('CREATE INDEX IF NOT EXISTS events_by_time ON events(created_at)')
+        await conn.execute('INSERT OR IGNORE INTO schema_migrations VALUES (9)')
+
+
+async def log_event(db, user_id, kind, session_id=None, detail=None, channel=None):
+    """One line of the activity log; a failure here never breaks what the person is doing."""
+    try:
+        await db.conn.execute('INSERT INTO events(user_id, session_id, kind, detail, channel) VALUES (?,?,?,?,?)',
+                              (user_id, session_id, kind, detail, channel))
+        await db.commit()
+    except Exception:
+        log.warning('Event not logged: %s', kind, exc_info=True)
 
 
 class Conflict(ValueError):

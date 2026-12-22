@@ -231,6 +231,12 @@ class MiniAppTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.client.get('/api/v1/downloads/'+expired)).status_code,404)
         other = issue_download(999, p['id'], 'result_pdf', self.app.state.settings)
         self.assertEqual((await self.client.get('/api/v1/downloads/'+other)).status_code,404)
+        # Every successful download is logged with its channel; refused ones are not (22.12.2026).
+        async with self.db.conn.execute('SELECT user_id, session_id, kind, detail, channel FROM events ORDER BY id') as cur:
+            logged = [tuple(r) for r in await cur.fetchall()]
+        uid = self.settings.dev_user_id
+        self.assertEqual(logged, [*[(uid, p['id'], 'download', f['kind'], 'site') for f in p['files']],
+                                  (uid, p['id'], 'download', 'result_pdf', 'telegram')])
         self.assertEqual(self.pipeline.slide.await_count,2)
         await self.work()  # independent notification job, disabled for local identity
         self.assertEqual(self.pipeline.slide.await_count,2)
@@ -694,7 +700,7 @@ class MiniAppTests(unittest.IsolatedAsyncioTestCase):
         connections=[Database(path) for _ in range(3)]
         try:
             await asyncio.gather(*(db.connect() for db in connections))
-            self.assertEqual((await row(connections[0],'SELECT count(*) AS n FROM schema_migrations'))['n'],8)  # 3: invite codes, 4: costs and code limits, 5: numbers in the account, 6: job times, 7: slides per code, 8: languages
+            self.assertEqual((await row(connections[0],'SELECT count(*) AS n FROM schema_migrations'))['n'],9)  # 3: invite codes, 4: costs and code limits, 5: numbers in the account, 6: job times, 7: slides per code, 8: languages, 9: activity log
             sid=await connections[0].start_session(42)
         finally:
             for db in connections:await db.close()
