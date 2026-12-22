@@ -130,9 +130,10 @@ async def migrate(conn):
             id         INTEGER PRIMARY KEY AUTOINCREMENT,
             user_id    INTEGER NOT NULL,
             session_id INTEGER,
-            kind       TEXT    NOT NULL,  -- 'download'
-            detail     TEXT,              -- download: the file kind (pptx, pdf, speech …)
-            channel    TEXT,              -- download: 'site' | 'telegram' (the mini app in Telegram)
+            kind       TEXT    NOT NULL,  -- download | stage | login | open | language | delete | error | click
+            detail     TEXT,              -- download: file kind; stage: the step; login: ok or the refusal; open: device and system;
+                                          -- language: ru/en; error: the message shown; click: the button
+            channel    TEXT,              -- 'site' | 'telegram' (the mini app in Telegram)
             created_at TEXT    NOT NULL DEFAULT (datetime('now')))''')
         await conn.execute('CREATE INDEX IF NOT EXISTS events_by_time ON events(created_at)')
         await conn.execute('INSERT OR IGNORE INTO schema_migrations VALUES (9)')
@@ -178,6 +179,12 @@ async def latest_job(db, sid):
 async def update_project(db, sid, **values):
     assert values.keys() <= {'stage', 'origin', 'title', 'waiting_for'}
     columns = ','.join(f'{name}=?' for name in values)
+    if 'stage' in values:  # the activity log: each step a project reaches, once (22.12.2026)
+        try:
+            await db.conn.execute("INSERT INTO events(user_id, session_id, kind, detail) SELECT user_id, id, 'stage', ? "
+                                  "FROM sessions WHERE id=? AND COALESCE(stage, '')<>?", (values['stage'], sid, values['stage']))
+        except Exception:
+            log.warning('Stage not logged', exc_info=True)
     await db.conn.execute(f'UPDATE sessions SET {columns},revision=revision+1 WHERE id=?', (*values.values(), sid))
     await db.commit()
 

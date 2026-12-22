@@ -26,9 +26,9 @@ class CodeCommandTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(cc.code_admin_ids(), frozenset())
 
     def test_command_recognized(self):
-        for text in ('/codes6 2', '/codes10 3 Пилот', '/codes', '/codes_list', '/codes10@powerguide_ai_bot 3'):
+        for text in ('/codes6 2', '/codes10 3 Пилот', '/codes', '/codes_list', '/codes10@powerguide_ai_bot 3', '/stats', '/stats 30'):
             self.assertTrue(cc.is_code_command(text), text)
-        for text in ('/codesx', '/codes7 2', 'codes6 5', None, '/start'):
+        for text in ('/codesx', '/codes7 2', '/statsx', 'codes6 5', None, '/start'):
             self.assertFalse(cc.is_code_command(text), text)
 
     def test_parse(self):

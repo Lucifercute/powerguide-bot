@@ -232,7 +232,7 @@ class MiniAppTests(unittest.IsolatedAsyncioTestCase):
         other = issue_download(999, p['id'], 'result_pdf', self.app.state.settings)
         self.assertEqual((await self.client.get('/api/v1/downloads/'+other)).status_code,404)
         # Every successful download is logged with its channel; refused ones are not (22.12.2026).
-        async with self.db.conn.execute('SELECT user_id, session_id, kind, detail, channel FROM events ORDER BY id') as cur:
+        async with self.db.conn.execute("SELECT user_id, session_id, kind, detail, channel FROM events WHERE kind='download' ORDER BY id") as cur:
             logged = [tuple(r) for r in await cur.fetchall()]
         uid = self.settings.dev_user_id
         self.assertEqual(logged, [*[(uid, p['id'], 'download', f['kind'], 'site') for f in p['files']],
@@ -511,6 +511,32 @@ class MiniAppTests(unittest.IsolatedAsyncioTestCase):
         r=await self.client.post('/api/v1/auth/telegram',json={'init_data':signed_data(self.settings.bot_token,42)},
             headers={'host':'pilot.example','origin':'https://pilot.example','x-forwarded-proto':'https'})
         self.assertEqual(r.status_code,200)
+
+    async def test_activity_log_and_stats(self):
+        """The activity log (22.12.2026): logins, opens, steps, language, page events — and /stats counts them."""
+        from bot.web import access
+        from bot.web.stats import stats_text
+        code=(await access.create_codes(self.db,1,generations=1))[0]
+        self.client.cookies.clear()
+        self.assertEqual((await self.client.post('/api/v1/auth/code',json={'code':'WRONG-CODE'})).status_code//100,4)
+        self.assertEqual((await self.client.post('/api/v1/auth/code',json={'code':code})).status_code,200)
+        phone={'user-agent':'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) Mobile/15E148'}
+        uid=(await self.client.get('/api/v1/me',headers=phone)).json()['user_id']
+        await self.client.get('/api/v1/me',headers=phone)  # within 30 minutes: still one visit
+        await self.client.post('/api/v1/language',json={'lang':'ru'})
+        self.assertEqual((await self.client.post('/api/v1/events',json={'kind':'error','detail':'409: Работа уже идёт'})).status_code,204)
+        self.assertEqual((await self.client.post('/api/v1/events',json={'kind':'click','detail':'support'})).status_code,204)
+        self.assertEqual((await self.client.post('/api/v1/events',json={'kind':'other','detail':'x'})).status_code,422)
+        p=await self.create();p=await self.command(p,'analyze',description='Первая')
+        async with self.db.conn.execute('SELECT user_id, kind, detail, channel FROM events ORDER BY id') as cur:
+            logged=[tuple(r) for r in await cur.fetchall()]
+        self.assertEqual(logged[:6],[(0,'login','invalid','site'),(uid,'login','ok','site'),(uid,'open','mobile iOS','site'),
+                                     (uid,'language','ru','site'),(uid,'error','409: Работа уже идёт','site'),(uid,'click','support','site')])
+        steps=[d for _,k,d,_ in logged if k=='stage']
+        self.assertTrue(steps); self.assertEqual(len(steps),len(set(steps)))  # each step once
+        text=await stats_text(self.db,7)
+        for part in ('открывали сервис 1','телефон iOS 1','успешно 1, отказ 1','начато 1','Нажатия: support 1','409: Работа уже идёт'):
+            self.assertIn(part,text)
 
     async def test_single_active_confirmation_quota_and_deletion(self):
         from bot.web import access

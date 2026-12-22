@@ -35,4 +35,11 @@ export async function api<T>(path: string, options: RequestInit = {}): Promise<T
   }
   return response.status === 204 ? undefined as T : response.json();
 }
+// The activity log (22.12.2026): an error the person saw, a button pressed. Never in the way:
+// a failed send is retried once, then dropped.
+export function report(kind: 'error' | 'click', detail: string) {
+  const send = () => fetch('/api/v1/events', { method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'same-origin',
+    body: JSON.stringify({ kind, detail: detail.slice(0, 200) || '?' }) }).then(r => { if (r.status >= 500) throw new Error(); });
+  send().catch(() => setTimeout(() => void send().catch(() => {}), 30000));
+}
 export const statusLabel = (status: string) => t({ in_progress: 'В работе', completed: 'Готово', cancelled: 'Отменена' }[status] || status);

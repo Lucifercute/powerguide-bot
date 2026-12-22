@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { api, ApiError, statusLabel, type Project, type Summary, type Config, type Me, type Preset, type Picture, type Support } from './api';
+import { api, ApiError, report, statusLabel, type Project, type Summary, type Config, type Me, type Preset, type Picture, type Support } from './api';
 import { bindBack, canPayStars, initData, inTelegram, openExternal, openTelegramChat, payStars, setupPlatform, telegramDownload, telegramLanguage } from './platform';
 import { detect, lang as language, locale, setLang, store, stored, t, type Lang } from './i18n';
 import './style.css';
@@ -52,8 +52,10 @@ function App() {
     if (account.lang && account.lang !== language()) { useLanguage(account.lang); store(account.lang); }
   }, [useLanguage]);
   const showError = useCallback((error: unknown) => {
-    setError(error instanceof Error ? error.message : t('Не удалось связаться с сервисом'));
+    const message = error instanceof Error ? error.message : t('Не удалось связаться с сервисом');
+    setError(message);
     if (error instanceof ApiError && error.status === 401) setMe(null);
+    else report('error', (error instanceof ApiError ? error.status + ': ' : '') + message);
   }, []);
   const open = async (id: number) => {
     setError(''); setWorking(true); currentId.current = id;
@@ -722,9 +724,9 @@ function SupportProject({support}: {support?: Support}) {
       if (await payStars(url) === 'paid') setNote(t('Спасибо за поддержку!'));
     } catch { setNote(t('Не удалось открыть оплату звёздами. Попробуйте позже или через PayPal.')); }
   };
-  return <div className="support">{!open ? <button type="button" className="secondary" onClick={() => setOpen(true)}>{t('Поддержать проект')}</button> : <>
-    <div className="form-actions support-actions">{canPayStars() && support.stars.map(n => <button type="button" key={n} className="secondary" onClick={() => void stars(n)}>⭐ {n}</button>)}
-      <a className="secondary" href={support.paypal} target="_blank" rel="noopener" onClick={e => { e.preventDefault(); openExternal(support.paypal); }}>PayPal</a></div>
+  return <div className="support">{!open ? <button type="button" className="secondary" onClick={() => { setOpen(true); report('click', 'support'); }}>{t('Поддержать проект')}</button> : <>
+    <div className="form-actions support-actions">{canPayStars() && support.stars.map(n => <button type="button" key={n} className="secondary" onClick={() => { report('click', 'support_stars_' + n); void stars(n); }}>⭐ {n}</button>)}
+      <a className="secondary" href={support.paypal} target="_blank" rel="noopener" onClick={e => { e.preventDefault(); report('click', 'support_paypal'); openExternal(support.paypal); }}>PayPal</a></div>
     {note && <p className="hint" role="status">{note}</p>}</>}</div>;
 }
 

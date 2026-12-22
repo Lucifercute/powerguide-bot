@@ -16,7 +16,7 @@ USAGE = ('Формат: /codes6 <сколько> [пометка] или /codes1
          '/codes10 3 Пилот — 3 кода, по 3 презентации до 10 слайдов, с пометкой «Пилот».\n'
          'Список: /codes_list [пометка]')
 COMMANDS = (('codes6', 'Коды: презентации до 6 слайдов'), ('codes10', 'Коды: презентации до 10 слайдов'),
-            ('codes_list', 'Список кодов'))
+            ('codes_list', 'Список кодов'), ('stats', 'Как пользуются сервисом: /stats [дней]'))
 
 
 def code_admin_ids() -> frozenset[int]:
@@ -24,7 +24,7 @@ def code_admin_ids() -> frozenset[int]:
 
 
 def is_code_command(text: str | None) -> bool:
-    return bool(re.match(r'/codes(6|10|_list)?(@\w+)?(\s|$)', text or ''))
+    return bool(re.match(r'/(codes(6|10|_list)?|stats)(@\w+)?(\s|$)', text or ''))  # /stats: 22.12.2026
 
 
 def parse(command: str, args: str) -> tuple[int, int, str]:

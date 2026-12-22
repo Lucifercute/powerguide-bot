@@ -6,6 +6,7 @@ import logging
 import mimetypes
 import secrets
 import shutil
+import re
 import time
 from collections import defaultdict, deque
 from contextlib import asynccontextmanager, suppress
@@ -96,6 +97,11 @@ class InvitationLogin(BaseModel):
     token: str = Field(min_length=32, max_length=128)
 
 
+class ClientEvent(BaseModel):
+    kind: Literal['error', 'click']
+    detail: str = Field(min_length=1, max_length=200)
+
+
 class SupportInvoice(BaseModel):
     stars: int
 
@@ -157,6 +163,17 @@ def create_app(settings: WebSettings | None = None):
     app.add_middleware(BodyLimitMiddleware)
     app.state.settings = settings
     login_attempts = defaultdict(deque)
+    event_counts = defaultdict(deque)
+
+    def channel(user):
+        """Where the person works: the site (signed in by code) or the mini app in Telegram."""
+        return 'dev' if user.get('dev') else 'site' if user.get('code') or user['uid'] < 0 else 'telegram'
+
+    def device(request):
+        agent = request.headers.get('user-agent', '')
+        system = next((name for name, mark in (('iOS', 'iPhone'), ('iOS', 'iPad'), ('Android', 'Android'), ('Windows', 'Windows'),
+                                                ('Mac', 'Macintosh'), ('Linux', 'Linux')) if mark in agent), 'other')
+        return ('mobile' if re.search(r'Mobi|Android|iPhone|iPad', agent) else 'desktop') + ' ' + system
 
     @app.middleware('http')
     async def boundary(request: Request, call_next):
@@ -245,10 +262,12 @@ def create_app(settings: WebSettings | None = None):
                 raise HTTPException(401, 'Не удалось проверить вход. Откройте приложение заново из Telegram') from None
             await i18n.remember(db, uid, i18n.detect(telegram_language(body.init_data)))
             result = await access.redeem(db, uid, '', body.code)
+            await log_event(db, uid, 'login', detail=result, channel='telegram')
             if result != 'ok':
                 raise HTTPException(*CODE_REPLIES[result])
             return session_response(uid, request=request)
         result, code = await access.web_login(db, address, body.code)
+        await log_event(db, code['account_id'] if code else 0, 'login', detail='ok' if code else result, channel='site')
         if code is None:
             raise HTTPException(*CODE_REPLIES[result])
         return session_response(code['account_id'], code=code['code_hash'], request=request)
@@ -313,6 +332,7 @@ def create_app(settings: WebSettings | None = None):
         await i18n.remember(db, uid, i18n.detect(telegram_language(body.init_data)))
         from bot.web.access import is_allowed
         if not await is_allowed(db, settings, uid):
+            await log_event(db, uid, 'login', detail='no_code', channel='telegram')
             raise HTTPException(403, 'Для доступа к ПрезентацИИ нужен инвайт-код.')
         return session_response(uid)
 
@@ -328,8 +348,11 @@ def create_app(settings: WebSettings | None = None):
         return response
 
     @app.get('/api/v1/me')
-    async def me(user=Depends(current_user), db=Depends(database)):
+    async def me(request: Request, user=Depends(current_user), db=Depends(database)):
         from bot.web.access import limits, slide_limit
+        # The app asks /me when it opens: one 'open' per person per 30 minutes — visits and returns.
+        if not await row(db, "SELECT 1 FROM events WHERE user_id=? AND kind='open' AND created_at>datetime('now','-30 minutes')", (user['uid'],)):
+            await log_event(db, user['uid'], 'open', detail=device(request), channel=channel(user))
         found = await limits(db, settings, user['uid'])
         slides = await slide_limit(db, settings, user['uid'])
         return {'user_id': user['uid'], 'is_dev': user.get('dev', False), 'is_guest': bool(user.get('invite')),
@@ -338,10 +361,21 @@ def create_app(settings: WebSettings | None = None):
                 'slide_limit': slides, 'volume_choices': list(volume_choices(slides)), 'volume_pro': volume_pro(slides),
                 'lang': i18n.current()}
 
+    @app.post('/api/v1/events', status_code=204)
+    async def client_event(body: ClientEvent, user=Depends(current_user), db=Depends(database)):
+        """What only the page knows: an error shown to the person, a button pressed. At most 30 a minute."""
+        counts, now = event_counts[user['uid']], time.monotonic()
+        while counts and counts[0] < now-60:
+            counts.popleft()
+        if len(counts) < 30:
+            counts.append(now)
+            await log_event(db, user['uid'], body.kind, detail=body.detail, channel=channel(user))
+
     @app.post('/api/v1/language')
     async def language(body: Language, user=Depends(current_user), db=Depends(database)):
         """The RU/EN switch: the interface and the new presentations (bot.i18n), the same in the bot."""
         await i18n.choose(db, user['uid'], body.lang)
+        await log_event(db, user['uid'], 'language', detail=body.lang, channel=channel(user))
         return {'lang': body.lang}
 
     async def view(db, p):
@@ -804,7 +838,7 @@ def create_app(settings: WebSettings | None = None):
     @app.get('/api/v1/projects/{sid}/files/{kind}')
     async def download(sid: int, kind: str, user=Depends(current_user), db=Depends(database)):
         path = await result_path(db, sid, kind, user)
-        await log_event(db, user['uid'], 'download', sid, kind, 'site')
+        await log_event(db, user['uid'], 'download', sid, kind, 'site' if channel(user) != 'telegram' else 'telegram')
         return FileResponse(path, filename='PowerGuide'+path.suffix, content_disposition_type='attachment')
 
     @app.post('/api/v1/projects/{sid}/files/{kind}/link')
@@ -830,6 +864,7 @@ def create_app(settings: WebSettings | None = None):
             await owned(db, sid, user)
             await cancel(db, sid)
             await db.save_artifact(sid, 'delete_requested', '1')
+        await log_event(db, user['uid'], 'delete', sid, channel=channel(user))
         from bot.web.storage import cleanup_deleted
         from bot.filelock import lock as file_lock
         with settings.db_path.with_suffix('.worker.lock').open('a') as lock:

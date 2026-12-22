@@ -2101,7 +2101,7 @@ async def cmd_cancel(message: Message, db: Database) -> None:
         await message.answer("Презентация отменена.", reply_markup=start_keyboard)
 
 
-@router.message(Command("codes", "codes6", "codes10", "codes_list"))
+@router.message(Command("codes", "codes6", "codes10", "codes_list", "stats"))
 async def cmd_codes(message: Message, db: Database) -> None:
     """Invite codes from the chat: only for PILOT_CODE_ADMIN_IDS; anyone else's /codes is ordinary text."""
     from aiogram.dispatcher.event.bases import SkipHandler
@@ -2110,7 +2110,10 @@ async def cmd_codes(message: Message, db: Database) -> None:
         raise SkipHandler
     command, _, args = (message.text or '').partition(' ')
     try:
-        if command.split('@')[0] == '/codes_list':
+        if command.split('@')[0] == '/stats':  # how people use the service: /stats [days], 7 by default
+            from bot.web.stats import stats_text
+            texts = [await stats_text(db, int(args.strip() or 7))]
+        elif command.split('@')[0] == '/codes_list':
             texts = [await code_commands.list_text(db, args.strip())]
         else:
             me = await message.bot.me()
