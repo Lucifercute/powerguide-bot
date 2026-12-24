@@ -59,6 +59,16 @@ class GeometryTests(unittest.TestCase):
         self.assertAlmostEqual(rows[1]['paths'][0]['points'][0][0], 0)
         self.assertAlmostEqual(rows[1]['paths'][0]['points'][-1][0], 600)
 
+    def test_clipped_curve_stays_one_line(self):
+        # A translucent arc split into separate segments overlaps itself and turns opaque in PowerPoint.
+        clip = '[[[0,0],[100,0],[100,100],[0,100]]]'
+        shape = '{type:"shape",x:0,y:0,w:100,h:100,paths:[{close:false,points:%s}]}'
+        inside = self.js('P.clipObjects([' + shape % '[[10,10],[30,20],[50,40],[60,70]]' + '],' + clip + ')')
+        self.assertEqual([p['points'] for p in inside[0]['paths']], [[[10,10],[30,20],[50,40],[60,70]]])
+        # Leaves the clip through the right edge and comes back: two lines, never joined across the gap.
+        crossing = self.js('P.clipObjects([' + shape % '[[50,10],[80,10],[120,10],[120,50],[80,50],[50,50]]' + '],' + clip + ')')
+        self.assertEqual([p['points'] for p in crossing[0]['paths']], [[[50,10],[80,10],[100,10]], [[100,50],[80,50],[50,50]]])
+
 
 class BrowserClippingTests(unittest.IsolatedAsyncioTestCase):
     async def test_real_css_collects_image_own_and_ancestor_clipping(self):

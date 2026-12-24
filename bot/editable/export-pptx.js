@@ -174,7 +174,15 @@ function clipObjects(objects,clips){
   const before=JSON.stringify(paths);
   for(const clip of clips)paths=paths.flatMap(p=>{
    if(p.close){const points=intersectPolygon(p.points,clip);return points.length>=3?[{...p,points}]:[];}
-   return p.points.slice(1).flatMap((q,i)=>{const points=intersectLine(p.points[i],q,clip);return points?[{close:false,points}]:[];});
+   // Adjacent pieces are joined back: separate translucent segments overlap and turn opaque.
+   const runs=[];
+   p.points.slice(1).forEach((q,i)=>{
+    const piece=intersectLine(p.points[i],q,clip);if(!piece)return;
+    const last=runs.at(-1)?.points.at(-1);
+    if(last&&Math.hypot(last[0]-piece[0][0],last[1]-piece[0][1])<1e-6)runs.at(-1).points.push(piece[1]);
+    else runs.push({close:false,points:piece});
+   });
+   return runs;
   });
   if(!paths.length)return [];
   if(JSON.stringify(paths)===before)return [o];
