@@ -37,7 +37,7 @@ EN = {
     'Не удалось проверить вход. Откройте приложение заново из Telegram': 'Could not verify the sign-in. Open the app from Telegram again',
     'Слишком много попыток входа. Попробуйте через минуту.': 'Too many sign-in attempts. Try again in a minute.',
     'Слишком много сообщений. Попробуйте через час.': 'Too many messages. Please try again in an hour.',
-    'Заполните оба поля.': 'Please fill in both fields.',
+    'Напишите ваш вопрос.': 'Please enter your question.',
     'Не удалось отправить сообщение. Попробуйте ещё раз.': 'Could not send the message. Please try again.',
     'Готово: сюда будут приходить сообщения из формы обратной связи на сайте.': 'Done: messages from the contact form on the site will come here.',
     'Слишком много попыток входа': 'Too many sign-in attempts',

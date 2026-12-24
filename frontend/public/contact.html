@@ -33,12 +33,11 @@ button:disabled{opacity:.55;cursor:default}
 <body><main>
 <nav><a href="/" data-t="home">← ПрезентацИИя</a><span><a href="#ru" data-lang="ru">Русский</a> · <a href="#en" data-lang="en">English</a></span></nav>
 <h1 data-t="title">Связаться с нами</h1>
-<p data-t="lead">Напишите агентству PowerGuide. Мы ответим по контакту, который вы укажете.</p>
 <noscript><p>Форма работает только с JavaScript / The form needs JavaScript: <a href="https://t.me/PowerGuide_ru">t.me/PowerGuide_ru</a></p></noscript>
 <form id="form">
-<label for="contact" data-t="contact">Ваш email или Telegram</label>
-<input id="contact" name="contact" required minlength="3" maxlength="200" autocomplete="email">
-<label for="text" data-t="text">Сообщение</label>
+<label for="contact" data-t="contact">Если хотите, сообщите ваши контактные данные (идеально: электронная почта и имя)</label>
+<input id="contact" name="contact" maxlength="200" autocomplete="email">
+<label for="text" data-t="text">Изложите ваш вопрос</label>
 <textarea id="text" name="text" required minlength="3" maxlength="3000"></textarea>
 <div class="trap" aria-hidden="true"><input name="website" tabindex="-1" autocomplete="off"></div>
 <button data-t="send">Отправить</button>
@@ -49,13 +48,13 @@ button:disabled{opacity:.55;cursor:default}
 <script>
 (function(){
   var T={ru:{doc:'Связаться с нами — ПрезентацИИя',home:'← ПрезентацИИя',title:'Связаться с нами',
-    lead:'Напишите агентству PowerGuide. Мы ответим по контакту, который вы укажете.',contact:'Ваш email или Telegram',text:'Сообщение',
+    contact:'Если хотите, сообщите ваши контактные данные (идеально: электронная почта и имя)',text:'Изложите ваш вопрос',
     send:'Отправить',privacy:'Как обрабатываются данные',sending:'Отправляем…',ok:'Сообщение отправлено. Спасибо!',
-    fill:'Заполните оба поля.',many:'Слишком много сообщений. Попробуйте через час.',fail:'Не удалось отправить сообщение. Попробуйте ещё раз.'},
+    fill:'Напишите ваш вопрос.',many:'Слишком много сообщений. Попробуйте через час.',fail:'Не удалось отправить сообщение. Попробуйте ещё раз.'},
    en:{doc:'Contact us — PresentAItion',home:'← PresentAItion',title:'Contact us',
-    lead:'Write to the PowerGuide agency. We will reply to the contact you leave.',contact:'Your email or Telegram',text:'Message',
+    contact:'If you like, leave your contact details (ideally your email and name)',text:'Your question',
     send:'Send',privacy:'How your data is processed',sending:'Sending…',ok:'Your message has been sent. Thank you!',
-    fill:'Please fill in both fields.',many:'Too many messages. Please try again in an hour.',fail:'Could not send the message. Please try again.'}};
+    fill:'Please enter your question.',many:'Too many messages. Please try again in an hour.',fail:'Could not send the message. Please try again.'}};
   var lang,state='',form=document.getElementById('form'),note=document.getElementById('note'),button=form.querySelector('button');
   function show(l){
     lang=l;document.documentElement.lang=l;document.title=T[l].doc;
@@ -69,7 +68,7 @@ button:disabled{opacity:.55;cursor:default}
   form.onsubmit=function(e){
     e.preventDefault();
     var contact=form.contact.value.trim(),text=form.text.value.trim();
-    if(contact.length<3||text.length<3){say('fill');(contact.length<3?form.contact:form.text).focus();return}
+    if(text.length<3){say('fill');form.text.focus();return}
     button.disabled=true;say('sending');
     fetch('/api/v1/feedback',{method:'POST',headers:{'Content-Type':'application/json'},
       body:JSON.stringify({contact:contact,text:text,lang:lang,website:form.website.value})})

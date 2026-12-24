@@ -50,7 +50,7 @@ async def remember_recipient(db, user) -> bool:
 
 
 def message_text(contact: str, text: str, lang: str) -> str:
-    return f'Сообщение с сайта ({lang})\nКонтакт: {contact}\n\n{text}'
+    return f'Сообщение с сайта ({lang})\nКонтакт: {contact or "не указан"}\n\n{text}'
 
 
 async def send(db, bot, contact: str, text: str, lang: str) -> bool:

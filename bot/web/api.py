@@ -103,7 +103,7 @@ class ClientEvent(BaseModel):
 
 
 class Feedback(BaseModel):
-    contact: str = Field(min_length=3, max_length=200)
+    contact: str = Field(default='', max_length=200)  # optional: without it there is nobody to answer
     text: str = Field(min_length=3, max_length=3000)
     lang: Literal['ru', 'en'] = 'ru'
     website: str = Field(default='', max_length=200)  # hidden in the form: only a robot fills it in
@@ -323,8 +323,8 @@ def create_app(settings: WebSettings | None = None):
     async def send_feedback(body: Feedback, request: Request, db=Depends(database)):
         """The form at /contact.html, open to everybody: the message goes to Telegram (bot.web.feedback)."""
         contact, text = ' '.join(body.contact.split()), body.text.strip()
-        if len(contact) < 3 or len(text) < 3:
-            raise HTTPException(422, 'Заполните оба поля.')
+        if len(text) < 3:
+            raise HTTPException(422, 'Напишите ваш вопрос.')
         if body.website:
             return {'ok': True}
         if not feedback_limits.allow(request.client.host if request.client else 'unknown'):

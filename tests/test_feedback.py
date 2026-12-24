@@ -69,6 +69,10 @@ class FeedbackTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn('Нужен код <b>', self.send.call_args.args[1])
         self.assertIsNone(self.send.call_args.kwargs['parse_mode'])
 
+    async def test_contact_is_optional(self):
+        self.assertEqual((await self.post(contact=' ')).status_code, 200)
+        self.assertIn('Контакт: не указан', self.send.call_args.args[1])
+
     async def test_other_people_do_not_become_the_recipient(self):
         for name in (None, 'PowerGuide_ru2', 'someone'):
             self.assertFalse(await feedback.remember_recipient(self.db, self.user(5, name)))
