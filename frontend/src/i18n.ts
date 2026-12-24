@@ -74,6 +74,7 @@ const EN: Record<string, string> = {
   'Слайд {0}': 'Slide {0}', 'Результат проверки текста': 'Text check result',
   'Презентация отменена': 'The presentation is canceled', 'Но можно сделать новую.': 'But you can make a new one.', 'Новая презентация': 'New presentation',
   'Отменить презентацию': 'Cancel the presentation', 'Удалить проект и файлы': 'Delete the project and files',
+  'Как обрабатываются данные': 'How your data is processed',
   'Ваша идея. Убедительная форма.': 'Your idea. A convincing form.', 'Сохраняем…': 'Saving…',
   'Начать новую презентацию?': 'Start a new presentation?', 'Удалить презентацию?': 'Delete the presentation?', 'Остановить работу?': 'Stop the work?',
   'Текущая незавершённая презентация будет отменена. Её генерация остановится.': 'The current unfinished presentation will be canceled. Its generation will stop.',

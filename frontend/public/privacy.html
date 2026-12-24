@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Как обрабатываются данные — ПрезентацИИя</title>
+<style>
+:root{--bg:#f6f7f9;--card:#fff;--text:#1c2430;--muted:#5d6878;--line:#dfe4ea;--accent:#0b63ce}
+@media(prefers-color-scheme:dark){:root{--bg:#12161c;--card:#1a2028;--text:#e8ecf1;--muted:#a0abba;--line:#2d3642;--accent:#7db4ff}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:16px/1.55 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+main{max-width:760px;margin:0 auto;padding:24px 20px 56px}
+nav{display:flex;justify-content:space-between;gap:16px;margin-bottom:28px}
+a{color:var(--accent)}
+h1{font-size:30px;line-height:1.2;margin:0 0 8px}
+h2{font-size:19px;margin:30px 0 8px}
+p{margin:0 0 10px}ul{margin:0;padding-left:20px}li{margin:6px 0}
+.date{color:var(--muted);font-size:14px}
+.key{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px 18px;margin:20px 0}
+.key p:last-child{margin:0}
+section+section{margin-top:56px;padding-top:40px;border-top:1px solid var(--line)}
+.js section[hidden]{display:none}.js section{margin:0;padding:0;border:0}
+</style>
+<script>document.documentElement.className='js'</script>
+</head>
+<body><main>
+<nav><a href="/">← ПрезентацИИя</a><span><a href="#ru" data-lang="ru">Русский</a> · <a href="#en" data-lang="en">English</a></span></nav>
+
+<section id="ru" lang="ru">
+<h1>Как обрабатываются данные</h1>
+<p class="date">Обновлено 24 декабря 2026 года</p>
+<div class="key">
+<p><b>Сервис работает в режиме закрытого пилота.</b> Чтобы сделать презентацию, мы передаём ваши материалы моделям ИИ и другим внешним сервисам.</p>
+<p>Не загружайте секретные сведения, а также персональные данные других людей без их согласия.</p>
+</div>
+<h2>Какие данные мы получаем</h2>
+<ul>
+<li>Ваши ответы, загруженные файлы и картинки, правки и готовые презентации.</li>
+<li>Данные аккаунта: инвайт-код, а при входе через Telegram — ваш идентификатор и имя.</li>
+<li>Журнал действий: вход, этапы работы, скачивания, ошибки.</li>
+</ul>
+<h2>Где они хранятся</h2>
+<p>На нашем сервере в облаке Oracle Cloud, во Франции.</p>
+<h2>Кому мы их передаём</h2>
+<ul>
+<li><b>Google (модели Gemini, платформа Vertex AI)</b> получает ваши ответы, файлы, картинки, план и слайды. По условиям Google эти данные не используются для обучения моделей без разрешения. Google может временно хранить их для ускорения работы и защиты от злоупотреблений. Обработка возможна в любой стране, где у Google есть дата-центры.</li>
+<li><b>Tavily (поиск в интернете)</b> получает поисковые запросы по теме презентации, но не ваши файлы. По своей политике Tavily может использовать запросы для улучшения поиска.</li>
+<li><b>Wikimedia Commons</b> получает слова для поиска фотографий.</li>
+<li><b>Telegram</b> получает переписку с ботом и файлы, если вы пользуетесь сервисом через Telegram.</li>
+</ul>
+<h2>Кто ещё видит материалы</h2>
+<p>Команда PowerGuide может просматривать материалы, чтобы разбираться в ошибках и улучшать сервис.</p>
+<h2>Сколько хранятся и как удалить</h2>
+<p>Материалы хранятся, пока вы их не удалите. Презентацию можно удалить на сайте в списке «Мои презентации»: вместе с ней удаляются ответы и файлы. В резервных копиях базы данных ответы могут сохраняться дольше. Журнал действий и учёт расходов тоже остаются.</p>
+<p>Чтобы удалить все данные аккаунта или получить их копию, напишите нам.</p>
+<h2>Cookie</h2>
+<p>Мы используем только cookie для входа, а выбранный язык сохраняем в браузере. Рекламы и сторонней аналитики на сайте нет.</p>
+<h2>Связаться с нами</h2>
+<p>Агентство PowerGuide: <a href="https://t.me/PowerGuide_ru">t.me/PowerGuide_ru</a></p>
+</section>
+
+<section id="en" lang="en">
+<h1>How your data is processed</h1>
+<p class="date">Updated December 24, 2026</p>
+<div class="key">
+<p><b>The service is in a closed pilot.</b> To make a presentation, we send your materials to AI models and other external services.</p>
+<p>Please do not upload confidential information, or other people’s personal data without their consent.</p>
+</div>
+<h2>What we receive</h2>
+<ul>
+<li>Your answers, uploaded files and pictures, edits and finished presentations.</li>
+<li>Account data: your invite code and, if you sign in through Telegram, your Telegram ID and name.</li>
+<li>An activity log: sign-ins, work stages, downloads, errors.</li>
+</ul>
+<h2>Where it is stored</h2>
+<p>On our server in Oracle Cloud, in France.</p>
+<h2>Who we share it with</h2>
+<ul>
+<li><b>Google (Gemini models on Vertex AI)</b> receives your answers, files, pictures, plan and slides. Under Google’s terms, this data is not used to train models without permission. Google may keep it temporarily to speed up processing and prevent abuse. It may be processed in any country where Google has data centers.</li>
+<li><b>Tavily (web search)</b> receives search queries on your topic, but not your files. Under its policy, Tavily may use queries to improve its search.</li>
+<li><b>Wikimedia Commons</b> receives the words used to search for photos.</li>
+<li><b>Telegram</b> receives your chat with the bot and your files if you use the service through Telegram.</li>
+</ul>
+<h2>Who else can see your materials</h2>
+<p>The PowerGuide team may view materials to investigate errors and improve the service.</p>
+<h2>How long we keep it and how to delete it</h2>
+<p>We keep your materials until you delete them. You can delete a presentation on the site, in “My presentations”; its answers and files are deleted with it. Answers may remain longer in database backups. The activity log and cost records are also kept.</p>
+<p>To delete all your account data or get a copy of it, contact us.</p>
+<h2>Cookies</h2>
+<p>We only use a sign-in cookie, and we store your language choice in the browser. The site has no ads or third-party analytics.</p>
+<h2>Contact</h2>
+<p>PowerGuide agency: <a href="https://t.me/PowerGuide_ru">t.me/PowerGuide_ru</a></p>
+</section>
+</main>
+<script>
+(function(){
+  function show(l){
+    ['ru','en'].forEach(function(x){document.getElementById(x).hidden=x!==l});
+    document.documentElement.lang=l;
+    document.title=l==='en'?'How your data is processed — PresentAItion':'Как обрабатываются данные — ПрезентацИИя';
+    document.querySelector('nav a').textContent=l==='en'?'← PresentAItion':'← ПрезентацИИя';
+  }
+  var l=location.hash.slice(1);
+  if(l!=='ru'&&l!=='en'){try{l=localStorage.getItem('powerguide-lang')}catch(e){}}
+  if(l!=='ru'&&l!=='en')l=/^(ru|uk|be|kk)\b/i.test(navigator.language||'')?'ru':'en';
+  show(l);
+  document.querySelectorAll('[data-lang]').forEach(function(a){a.onclick=function(e){e.preventDefault();show(a.dataset.lang);scrollTo(0,0)}});
+})();
+</script>
+</body></html>

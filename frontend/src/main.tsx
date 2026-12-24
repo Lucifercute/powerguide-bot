@@ -201,6 +201,7 @@ function App() {
                 await refreshList(); setPresets(await api<Preset[]>('/presets'));
               })}/>
               <p className="hint">{t('Нет кода?')} <a href={config?.request_code_url ?? 'https://t.me/PowerGuide_ru'} target="_blank" rel="noopener noreferrer">{t('Запросить')}</a></p>
+              <p className="hint"><PrivacyLink/></p>
               {config?.dev_login && <button className="primary" disabled={working} onClick={() => void execute(async () => {
                 await api('/auth/dev', { method: 'POST' }); await refreshList(); setPresets(await api<Preset[]>('/presets'));
               })}>{t('Открыть локальную версию')} <span>↗</span></button>}
@@ -247,7 +248,7 @@ function App() {
             </fieldset>
             <div className="project-tools">{project.status === 'in_progress' && project.origin === 'miniapp' && <button className="text-button" disabled={working} onClick={() => setConfirmation('cancel')}>{t('Отменить презентацию')}</button>}<button className="text-button danger" disabled={working} onClick={() => setConfirmation('delete')}>{t('Удалить проект и файлы')}</button></div>
           </>}
-        <footer>PowerGuide <span>{t('Ваша идея. Убедительная форма.')}</span></footer>
+        <footer>PowerGuide <PrivacyLink/> <span>{t('Ваша идея. Убедительная форма.')}</span></footer>
       </div>
     </main>
     {working && <div className="working" role="status"><span className="spinner"/> {t('Сохраняем…')}</div>}
@@ -702,6 +703,13 @@ function SlidePicture({project, slide: s, command, upload, limits, caption, setC
       <div className="slide-photo-form"><label>{t('Подпись к новому изображению')}<input maxLength={100} value={caption} onChange={e => setCaption(e.target.value)} placeholder={t('Необязательно, до 100 символов')}/></label><label className="upload-link">{t('＋ Загрузить новое')}<input type="file" accept="image/jpeg,image/png,image/webp" onChange={e => { void upload('slide', e.currentTarget.files, s.number, caption); e.currentTarget.value=''; setOpen(false); }}/></label></div>
     </div>}
   </div>;
+}
+
+// The page about data (24.12.2026): a plain link, nothing to accept. The language goes in the address:
+// Telegram opens the page in another browser, which does not know the choice made here.
+function PrivacyLink() {
+  const path = `/privacy.html#${language()}`;
+  return <a href={path} target="_blank" rel="noopener" onClick={e => { if (inTelegram()) { e.preventDefault(); openExternal(window.location.origin + path); } }}>{t('Как обрабатываются данные')}</a>;
 }
 
 // «Поддержать проект» (15.12.2026): PayPal by link; Telegram Stars by invoice inside Telegram.
