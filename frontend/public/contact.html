@@ -1,0 +1,87 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Связаться с нами — ПрезентацИИя</title>
+<style>
+:root{--bg:#f6f7f9;--card:#fff;--text:#1c2430;--muted:#5d6878;--line:#dfe4ea;--accent:#0b63ce}
+@media(prefers-color-scheme:dark){:root{--bg:#12161c;--card:#1a2028;--text:#e8ecf1;--muted:#a0abba;--line:#2d3642;--accent:#7db4ff}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:16px/1.55 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+main{max-width:760px;margin:0 auto;padding:24px 20px 56px}
+nav{display:flex;justify-content:space-between;gap:16px;margin-bottom:28px}
+a{color:var(--accent)}
+h1{font-size:30px;line-height:1.2;margin:0 0 8px}
+h2{font-size:19px;margin:30px 0 8px}
+p{margin:0 0 10px}ul{margin:0;padding-left:20px}li{margin:6px 0}
+.date{color:var(--muted);font-size:14px}
+.key{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px 18px;margin:20px 0}
+.key p:last-child{margin:0}
+section+section{margin-top:56px;padding-top:40px;border-top:1px solid var(--line)}
+.js section[hidden]{display:none}.js section{margin:0;padding:0;border:0}
+label{display:block;font-weight:600;margin:20px 0 6px}
+input,textarea{width:100%;font:inherit;color:var(--text);background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px 14px}
+textarea{min-height:160px;resize:vertical}
+button{font:inherit;font-weight:600;color:#fff;background:#0b63ce;border:0;border-radius:10px;padding:12px 28px;margin-top:20px;cursor:pointer}
+button:disabled{opacity:.55;cursor:default}
+.trap{position:absolute;left:-9999px}
+#note{margin-top:16px;font-weight:600}
+[hidden]{display:none!important}
+</style>
+</head>
+<body><main>
+<nav><a href="/" data-t="home">← ПрезентацИИя</a><span><a href="#ru" data-lang="ru">Русский</a> · <a href="#en" data-lang="en">English</a></span></nav>
+<h1 data-t="title">Связаться с нами</h1>
+<p data-t="lead">Напишите агентству PowerGuide. Мы ответим по контакту, который вы укажете.</p>
+<noscript><p>Форма работает только с JavaScript / The form needs JavaScript: <a href="https://t.me/PowerGuide_ru">t.me/PowerGuide_ru</a></p></noscript>
+<form id="form">
+<label for="contact" data-t="contact">Ваш email или Telegram</label>
+<input id="contact" name="contact" required minlength="3" maxlength="200" autocomplete="email">
+<label for="text" data-t="text">Сообщение</label>
+<textarea id="text" name="text" required minlength="3" maxlength="3000"></textarea>
+<div class="trap" aria-hidden="true"><input name="website" tabindex="-1" autocomplete="off"></div>
+<button data-t="send">Отправить</button>
+</form>
+<p id="note" role="status"></p>
+<p class="date"><a id="privacy" href="/privacy.html#ru" data-t="privacy">Как обрабатываются данные</a></p>
+</main>
+<script>
+(function(){
+  var T={ru:{doc:'Связаться с нами — ПрезентацИИя',home:'← ПрезентацИИя',title:'Связаться с нами',
+    lead:'Напишите агентству PowerGuide. Мы ответим по контакту, который вы укажете.',contact:'Ваш email или Telegram',text:'Сообщение',
+    send:'Отправить',privacy:'Как обрабатываются данные',sending:'Отправляем…',ok:'Сообщение отправлено. Спасибо!',
+    fill:'Заполните оба поля.',many:'Слишком много сообщений. Попробуйте через час.',fail:'Не удалось отправить сообщение. Попробуйте ещё раз.'},
+   en:{doc:'Contact us — PresentAItion',home:'← PresentAItion',title:'Contact us',
+    lead:'Write to the PowerGuide agency. We will reply to the contact you leave.',contact:'Your email or Telegram',text:'Message',
+    send:'Send',privacy:'How your data is processed',sending:'Sending…',ok:'Your message has been sent. Thank you!',
+    fill:'Please fill in both fields.',many:'Too many messages. Please try again in an hour.',fail:'Could not send the message. Please try again.'}};
+  var lang,state='',form=document.getElementById('form'),note=document.getElementById('note'),button=form.querySelector('button');
+  function show(l){
+    lang=l;document.documentElement.lang=l;document.title=T[l].doc;
+    document.querySelectorAll('[data-t]').forEach(function(e){e.textContent=T[l][e.dataset.t]});
+    document.getElementById('privacy').href='/privacy.html#'+l;
+    note.textContent=state?T[l][state]:'';
+  }
+  function say(s){state=s;note.textContent=s?T[lang][s]:''}
+  // The browser's own hints would be in the browser's language, not in the chosen one.
+  form.noValidate=true;
+  form.onsubmit=function(e){
+    e.preventDefault();
+    var contact=form.contact.value.trim(),text=form.text.value.trim();
+    if(contact.length<3||text.length<3){say('fill');(contact.length<3?form.contact:form.text).focus();return}
+    button.disabled=true;say('sending');
+    fetch('/api/v1/feedback',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({contact:contact,text:text,lang:lang,website:form.website.value})})
+    .then(function(r){if(r.ok){form.hidden=true;say('ok')}else say(r.status===429?'many':r.status===422?'fill':'fail')},function(){say('fail')})
+    .then(function(){button.disabled=false});
+  };
+  var l=location.hash.slice(1);
+  if(!T[l]){try{l=localStorage.getItem('powerguide-lang')}catch(e){}}
+  if(!T[l])l=/^(ru|uk|be|kk)\b/i.test(navigator.language||'')?'ru':'en';
+  show(l);
+  document.querySelectorAll('[data-lang]').forEach(function(a){a.onclick=function(e){e.preventDefault();var l=a.dataset.lang;
+    try{localStorage.setItem('powerguide-lang',l)}catch(x){}history.replaceState(null,'','#'+l);show(l)}});
+})();
+</script>
+</body></html>

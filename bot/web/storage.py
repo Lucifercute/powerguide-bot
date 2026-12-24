@@ -137,6 +137,9 @@ async def migrate(conn):
             created_at TEXT    NOT NULL DEFAULT (datetime('now')))''')
         await conn.execute('CREATE INDEX IF NOT EXISTS events_by_time ON events(created_at)')
         await conn.execute('INSERT OR IGNORE INTO schema_migrations VALUES (9)')
+    if 10 not in versions:  # who gets the messages of the site's form (24.12.2026, bot.web.feedback)
+        await conn.execute('CREATE TABLE IF NOT EXISTS feedback_recipient (id INTEGER PRIMARY KEY CHECK(id=1), user_id INTEGER NOT NULL)')
+        await conn.execute('INSERT OR IGNORE INTO schema_migrations VALUES (10)')
 
 
 async def log_event(db, user_id, kind, session_id=None, detail=None, channel=None):

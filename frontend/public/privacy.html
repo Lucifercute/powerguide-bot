@@ -46,7 +46,7 @@ section+section{margin-top:56px;padding-top:40px;border-top:1px solid var(--line
 <li><b>Google (модели Gemini, платформа Vertex AI)</b> получает ваши ответы, файлы, картинки, план и слайды. По условиям Google эти данные не используются для обучения моделей без разрешения. Google может временно хранить их для ускорения работы и защиты от злоупотреблений. Обработка возможна в любой стране, где у Google есть дата-центры.</li>
 <li><b>Tavily (поиск в интернете)</b> получает поисковые запросы по теме презентации, но не ваши файлы. По своей политике Tavily может использовать запросы для улучшения поиска.</li>
 <li><b>Wikimedia Commons</b> получает слова для поиска фотографий.</li>
-<li><b>Telegram</b> получает переписку с ботом и файлы, если вы пользуетесь сервисом через Telegram.</li>
+<li><b>Telegram</b> получает переписку с ботом и файлы, если вы пользуетесь сервисом через Telegram. Через Telegram к нам приходят и сообщения из формы обратной связи.</li>
 </ul>
 <h2>Кто ещё видит материалы</h2>
 <p>Команда PowerGuide может просматривать материалы, чтобы разбираться в ошибках и улучшать сервис.</p>
@@ -55,8 +55,7 @@ section+section{margin-top:56px;padding-top:40px;border-top:1px solid var(--line
 <p>Чтобы удалить все данные аккаунта или получить их копию, напишите нам.</p>
 <h2>Cookie</h2>
 <p>Мы используем только cookie для входа, а выбранный язык сохраняем в браузере. Рекламы и сторонней аналитики на сайте нет.</p>
-<h2>Связаться с нами</h2>
-<p>Агентство PowerGuide: <a href="https://t.me/PowerGuide_ru">t.me/PowerGuide_ru</a></p>
+<h2><a href="/contact.html#ru">Связаться с нами</a></h2>
 </section>
 
 <section id="en" lang="en">
@@ -79,7 +78,7 @@ section+section{margin-top:56px;padding-top:40px;border-top:1px solid var(--line
 <li><b>Google (Gemini models on Vertex AI)</b> receives your answers, files, pictures, plan and slides. Under Google’s terms, this data is not used to train models without permission. Google may keep it temporarily to speed up processing and prevent abuse. It may be processed in any country where Google has data centers.</li>
 <li><b>Tavily (web search)</b> receives search queries on your topic, but not your files. Under its policy, Tavily may use queries to improve its search.</li>
 <li><b>Wikimedia Commons</b> receives the words used to search for photos.</li>
-<li><b>Telegram</b> receives your chat with the bot and your files if you use the service through Telegram.</li>
+<li><b>Telegram</b> receives your chat with the bot and your files if you use the service through Telegram. Messages from the contact form also reach us through Telegram.</li>
 </ul>
 <h2>Who else can see your materials</h2>
 <p>The PowerGuide team may view materials to investigate errors and improve the service.</p>
@@ -88,8 +87,7 @@ section+section{margin-top:56px;padding-top:40px;border-top:1px solid var(--line
 <p>To delete all your account data or get a copy of it, contact us.</p>
 <h2>Cookies</h2>
 <p>We only use a sign-in cookie, and we store your language choice in the browser. The site has no ads or third-party analytics.</p>
-<h2>Contact</h2>
-<p>PowerGuide agency: <a href="https://t.me/PowerGuide_ru">t.me/PowerGuide_ru</a></p>
+<h2><a href="/contact.html#en">Contact us</a></h2>
 </section>
 </main>
 <script>
@@ -104,7 +102,7 @@ section+section{margin-top:56px;padding-top:40px;border-top:1px solid var(--line
   if(l!=='ru'&&l!=='en'){try{l=localStorage.getItem('powerguide-lang')}catch(e){}}
   if(l!=='ru'&&l!=='en')l=/^(ru|uk|be|kk)\b/i.test(navigator.language||'')?'ru':'en';
   show(l);
-  document.querySelectorAll('[data-lang]').forEach(function(a){a.onclick=function(e){e.preventDefault();show(a.dataset.lang);scrollTo(0,0)}});
+  document.querySelectorAll('[data-lang]').forEach(function(a){a.onclick=function(e){e.preventDefault();var l=a.dataset.lang;try{localStorage.setItem('powerguide-lang',l)}catch(x){}history.replaceState(null,'','#'+l);show(l);scrollTo(0,0)}});
 })();
 </script>
 </body></html>

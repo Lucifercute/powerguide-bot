@@ -82,6 +82,11 @@ class PilotMiddleware(BaseMiddleware):
             db.queue_settings = self.settings
             data['db'] = db
             try:
+                from bot.web import feedback
+                if not callback and await feedback.remember_recipient(db, user):
+                    await message.answer(feedback.RECIPIENT_SET)
+                    if not await is_allowed(db, self.settings, user.id):
+                        return
                 from bot import support
                 if support.is_support_event(None if callback else getattr(message, 'text', None),
                                             event.data if callback else None,

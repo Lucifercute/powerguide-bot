@@ -102,6 +102,13 @@ class ClientEvent(BaseModel):
     detail: str = Field(min_length=1, max_length=200)
 
 
+class Feedback(BaseModel):
+    contact: str = Field(min_length=3, max_length=200)
+    text: str = Field(min_length=3, max_length=3000)
+    lang: Literal['ru', 'en'] = 'ru'
+    website: str = Field(default='', max_length=200)  # hidden in the form: only a robot fills it in
+
+
 class SupportInvoice(BaseModel):
     stars: int
 
@@ -164,6 +171,8 @@ def create_app(settings: WebSettings | None = None):
     app.state.settings = settings
     login_attempts = defaultdict(deque)
     event_counts = defaultdict(deque)
+    from bot.web import feedback
+    feedback_limits = feedback.Limits()
 
     def channel(user):
         """Where the person works: the site (signed in by code) or the mini app in Telegram."""
@@ -309,6 +318,25 @@ def create_app(settings: WebSettings | None = None):
                 'pro_message': i18n.tr(PRO_STUB, request_language(request)), 'volume_choices': list(volume_choices()), 'volume_pro': VOLUME_PRO, 'usage_choices': list(USAGE_CHOICES),
                 'support': {'paypal': support.PAYPAL_URL, 'stars': list(support.STARS)},
                 'about': i18n.tr(ABOUT, request_language(request)), 'lang': request_language(request)}
+
+    @app.post('/api/v1/feedback')
+    async def send_feedback(body: Feedback, request: Request, db=Depends(database)):
+        """The form at /contact.html, open to everybody: the message goes to Telegram (bot.web.feedback)."""
+        contact, text = ' '.join(body.contact.split()), body.text.strip()
+        if len(contact) < 3 or len(text) < 3:
+            raise HTTPException(422, 'Заполните оба поля.')
+        if body.website:
+            return {'ok': True}
+        if not feedback_limits.allow(request.client.host if request.client else 'unknown'):
+            raise HTTPException(429, 'Слишком много сообщений. Попробуйте через час.')
+        sent = False
+        if settings.bot_token:
+            from aiogram import Bot
+            async with Bot(settings.bot_token).context() as bot:
+                sent = await feedback.send(db, bot, contact, text, body.lang)
+        if not sent:
+            raise HTTPException(503, 'Не удалось отправить сообщение. Попробуйте ещё раз.')
+        return {'ok': True}
 
     @app.post('/api/v1/support/invoice')
     async def support_invoice(body: SupportInvoice, user=Depends(current_user)):
