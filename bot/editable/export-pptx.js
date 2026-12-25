@@ -487,8 +487,32 @@ function measureComposition(slide,root){
   panelCount:panels.length,panelAreaRatio:Math.round(Math.min(1,panels.reduce((sum,p)=>sum+p.box.w*p.box.h,0)/(W*H))*1000)/1000,
   panels:panels.map(p=>Object.fromEntries(Object.entries(p.box).map(([k,v])=>[k,Math.round(v)])))};
 }
+const SCHEMES=['process','timeline','network'],TITLE_GAP=24,TIGHT_GAP=12; // px at 900: the wanted gap and the one that is a defect
+function seen(o){ // a transparent container is an object too, but there is nothing to see
+ if(o.type==='text'||o.type==='image')return true;
+ const paints=[...(o.fill?.stops?o.fill.stops.map(s=>s.color):[o.fill]),o.stroke?.color];
+ return paints.some(c=>c&&(c.alpha??1)>.02);
+}
+function titlesOf(objects){
+ const texts=objects.filter(o=>o.type==='text'),largest=Math.max(0,...texts.map(o=>o.fontSize));
+ return texts.filter(o=>o.fontSize>=largest-.5&&o.y<H*.35);
+}
+// A scheme alone under the title stands in the middle of the free height, not right under the title.
+// own: the scheme's objects, all: the slide's. Returns how far down it goes, 0 — it stays.
+function schemeShift(own,all){
+ const ink=own.map(flatBox).filter(seen),objects=all.map(flatBox),titles=titlesOf(objects.filter(o=>!own.includes(o)));
+ if(!ink.length||!titles.length)return 0;
+ const top=Math.max(...titles.map(o=>o.y+o.h))+TITLE_GAP*H/900,bottom=H*.9;
+ const mine=new Set(own),others=all.filter(o=>!mine.has(o)&&seen(o)&&o.name!=='Original preset raster background').map(flatBox);
+ if(others.some(o=>!titles.some(t=>t.x===o.x&&t.y===o.y&&t.text===o.text)&&o.y+o.h>top&&!(o.w>W*.9&&o.h>H*.5)))return 0;
+ const y0=Math.min(...ink.map(o=>o.y)),y1=Math.max(...ink.map(o=>o.y+o.h));
+ const shift=top+(bottom-top-(y1-y0))/2-y0;
+ return y1-y0<bottom-top&&shift>H*.02?Math.round(shift):0;
+}
 function measureLayout(slide,all,number){
- const objects=all.map(flatBox);
+ const scheme=SCHEMES.includes(slide.dataset.visualType);
+ // Only the schemes are measured by what is seen: other slides keep their thresholds.
+ const objects=all.filter(o=>!scheme||seen(o)).map(flatBox);
  // Free area: below the title (largest text in the upper third) to the bottom margin.
  const texts=objects.filter(o=>o.type==='text'),largest=Math.max(0,...texts.map(o=>o.fontSize));
  const titles=texts.filter(o=>o.fontSize>=largest-.5&&o.y<H*.35);
@@ -498,7 +522,11 @@ function measureLayout(slide,all,number){
   &&!(o.type==='text'&&o.fontSize<=smallest+.5&&o.y>bottom-H*.12)&&!(o.w>W*.9&&o.h>H*.5));
  if(!body.length)return {slide:number,visualType:slide.dataset.visualType,region:{y:top,h:bottom-top},content:null};
  const y0=Math.max(top,Math.min(...body.map(o=>o.y))),y1=Math.min(bottom,Math.max(...body.map(o=>o.y+o.h)));
- return {slide:number,visualType:slide.dataset.visualType,region:{y:Math.round(top),h:Math.round(bottom-top)},content:{y:Math.round(y0),h:Math.round(Math.max(0,y1-y0))}};
+ const titleBottom=titles.length?Math.max(...titles.map(o=>o.y+o.h)):null,root=slide.getBoundingClientRect();
+ const tight=titles.length?[...slide.querySelectorAll('img[data-user-slide]:not([data-full-bleed])')].map(i=>rect(i,root))
+  .filter(r=>r.y>Math.min(...titles.map(o=>o.y))&&titles.some(o=>o.x<r.x+r.w&&o.x+o.w>r.x)).map(r=>Math.round(r.y-titleBottom)).filter(g=>g<TIGHT_GAP*H/900):[];
+ return {slide:number,visualType:slide.dataset.visualType,titleBottom:titleBottom===null?null:Math.round(titleBottom),
+  ...(tight.length?{photoGap:Math.min(...tight)}:{}),region:{y:Math.round(top),h:Math.round(bottom-top)},content:{y:Math.round(y0),h:Math.round(Math.max(0,y1-y0))}};
 }
 // A word wider than its block: shrink that element's font (not below the minimum or 75 % of
 // the original). Words are never split: wrapping inside a word is disabled for the whole deck.
@@ -746,12 +774,14 @@ async function collectSlides(options={}){
   for(const slide of slides)slide.style.cssText+=`;display:${displays.get(slide)}!important;width:${W}px!important;height:${H}px!important;transform:none!important;flex-shrink:0!important;`;
   const results=[];
   for(const slide of slides){
-   const userPhotos=measureUserPhotos(slide),fit=fitWords(slide,minFont,minDetail),shrunk=options.shrink?shrinkOverflow(slide):[],collisions=measureCollisions(slide),busy=measureBusy(slide);
-   const root=slide.getBoundingClientRect(),objects=[];
+   const userPhotos=measureUserPhotos(slide),fit=fitWords(slide,minFont,minDetail),shrunk=options.shrink?shrinkOverflow(slide):[];
+   const root=slide.getBoundingClientRect(),objects=[],scheme=SCHEMES.includes(slide.dataset.visualType)&&slide.querySelector(`[data-infographic="${slide.dataset.visualType}"]`);
+   let own=null;
    const bg=getComputedStyle(slide).backgroundImage;
    const raster=bg.match(/^url\(["']?(data:image\/[^;]+;base64,[A-Za-z0-9+/=]+)["']?\)$/);
    if(raster){const img=new Image();img.src=raster[1];await img.decode();objects.push({type:'image',x:0,y:0,w:W,h:H,data:raster[1],crop:coverCrop(img.naturalWidth,img.naturalHeight,W,H),name:'Original preset raster background'});}
    function walk(el,clips=[],skipTurn=false){
+    if(el===scheme&&!own){const start=objects.length;own=[];walk(el,clips,skipTurn);own=objects.slice(start);return;}
     const c=getComputedStyle(el);if(c.display==='none'||c.visibility==='hidden'||c.opacity==='0'||['STYLE','SCRIPT'].includes(el.tagName))return;
     const spin=el!==slide&&!skipTurn&&turn(c);
     if(spin){ // measured straight, then turned as a whole; the styles come back before the next element
@@ -784,6 +814,17 @@ async function collectSlides(options={}){
     const children=Array.from(el.childNodes).sort((a,b)=>(a.nodeType===1?parseInt(getComputedStyle(a).zIndex)||0:0)-(b.nodeType===1?parseInt(getComputedStyle(b).zIndex)||0:0));
     for(const node of children){if(node.nodeType===3)objects.push(...textObjects(node,root));else if(node.nodeType===1)walk(node,childClips);}
    }
+   if(scheme){
+    walk(slide);
+    let shift=schemeShift(own||[],objects);const before=measureBusy(slide).length;
+    for(;shift>H*.02;shift=Math.round(shift/2)){ // not onto the decor
+     scheme.style.setProperty('translate',`0 ${shift}px`,'important');
+     if(measureBusy(slide).length<=before)break;
+     scheme.style.removeProperty('translate');
+    }
+    objects.splice(0,objects.length,...objects.filter(o=>o.name==='Original preset raster background'));own=[];
+   }
+   const collisions=measureCollisions(slide),busy=measureBusy(slide);
    walk(slide);
    results.push({background:visibleBackground(slide),objects,fit,shrunk,collisions,busy,userPhotos,composition:measureComposition(slide,root),layout:measureLayout(slide,objects,results.length+1)});
   }

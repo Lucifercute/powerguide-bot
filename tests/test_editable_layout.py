@@ -18,7 +18,7 @@ class LayoutRuleTests(unittest.TestCase):
                 {'slide': 3, 'visualType': 'text', 'region': region, 'content': {'y': 100, 'h': 420}},
                 {'slide': 4, 'visualType': 'table', 'region': region, 'content': {'y': 130, 'h': 600}}]
         found = {i['slide']: i['reason'] for i in layout_issues(rows)}
-        self.assertEqual(found, {2: 'undersized_content', 3: 'top_heavy'})
+        self.assertEqual(found, {2: 'small_scheme', 3: 'top_heavy'})
 
 
 class BrowserLayoutTests(unittest.IsolatedAsyncioTestCase):

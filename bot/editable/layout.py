@@ -6,6 +6,9 @@ MIN_FONT_PX = 20
 # Details (the lower floor of a presentation for reading, block data-tier="2"): 10 pt in PowerPoint.
 MIN_DETAIL_FONT_PX = 17
 EXEMPT = {'cover', 'closing'}
+SCHEMES = {'process', 'timeline', 'network'}
+SCHEME_COVERAGE = .4  # a row of steps is limited by the width: the code puts it in the middle (export-pptx.js)
+PHOTO_GAP = 'photo_at_title'
 
 
 def layout_issues(rows):
@@ -17,7 +20,20 @@ def layout_issues(rows):
         region, content = row['region'], row['content']
         if region['h'] <= 0:
             continue
+        if 'photoGap' in row:
+            issues.append({'slide': row['slide'], 'reason': PHOTO_GAP, 'title_bottom': row['titleBottom'],
+                           'hint': f'Фото стоит вплотную к заголовку: между ними {row["photoGap"]} px. '
+                                   'Опусти фото и блоки рядом с ним, чтобы под заголовком было не меньше 24 px; '
+                                   'если снизу мало места — уменьши их, пропорции фото сохрани. '
+                                   'Заголовок не меняй: та же ширина, те же место, кегль и переносы строк.'})
         coverage = content['h'] / region['h']
+        if row.get('visualType') in SCHEMES:
+            if coverage < SCHEME_COVERAGE:
+                issues.append({'slide': row['slide'], 'reason': 'small_scheme', 'height_coverage': round(coverage, 3),
+                               'hint': f'Схема мелкая: занимает {coverage:.0%} высоты под заголовком. Увеличь сами фигуры узлов, '
+                                       'иконки и кегль подписей, насколько позволяет ширина узла; слова не разрывай. '
+                                       'Пустые контейнеры не растягивай, новый текст не добавляй.'})
+            continue
         lower = (region['y'] + region['h'] - content['y'] - content['h']) / region['h']
         upper = (content['y'] - region['y']) / region['h']
         if coverage < .55:

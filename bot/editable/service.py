@@ -30,12 +30,13 @@ from . import prompts
 from .browser import chrome_path, render
 from .html import (assemble, normalize_markup, package, photo_markup, photo_spec, slide_contract, text_fallback_markup,
                    text_fallback_spec, validate_markup, validate_plan)
+from .layout import PHOTO_GAP
 from .placement import SCHEME_SHARE, SCHEME_SHARE_TIGHT, scheme_box, with_photo
 from .models import SlideMarkup, SlideReview, VisualPlan
 
 log = logging.getLogger(__name__)
 
-EXPORT_VERSION = 14
+EXPORT_VERSION = 15
 # A ceiling on waiting for illustrations (11.12.2026): Google's shared image quota answers 429 at times,
 # and retries once took 19 minutes. A picture not ready in time is left out; the slide goes without it.
 IMAGE_WAIT = 210  # seconds for one illustration, retries included
@@ -436,13 +437,13 @@ class EditableService:
         # по зоне контента паспорта (25.12), а с фото пользователя место делится между ними (placement).
         style = context.get('style_description', '')
 
-        def scheme_zone(spec, tight=False):
+        def scheme_zone(spec, tight=False, title_bottom=None):
             if spec.visual_type not in SCHEME_TYPES:
                 return ''
             place, (zone_w, zone_h) = '', scheme_box(style, width, height)
             if (photo := pictures.get(spec.number)):
                 boxes = with_photo(style, width, height, photo.width / photo.height, spec.visual_type,
-                                   SCHEME_SHARE_TIGHT if tight else SCHEME_SHARE)
+                                   SCHEME_SHARE_TIGHT if tight else SCHEME_SHARE, title_bottom)
                 (px, py, pw, ph), (sx, sy, zone_w, zone_h) = boxes['photo'], boxes['scheme']
                 place = (f'\nМЕСТО СХЕМЫ И ФОТО рассчитано кодом, от левого верхнего угла слайда: фото — left {px}, top {py}, '
                          f'width {pw}, height {ph} px; блок схемы — left {sx}, top {sy}, width {zone_w}, height {zone_h} px. '
@@ -454,9 +455,9 @@ class EditableService:
                     'на краю узла, наконечник направлен по линии. Фигуры постоянной формы (круг, шестиугольник) — в px '
                     'с пропорциями самой фигуры, блок их не растягивает. Текст внутри узла переносится в его ширине.')
 
-        def prompt_for(spec, extra='', tight=False):
+        def prompt_for(spec, extra='', tight=False, title_bottom=None):
             return (base + slide_contract(spec, spec.number in pictures, pictures.get(spec.number), spec.visual_type in SCHEME_TYPES)
-                    + scheme_zone(spec, tight) + extra)
+                    + scheme_zone(spec, tight, title_bottom) + extra)
 
         self.simplified = set()
         markups = await self._slides(folder, plan, [n for n in numbers if n not in photos], prompt_for, pictures, background)
@@ -490,8 +491,9 @@ class EditableService:
                 break
             await status(f'Дорабатываю слайды: {", ".join(map(str, sorted(issues)))}…')
             repaired = sorted(issues)
+            under_title = {i['slide']: i['title_bottom'] for i in result.get('layoutIssues', []) if i['reason'] == PHOTO_GAP}
 
-            def repair_prompt(spec, issues=issues):
+            def repair_prompt(spec, issues=issues, under_title=under_title):
                 return prompt_for(spec, '\nИСПРАВЬ ВЁРСТКУ ЭТОГО СЛАЙДА по замечаниям проверки готового рендера. '
                                   'Image 2 — рендер твоей текущей версии, как его видит зритель: найди на нём '
                                   'каждое замечание и другие видимые дефекты. '
@@ -499,7 +501,8 @@ class EditableService:
                                   + '\n- '.join(issues[spec.number])
                                   + '\nPREVIOUS_SLIDE\n' + markups[spec.number].model_dump_json(),
                                   # the text did not fit beside the photo: more room for the scheme
-                                  tight=any(word in i for i in issues[spec.number] for word in TEXT_DOES_NOT_FIT))
+                                  tight=any(word in i for i in issues[spec.number] for word in TEXT_DOES_NOT_FIT),
+                                  title_bottom=under_title.get(spec.number))
 
             def render_of(n):
                 return [('Image 2: current render of this slide.',

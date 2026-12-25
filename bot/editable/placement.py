@@ -7,6 +7,7 @@ TITLE = .18  # of the slide's height: a two-line title at the top of the content
 MAX_HEIGHT = .58
 SCHEME_SHARE, SCHEME_SHARE_TIGHT = .5, .6  # of the zone beside a photo; the second — when the text did not fit
 GAP = .02  # of the slide's width
+TITLE_GAP = .03  # of its height: between the title and what is under it
 
 
 def area(style: str, width: int, height: int) -> tuple[int, int, int, int]:
@@ -28,11 +29,14 @@ def scheme_box(style, width, height) -> tuple[int, int]:
     return w, min(h, round(height * MAX_HEIGHT))
 
 
-def with_photo(style, width, height, ratio, visual_type, share=SCHEME_SHARE) -> dict:
+def with_photo(style, width, height, ratio, visual_type, share=SCHEME_SHARE, title_bottom=None) -> dict:
     """The scheme and the photo in the same place: {'photo': (left, top, w, h), 'scheme': (…), 'side': bool}.
     Beside each other or one above the other — whichever shows both larger, by the photo's proportions and the
-    scheme's shape. The photo never takes more than 1 − share; what it leaves free goes to the scheme."""
+    scheme's shape. title_bottom: px, measured on the rendered slide. The photo never takes more than 1 − share; what it leaves free goes to the scheme."""
     left, top, w, h = area(style, width, height)
+    if title_bottom:  # as rendered: a long title takes more than the usual two lines
+        lower = min(max(top, round(title_bottom + TITLE_GAP * height)), top + h // 2)
+        top, h = lower, h - (lower - top)
     gap = round(width * GAP)
     wish = ELONGATED if visual_type in ('process', 'timeline') else COMPACT
 
