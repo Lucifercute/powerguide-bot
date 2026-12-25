@@ -149,6 +149,8 @@ def finish(answer: PassportAnswer, example: str, available: dict, reference_font
                  f'числа — {fonts["numbers"]}. Доступны начертания 400 и 700. '
                  'Для значимых чисел используй data-font-role="numbers".\n')
     passport, fixes = fix_contrast(passport)
+    passport, filled = fill_series(passport)
+    fixes += filled
     lines = [l for l in details_common.splitlines() if not l.startswith('- Цвет детали')]
     details = '\n'.join(lines).strip() + '\n' + details_line(passport)
     chosen = {fonts['heading'], fonts['body']}
@@ -296,6 +298,53 @@ def _shift_back(passport, col, fg, back, need):
     passport = re.sub(r'(--series-1\s*:\s*)' + re.escape(old) + ';', lambda m: m.group(1) + new + ';', passport, count=1)
     col[back] = rgb
     return passport, [f'{back}: {old} → {new} (для {fg})']
+
+
+SERIES = 5  # a donut has up to five parts (prompt editable_visual_plan)
+SERIES_APART = 9  # OKLab ×100: closer colours read as one
+
+
+def _oklab(rgb):
+    r, g, b = ((c / 255) / 12.92 if c / 255 <= .04045 else ((c / 255 + .055) / 1.055) ** 2.4 for c in rgb)
+    l = (.4122214708 * r + .5363325363 * g + .0514459929 * b) ** (1 / 3)
+    m = (.2119034982 * r + .6806995451 * g + .1073969566 * b) ** (1 / 3)
+    s = (.0883024619 * r + .2817188376 * g + .6299787005 * b) ** (1 / 3)
+    return (.2104542553 * l + .793617785 * m - .0040720468 * s, 1.9779984951 * l - 2.428592205 * m + .4505937099 * s,
+            .0259040371 * l + .7827717662 * m - .808675766 * s)
+
+
+def distance(a, b):
+    return 100 * sum((x - y) ** 2 for x, y in zip(_oklab(a), _oklab(b))) ** .5
+
+
+def fill_series(passport):
+    """Five solid chart colours that differ from each other and from the panel. A missing, transparent or
+    repeated one is replaced: a shade of the accent or a neutral, the farthest from the others."""
+    t = tokens(passport)
+    start = hexrgb(t.get('primary', ''))[0]
+    if start is None or 'series-1' not in t:
+        return passport, []
+    back = hexrgb(t.get('surface', ''))[0] if hexrgb(t.get('surface', ''))[1] == 1.0 else None
+    chosen, wrong, fixes = [], [], []
+    for i in range(1, SERIES + 1):
+        rgb, alpha = hexrgb(t.get(f'series-{i}', ''))
+        if rgb and alpha == 1.0 and all(distance(rgb, c) >= SERIES_APART for c in chosen + ([back] if back and i > 1 else [])):
+            chosen.append(rgb)
+        else:
+            wrong.append(i)
+    h, _, s = colorsys.rgb_to_hls(*[c / 255 for c in start])
+    pool = [tuple(round(c * 255) for c in colorsys.hls_to_rgb(h, l / 100, k)) for l in range(15, 90, 5) for k in (s, s * .45, .04)]
+    for i in wrong:
+        rgb = max(pool, key=lambda c: min(distance(c, x) for x in chosen + ([back] if back else [start])))
+        chosen.append(rgb)
+        name, new, old = f'series-{i}', '#%02X%02X%02X' % rgb, t.get(f'series-{i}')
+        if old is None:  # after the last of the series
+            last = list(re.finditer(r'--series-\d\s*:[^;]+;', passport))[-1].end()
+            passport = passport[:last] + f' --{name}:{new};' + passport[last:]
+        else:
+            passport = _set(passport, name, new)
+        fixes.append(f'{name}: {(old or "нет").strip()} → {new}')
+    return passport, fixes
 
 
 def details_line(passport):

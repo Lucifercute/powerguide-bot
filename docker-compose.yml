@@ -8,6 +8,9 @@ x-app: &app
   environment:
     # Chat and Mini App share the job queue only in pilot mode.
     PILOT_ENABLED: "1"
+    # Old files are deleted on the server: materials after the presentation is made, working files in 7 days,
+    # results in 3 months (bot/web/retention.py, the same as on the privacy page).
+    STORAGE_CLEANUP: "1"
   # Same uid as the host user (opc), so files in data/ stay editable from the host.
   user: "1000:1000"
   volumes:

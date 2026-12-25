@@ -5,9 +5,12 @@ transaction while awaiting Google, Telegram, file conversion or another process.
 """
 import json
 import logging
+import time
 
 
 log = logging.getLogger(__name__)
+CLEANUP_PAUSE = 600  # seconds before the next try to delete a folder that could not be deleted
+_cleanup_later: dict[int, float] = {}
 
 
 async def migrate(conn):
@@ -140,6 +143,12 @@ async def migrate(conn):
     if 10 not in versions:  # who gets the messages of the site's form (24.12.2026, bot.web.feedback)
         await conn.execute('CREATE TABLE IF NOT EXISTS feedback_recipient (id INTEGER PRIMARY KEY CHECK(id=1), user_id INTEGER NOT NULL)')
         await conn.execute('INSERT OR IGNORE INTO schema_migrations VALUES (10)')
+    if 11 not in versions:  # a job cut off by a restart goes on by itself, once (25.12.2026)
+        async with conn.execute('PRAGMA table_info(presentation_jobs)') as cur:
+            columns = {r[1] for r in await cur.fetchall()}
+        if 'resumed' not in columns:
+            await conn.execute('ALTER TABLE presentation_jobs ADD COLUMN resumed INTEGER NOT NULL DEFAULT 0')
+        await conn.execute('INSERT OR IGNORE INTO schema_migrations VALUES (11)')
 
 
 async def log_event(db, user_id, kind, session_id=None, detail=None, channel=None):
@@ -230,7 +239,8 @@ async def result_files(db, sid):
 
 
 async def cleanup_deleted(db, files_dir, *, active_sessions=()):
-    """Only the worker or a caller holding its OS lock may delete session files."""
+    """Only the worker or a caller holding its OS lock may delete session files.
+    A folder that cannot be deleted is left for later and does not hold up the others."""
     import asyncio
     import shutil
     pending = await rows(db, "SELECT session_id FROM artifacts WHERE kind='delete_requested'")
@@ -238,10 +248,18 @@ async def cleanup_deleted(db, files_dir, *, active_sessions=()):
         sid = p['session_id']
         if sid in active_sessions:
             continue
+        if _cleanup_later.get(sid, 0) > time.monotonic():
+            continue
         folder = files_dir / str(sid)
-        if folder.is_symlink():
-            folder.unlink()
-        elif folder.is_dir():
-            await asyncio.to_thread(shutil.rmtree, folder)
+        try:
+            if folder.is_symlink():
+                folder.unlink()
+            elif folder.is_dir():
+                await asyncio.to_thread(shutil.rmtree, folder)
+        except OSError:
+            _cleanup_later[sid] = time.monotonic() + CLEANUP_PAUSE
+            log.exception('Files of session %s not deleted; again in %d min', sid, CLEANUP_PAUSE // 60)
+            continue
+        _cleanup_later.pop(sid, None)
         async with db.transaction():
             await db.conn.execute('DELETE FROM sessions WHERE id=?', (sid,))

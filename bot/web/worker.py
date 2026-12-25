@@ -1,4 +1,4 @@
-"""One local worker, durable queue, at most three concurrent presentations.
+"""One local worker, durable queue; the short steps and the slides have separate places (bot.chat_feed.LANES).
 
 Run with: uv run python -m bot.web.worker
 The OS lock prevents two workers from recovering each other's live tasks.
@@ -6,6 +6,7 @@ The OS lock prevents two workers from recovering each other's live tasks.
 import asyncio
 from bot.filelock import lock as file_lock
 import logging
+import time
 from pathlib import Path
 
 from bot import costs
@@ -14,6 +15,7 @@ from bot.web.engine import PresentationEngine
 from bot.web.storage import row, rows, project, enqueue, update_project
 
 log = logging.getLogger(__name__)
+ERROR_PAUSE = 5  # seconds after a failure of the loop itself: the database is busy, the disk is full
 DELIVERY_PAUSES = (5, 20, 60)  # seconds before each new try: Telegram is out of reach or refuses for a while
 
 
@@ -22,6 +24,8 @@ class Worker:
         self.settings, self.pipeline, self.bank, self.bot = settings, pipeline, bank, bot
         self.tasks = {}
         self.task_sessions = {}
+        self.task_lanes = {}
+        self.next_tidy = 0.0
         self.stopping = asyncio.Event()
 
     async def deliver(self, db, sid):
@@ -121,6 +125,12 @@ class Worker:
     async def run_job(self, job):
         db = Database(self.settings.db_path)
         await db.connect(migrate=False)
+        try:  # a job stopped at any moment closes its database: an open one keeps the process from ending
+            await self._run_job(db, job)
+        finally:
+            await db.close()
+
+    async def _run_job(self, db, job):
         sid, jid = job['session_id'], job['id']
 
         from bot import chat_feed
@@ -149,6 +159,8 @@ class Worker:
 
         # The chat's wait (sent when the job was queued): the delay note past the estimate, gone at the end.
         if chat is not None:
+            if job.get('resumed'):  # cut off by a restart: the wait went with it
+                await chat_feed.start_wait(self.bot, chat, db, sid, job['action'])
             await chat_feed.job_started(self.bot, chat)  # out of the queue: the usual line, the delay from now
         watcher = asyncio.create_task(chat_feed.watch(self.bot, chat)) if chat is not None else None
         account = None
@@ -174,8 +186,13 @@ class Worker:
                 elif p and job['action'] != 'deliver' and (p['origin'] == 'chat' or p['status'] == 'completed'):
                     await enqueue(db, sid, 'deliver', self.settings)
         except asyncio.CancelledError:
-            if job['action'] == 'deliver' and self.stopping.is_set():  # a restart: sent after it, by itself
+            p = await project(db, sid)
+            if self.stopping.is_set() and job['action'] == 'deliver':  # a restart: sent after it, by itself
                 await db.conn.execute("UPDATE presentation_jobs SET status='queued',progress='В очереди',updated_at=datetime('now') WHERE id=? AND status='running'", (jid,))
+                await db.commit()
+                raise
+            if self.stopping.is_set() and p and p['status'] == 'in_progress':
+                raise  # stays «running»: the next start puts it back in the queue (recover)
             await db.conn.execute("UPDATE presentation_jobs SET status='interrupted',progress='Прервано. Нажмите «Продолжить»',updated_at=datetime('now') WHERE id=? AND status='running'", (jid,))
             await db.commit()
             raise
@@ -223,11 +240,86 @@ class Worker:
                 await asyncio.gather(watcher, return_exceptions=True)
                 if not going_on:
                     await chat_feed.finish_wait(self.bot, chat)
-            await db.close()
 
-    async def claim(self, db):
+    async def recover(self, db):
+        """After a restart: the jobs that were running go on by themselves, once. One cut off again waits for
+        the person (it may be the job that brings the worker down), and the chat is told, with a button."""
+        await db.conn.execute("UPDATE presentation_jobs SET status='queued',progress='В очереди',resumed=resumed+1,started_at=NULL,finished_at=NULL,updated_at=datetime('now') "
+                              "WHERE status='running' AND (action='deliver' OR resumed=0)")
+        stopped = await rows(db, "SELECT j.id,j.session_id,s.user_id,s.origin,s.status FROM presentation_jobs j "
+                                 "JOIN sessions s ON s.id=j.session_id WHERE j.status='running'")
+        await db.conn.execute("UPDATE presentation_jobs SET status='interrupted',progress='Прервано. Нажмите «Продолжить»',updated_at=datetime('now') WHERE status='running'")
+        await db.commit()
+        for job in stopped:
+            if not self.bot or job['origin'] != 'chat' or job['status'] != 'in_progress' or job['user_id'] <= 0:
+                continue
+            from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
+            from bot import chat_feed
+            try:
+                await chat_feed.finish_wait(self.bot, job['user_id'])
+                await self.bot.send_message(job['user_id'], 'Работа прервалась. Прогресс сохранён — нажмите «Продолжить».',
+                                            reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+                                                InlineKeyboardButton(text='Продолжить', callback_data='retry_step')]]))
+            except Exception:
+                log.warning('Could not tell the chat about the interrupted job %s', job['id'])
+
+    async def settle(self, db):
+        """Stop the jobs cancelled by the person, forget the finished ones."""
+        for jid, task in list(self.tasks.items()):
+            state = await row(db, 'SELECT status FROM presentation_jobs WHERE id=?', (jid,))
+            if not state or state['status'] == 'cancelled':
+                task.cancel()
+            if task.done():
+                error = (await asyncio.gather(task, return_exceptions=True))[0]
+                if state and state['status'] == 'running':  # it could not even write its own failure down
+                    log.error('Job %s ended without a result', jid, exc_info=error if isinstance(error, Exception) else None)
+                    await db.conn.execute("UPDATE presentation_jobs SET status='failed',error=?,progress='Не удалось завершить шаг',updated_at=datetime('now') WHERE id=? AND status='running'",
+                                          ('Прогресс сохранён. Можно повторить незавершённый шаг.', jid))
+                    await db.commit()
+                if self.task_lanes.get(jid) in ('generate', 'deliver'):
+                    self.next_tidy = 0.0  # the materials of a finished presentation go at once
+                del self.tasks[jid]
+                self.task_sessions.pop(jid, None)
+                self.task_lanes.pop(jid, None)
+
+    async def tidy(self, db):
+        """Files past their time (bot.web.retention), once an hour and right after a presentation is made."""
+        if not self.settings.storage_cleanup or time.monotonic() < self.next_tidy:
+            return
+        from bot.web import retention
+        self.next_tidy = time.monotonic() + retention.EVERY
+        try:
+            await retention.run(db, self.settings.files_dir, active_sessions=set(self.task_sessions.values()))
+        except Exception:
+            log.exception('Cleaning of old files failed')
+
+    async def step(self, db):
+        """One turn of the loop: finished jobs, deleted presentations, new jobs."""
+        from bot.chat_feed import LANES, places
+        from bot.web.storage import cleanup_deleted
+        await self.settle(db)
+        try:
+            await cleanup_deleted(db, self.settings.files_dir, active_sessions=set(self.task_sessions.values()))
+        except Exception:  # the cleaning never stops the work
+            log.exception('Cleaning of deleted presentations failed')
+        await self.tidy(db)
+        for name in (*LANES, 'generate'):
+            while sum(self.task_lanes.get(jid) == name for jid in self.tasks) < places(name, self.settings.concurrency):
+                job = await self.claim(db, name)
+                if not job:
+                    break
+                self.tasks[job['id']] = asyncio.create_task(self.run_job(job))
+                self.task_sessions[job['id']] = job['session_id']
+                self.task_lanes[job['id']] = name
+
+    async def claim(self, db, name=None):
+        """The next job in turn; name — only of this lane (bot.chat_feed.LANES)."""
+        from bot.chat_feed import LANES
+        short = [a for actions, _ in LANES.values() for a in actions]
+        actions = short if name is None or name == 'generate' else LANES[name][0]
+        which = '' if name is None else f"j.action {'NOT ' if name == 'generate' else ''}IN ({','.join('?' * len(actions))}) AND "
         async with db.transaction():
-            job = await row(db, "SELECT j.* FROM presentation_jobs j JOIN sessions s ON s.id=j.session_id WHERE j.status='queued' AND (s.status='in_progress' OR (j.action='deliver' AND s.status='completed')) ORDER BY j.id LIMIT 1")
+            job = await row(db, "SELECT j.* FROM presentation_jobs j JOIN sessions s ON s.id=j.session_id WHERE " + which + "j.status='queued' AND (s.status='in_progress' OR (j.action='deliver' AND s.status='completed')) ORDER BY j.id LIMIT 1", actions if which else ())
             if job:
                 await db.conn.execute("UPDATE presentation_jobs SET status='running',updated_at=datetime('now'),started_at=datetime('now') WHERE id=? AND status='queued'", (job['id'],))
             return job
@@ -241,31 +333,18 @@ class Worker:
                 raise RuntimeError('Обработчик заданий уже запущен для этой базы') from None
             db = Database(self.settings.db_path)
             await db.connect()
-            # A delivery cut off by a crash goes again by itself; the rest waits for the person.
-            await db.conn.execute("UPDATE presentation_jobs SET status='queued',progress='В очереди' WHERE status='running' AND action='deliver'")
-            await db.conn.execute("UPDATE presentation_jobs SET status='interrupted',progress='Прервано. Нажмите «Продолжить»' WHERE status='running'")
-            await db.commit()
+            await self.recover(db)
             log.info('Worker started; concurrency=%d', self.settings.concurrency)
             try:
                 while not self.stopping.is_set():
-                    for jid, task in list(self.tasks.items()):
-                        state = await row(db, 'SELECT status FROM presentation_jobs WHERE id=?', (jid,))
-                        if not state or state['status'] == 'cancelled':
-                            task.cancel()
-                        if task.done():
-                            await asyncio.gather(task, return_exceptions=True)
-                            del self.tasks[jid]
-                            self.task_sessions.pop(jid, None)
-                    from bot.web.storage import cleanup_deleted
-                    await cleanup_deleted(db, self.settings.files_dir, active_sessions=set(self.task_sessions.values()))
-                    while len(self.tasks) < self.settings.concurrency:
-                        job = await self.claim(db)
-                        if not job:
-                            break
-                        self.tasks[job['id']] = asyncio.create_task(self.run_job(job))
-                        self.task_sessions[job['id']] = job['session_id']
+                    pause = .5
                     try:
-                        await asyncio.wait_for(self.stopping.wait(), .5)
+                        await self.step(db)
+                    except Exception:  # the database is busy or the disk is full: the running jobs go on
+                        log.exception('The worker loop failed; again in %s s', ERROR_PAUSE)
+                        pause = ERROR_PAUSE
+                    try:
+                        await asyncio.wait_for(self.stopping.wait(), pause)
                     except TimeoutError:
                         pass
             finally:

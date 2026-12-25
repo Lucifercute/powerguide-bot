@@ -395,13 +395,28 @@ def _elapsed(started_at: str | None) -> float:
     return 0.0
 
 
-async def queue_wait(db, concurrency: int, job_id: int | None = None) -> tuple[int, int, int] | None:
+# The short steps do not stand behind other people's slides: each kind of work has its own places.
+LANES = {'short': (('analyze', 'plan', 'background', 'background_change'), 4), 'deliver': (('deliver',), 2)}
+
+
+def lane(action: str) -> str:
+    return next((name for name, (actions, _) in LANES.items() if action in actions), 'generate')
+
+
+def places(name: str, concurrency: int) -> int:
+    """How many jobs of a lane run at once; concurrency — the setting, for the slides."""
+    return LANES[name][1] if name in LANES else concurrency
+
+
+async def queue_wait(db, concurrency: int, job_id: int | None = None, action: str = 'generate') -> tuple[int, int, int] | None:
     """(place in the queue, minutes from, to) before the job starts; None — a slot is free.
     job_id None — a job about to be queued (it goes last). Deliveries take no time and are not counted."""
     import heapq
     async with db.conn.execute("SELECT id,session_id,action,status,started_at FROM presentation_jobs "
                                "WHERE status IN ('queued','running') AND action!='deliver' ORDER BY id") as cur:
         jobs = [dict(r) for r in await cur.fetchall()]
+    jobs = [j for j in jobs if lane(j['action']) == lane(action)]
+    concurrency = places(lane(action), concurrency)
     running = [j for j in jobs if j['status'] == 'running']
     ahead = [j for j in jobs if j['status'] == 'queued' and (job_id is None or j['id'] < job_id)]
     if len(running) + len(ahead) < concurrency:
@@ -455,7 +470,8 @@ async def start_wait(bot, chat_id: int, db, session_id: int, action: str) -> Non
     queue = None
     if settings is not None:  # all places busy: the place in the queue and when the work starts
         with suppress(Exception):
-            queue = await queue_wait(db, settings.concurrency)
+            # «Без вопросов» ends with the slides: their queue is the one that matters.
+            queue = await queue_wait(db, settings.concurrency, action='generate' if quiet else action)
     await drop(bot, chat_id, WAIT)
     note = {'lo': lo, 'hi': hi, 'started': time.time(), 'title': TITLES[action], 'quiet': quiet}
     text = _line(TITLES[action], lo, hi, quiet)

@@ -8,6 +8,7 @@ in words: a table of thousands of rows is mostly numbers the slides summarise.
 """
 import re
 import zipfile
+from functools import lru_cache
 from pathlib import Path
 
 MAX_WORDS = 30_000
@@ -29,7 +30,11 @@ def measure(path: Path, text: str | None) -> tuple[int, int]:
     if suffix in PICTURES:
         return 0, 1
     if suffix == '.pdf':
-        return pdf_words(path)
+        try:
+            stat = path.stat()
+        except OSError:
+            return 0, 0
+        return _pdf_words_once(str(path), stat.st_size, stat.st_mtime_ns)
     if suffix in ('.docx', '.pptx'):
         try:
             with zipfile.ZipFile(path) as z:
@@ -69,6 +74,12 @@ def pdf_words(path: Path) -> tuple[int, int]:
             else:
                 scans += 1
     return round(chars / CHARS_PER_WORD), scans
+
+
+@lru_cache(maxsize=512)
+def _pdf_words_once(path: str, size: int, changed: int) -> tuple[int, int]:
+    """Seconds on a long PDF: a file is counted once, not at every new upload."""
+    return pdf_words(Path(path))
 
 
 def over_limit(files) -> str | None:

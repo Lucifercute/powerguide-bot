@@ -395,6 +395,9 @@ def build_prompt(
         customer_data = format_customer_data(list(file_names), note)
         if file_comments:
             customer_data += "\n\nКомментарии к отдельным файлам:\n" + "\n".join(file_comments)
+        ratio = parse_aspect_ratio(answers.get(RATIO_ANSWER_KEY))
+        if ratio != DEFAULT_RATIO:  # the template names the usual format
+            template = template.replace(DEFAULT_RATIO, ratio)
         return (
             f"{template}\n\n{about}"
             f"Исходные данные:\n\n{customer_data}\n\n"

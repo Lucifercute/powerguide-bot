@@ -54,12 +54,20 @@ function solid(c){return c?`<a:solidFill><a:srgbClr val="${c.hex}">${c.alpha<1?`
 function fillXML(fill){
  if(!fill)return '<a:noFill/>';
  if(!fill.stops)return solid(fill);
- return `<a:gradFill rotWithShape="1"><a:gsLst>${fill.stops.map((s,i)=>`<a:gs pos="${Math.round(s.position*100000)}">${solid(s.color).replace(/^<a:solidFill>|<\/a:solidFill>$/g,'')}</a:gs>`).join('')}</a:gsLst><a:lin ang="${Math.round((((fill.angle??135)-90+360)%360)*60000)}" scaled="1"/></a:gradFill>`;
+ return `<a:gradFill rotWithShape="1"><a:gsLst>${fill.stops.map((s,i)=>`<a:gs pos="${Math.round(s.position*100000)}">${solid(s.color).replace(/^<a:solidFill>|<\/a:solidFill>$/g,'')}</a:gs>`).join('')}</a:gsLst><a:lin ang="${Math.round((((fill.angle??135)-90+360)%360)*60000)}" scaled="${fill.scaled?1:0}"/></a:gradFill>`;
 }
-function gradient(value){
+// w, h: the painted box; «to bottom right» and other corners depend on its proportions.
+function gradientAngle(direction,w=1,h=1){
+ const words=direction.match(/top|bottom|left|right/g);
+ if(!direction.startsWith('to ')||!words){const angle=parseFloat(direction);return Number.isFinite(angle)?angle:180;}
+ const x=words.includes('right')?1:words.includes('left')?-1:0,y=words.includes('bottom')?1:words.includes('top')?-1:0;
+ const [dx,dy]=x&&y?[x*h,y*w]:[x,y]; // CSS: the middle line runs through the two other corners
+ return (Math.atan2(dx,-dy)*180/Math.PI+360)%360;
+}
+function gradient(value,w,h){
  if(!value||!value.startsWith('linear-gradient('))return null;
  const items=splitOutside(value.slice(16,-1));let angle=180;
- if(items[0].match(/deg|^to /)){const first=items.shift();angle=parseFloat(first)||180;}
+ if(items[0].match(/deg|^to /))angle=gradientAngle(items.shift(),w,h);
  const stops=items.map((item,i)=>{
   const match=item.match(/^(rgba?\([^)]+\)|#[\da-f]+)(?:\s+([\d.]+)%)?/i);
   return match?{color:color(match[1]),position:match[2]?Number(match[2])/100:i/(items.length-1)}:null;
@@ -94,11 +102,58 @@ function clipPoints(value,w,h){
  }
  return points.length>2?points:null;
 }
+// A CSS border's dashes for PowerPoint; the ends are flat, round ones would close the gaps.
+function borderDash(style){return style==='dashed'?{dash:'dash',cap:'flat'}:style==='dotted'?{dash:'sysDot',cap:'flat'}:{};}
 function strokeXML(stroke){
  if(!stroke||!stroke.color)return '<a:ln><a:noFill/></a:ln>';
- return `<a:ln w="${emu(stroke.width||1)}" cap="${stroke.cap||'rnd'}">${solid(stroke.color)}${stroke.dash?'<a:prstDash val="dash"/>':''}<a:round/></a:ln>`;
+ return `<a:ln w="${emu(stroke.width||1)}" cap="${stroke.cap||'rnd'}">${solid(stroke.color)}${stroke.dash?`<a:prstDash val="${stroke.dash===true?'dash':stroke.dash}"/>`:''}<a:round/></a:ln>`;
 }
-function transform(o){return `<a:xfrm><a:off x="${emu(o.x)}" y="${emu(o.y)}"/><a:ext cx="${Math.max(1,emu(o.w))}" cy="${Math.max(1,emu(o.h))}"/></a:xfrm>`;}
+// CSS transform as {angle (deg), sx, sy, e, f}; null without a turn or with a skew (left as it was).
+function turn(c){
+ let angle=0,sx=1,sy=1,e=0,f=0;
+ const m=c.transform?.match(/^matrix\(([^)]+)\)$/);
+ if(m){
+  const [a,b,k,d,x,y]=m[1].split(',').map(Number);
+  sx=Math.hypot(a,b);if(!sx)return null;
+  sy=(a*d-b*k)/sx;
+  if(Math.abs(a*k+b*d)>.01*sx*Math.abs(sy||1))return null;
+  angle=Math.atan2(b,a)*180/Math.PI;e=x;f=y;
+ }
+ const own=c.rotate&&/^-?[\d.]+deg$/.test(c.rotate)?parseFloat(c.rotate):0;
+ if(own&&(e||f))return null;
+ angle=Math.round((angle+own)*100)/100; // the matrix has six digits: 19.99999 is 20
+ return Math.abs(angle)>.1?{angle,sx,sy,e,f}:null;
+}
+function turned(p,pivot,angle){
+ const a=angle*Math.PI/180,x=p[0]-pivot[0],y=p[1]-pivot[1];
+ return [pivot[0]+x*Math.cos(a)-y*Math.sin(a),pivot[1]+x*Math.sin(a)+y*Math.cos(a)];
+}
+// Objects measured without the turn → turned around the pivot. PowerPoint turns a shape around its centre.
+// A shape that a parent cuts becomes a contour on the slide: the cut is not turned with it.
+function turnObjects(objects,pivot,angle,clips=[]){
+ return objects.flatMap(o=>{
+  const [cx,cy]=turned([o.x+o.w/2,o.y+o.h/2],pivot,angle),r={...o,x:cx-o.w/2,y:cy-o.h/2,rot:((o.rot||0)+angle)%360};
+  if(!clips.length||o.type!=='shape')return [r];
+  const box=outline(r);
+  if(clips.every(clip=>box.every(p=>insidePolygon(p,clip))))return [r];
+  const radius=o.geometry==='ellipse'?[o.w/2,o.h/2]:[o.radius||0,o.radius||0];
+  const paths=(o.paths||[{points:roundedPoints(o.w,o.h,Array(4).fill(radius)),close:true}])
+   .map(p=>({...p,points:p.points.map(([x,y])=>turned([x,y],[o.w/2,o.h/2],r.rot))}));
+  const flat={...r,paths,radius:0};delete flat.rot;delete flat.geometry;
+  return clipObjects([flat],clips);
+ });
+}
+// The corners of an object on the slide, with its turn.
+function outline(o){
+ return [[o.x,o.y],[o.x+o.w,o.y],[o.x+o.w,o.y+o.h],[o.x,o.y+o.h]].map(p=>o.rot?turned(p,[o.x+o.w/2,o.y+o.h/2],o.rot):p);
+}
+// The object as it lies on the slide: a turned one takes the place of its outline.
+function flatBox(o){
+ if(!o.rot)return o;
+ const p=outline(o),xs=p.map(q=>q[0]),ys=p.map(q=>q[1]),x=Math.min(...xs),y=Math.min(...ys);
+ return {...o,x,y,w:Math.max(...xs)-x,h:Math.max(...ys)-y};
+}
+function transform(o){return `<a:xfrm${o.rot?` rot="${Math.round(((o.rot%360)+360)%360*60000)}"`:''}><a:off x="${emu(o.x)}" y="${emu(o.y)}"/><a:ext cx="${Math.max(1,emu(o.w))}" cy="${Math.max(1,emu(o.h))}"/></a:xfrm>`;}
 // CSS clips descendants at the ancestor's padding edge. Preserve that contour
 // in native OOXML geometry, including captions, without rasterizing the slide.
 function roundedPoints(w,h,radii){
@@ -193,11 +248,29 @@ function clipObjects(objects,clips){
 function presetGeometry(o){
  return `<a:prstGeom prst="${o.geometry||'rect'}"><a:avLst>${o.radius&&o.geometry==='roundRect'?`<a:gd name="adj" fmla="val ${Math.round(100000*o.radius/Math.min(o.w,o.h))}"/>`:''}</a:avLst></a:prstGeom>`;
 }
-function customGeometry(paths,w,h){
+// Contours of one figure drawn as one path: PowerPoint leaves the inner one empty (a ring).
+function insidePolygon(p,points){
+ let inside=false;
+ for(let i=0,j=points.length-1;i<points.length;j=i++){
+  const [x,y]=points[i],[u,v]=points[j];
+  if((y>p[1])!==(v>p[1])&&p[0]<(u-x)*(p[1]-y)/(v-y)+x)inside=!inside;
+ }
+ return inside;
+}
+const signedArea=points=>points.reduce((sum,a,i)=>{const b=points[(i+1)%points.length];return sum+a[0]*b[1]-b[0]*a[1];},0)/2;
+function hasHole(contours,rule){
+ return contours.some((inner,i)=>contours.some((outer,j)=>i!==j&&Math.abs(signedArea(inner))<Math.abs(signedArea(outer))
+  &&(rule==='evenodd'||signedArea(inner)*signedArea(outer)<0)&&inner.every(p=>insidePolygon(p,outer))));
+}
+function customGeometry(paths,w,h,compound=false){
+ if(compound){
+  const contour=p=>`<a:moveTo><a:pt x="${emu(p.points[0][0])}" y="${emu(p.points[0][1])}"/></a:moveTo>${p.points.slice(1).map(([x,y])=>`<a:lnTo><a:pt x="${emu(x)}" y="${emu(y)}"/></a:lnTo>`).join('')}<a:close/>`;
+  return `<a:custGeom><a:avLst/><a:gdLst/><a:ahLst/><a:cxnLst/><a:rect l="0" t="0" r="r" b="b"/><a:pathLst><a:path w="${Math.max(1,emu(w))}" h="${Math.max(1,emu(h))}">${paths.map(contour).join('')}</a:path></a:pathLst></a:custGeom>`;
+ }
  return `<a:custGeom><a:avLst/><a:gdLst/><a:ahLst/><a:cxnLst/><a:rect l="0" t="0" r="r" b="b"/><a:pathLst>${paths.map(p=>`<a:path w="${Math.max(1,emu(w))}" h="${Math.max(1,emu(h))}"><a:moveTo><a:pt x="${emu(p.points[0][0])}" y="${emu(p.points[0][1])}"/></a:moveTo>${p.points.slice(1).map(([x,y])=>`<a:lnTo><a:pt x="${emu(x)}" y="${emu(y)}"/></a:lnTo>`).join('')}${p.close?'<a:close/>':''}</a:path>`).join('')}</a:pathLst></a:custGeom>`;
 }
 function shapeXML(o,id){
- const geometry=o.paths?customGeometry(o.paths,o.w,o.h):presetGeometry(o);
+ const geometry=o.paths?customGeometry(o.paths,o.w,o.h,o.compound):presetGeometry(o);
  return `<p:sp><p:nvSpPr><p:cNvPr id="${id}" name="${esc(o.name||'Editable shape')}"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr>${transform(o)}${geometry}${fillXML(o.fill)}${strokeXML(o.stroke)}</p:spPr></p:sp>`;
 }
 function textXML(o,id){
@@ -260,7 +333,7 @@ function svgFill(value){
   if(el){const stops=Array.from(el.querySelectorAll('stop')).map(s=>{const c=getComputedStyle(s),offset=s.getAttribute('offset')||'0';let rgb=color(c.stopColor);if(rgb)rgb.alpha*=parseFloat(c.stopOpacity||'1');return{position:parseFloat(offset)/(offset.includes('%')?100:1),color:rgb};});
    const coord=(n,d)=>{const s=el.getAttribute(n);return s===null?d:parseFloat(s)/(s.includes('%')?100:1);};
    const angle=90+Math.atan2(coord('y2',0)-coord('y1',0),coord('x2',1)-coord('x1',0))*180/Math.PI;
-   if(stops.length)return{stops,angle};}
+   if(stops.length)return{stops,angle,scaled:el.getAttribute('gradientUnits')!=='userSpaceOnUse'};}
  }
  return color(value);
 }
@@ -301,8 +374,9 @@ function svgObjects(svg,root){
     continue;
    }
   }
-  if(el.tagName==='circle'||el.tagName==='ellipse'){objects.push({type:'shape',...box,geometry:'ellipse',fill,stroke,name:'Editable SVG ellipse'});continue;}
-  if(el.tagName==='rect'){const radius=Math.min(Number(el.getAttribute('rx')||0)*Math.hypot(matrix.a,matrix.b),Math.min(box.w,box.h)/2);objects.push({type:'shape',...box,fill,stroke,radius,geometry:radius?'roundRect':'rect',name:'Editable SVG rectangle'});continue;}
+  const upright=Math.abs(matrix.b)<1e-3&&Math.abs(matrix.c)<1e-3||Math.abs(matrix.a)<1e-3&&Math.abs(matrix.d)<1e-3;
+  if(el.tagName==='circle'||(el.tagName==='ellipse'&&upright)){objects.push({type:'shape',...box,geometry:'ellipse',fill,stroke,name:'Editable SVG ellipse'});continue;}
+  if(el.tagName==='rect'&&upright){const radius=Math.min(Number(el.getAttribute('rx')||0)*Math.hypot(matrix.a,matrix.b),Math.min(box.w,box.h)/2);objects.push({type:'shape',...box,fill,stroke,radius,geometry:radius?'roundRect':'rect',name:'Editable SVG rectangle'});continue;}
   const total=el.getTotalLength();if(!total)continue;
   const count=Math.min(700,Math.max(2,Math.ceil(total/1.2))),points=[];
   for(let i=0;i<=count;i++)points.push(map(el.getPointAtLength(total*i/count)));
@@ -312,7 +386,8 @@ function svgObjects(svg,root){
   if(current.length>1)paths.push(current);
   if(!paths.length)continue;
   const xs=points.map(p=>p[0]),ys=points.map(p=>p[1]),x=Math.min(...xs),y=Math.min(...ys),w=Math.max(...xs)-x,h=Math.max(...ys)-y;
-  objects.push({type:'shape',x,y,w:Math.max(w,.01),h:Math.max(h,.01),paths:paths.map(ps=>({points:ps.map(([px,py])=>[px-x,py-y]),close:el.tagName==='polygon'||(!stroke.color&&!!fill)})),fill,stroke,name:'Editable SVG path'});
+  const compound=paths.length>1&&!!fill&&hasHole(paths,c.fillRule);
+  objects.push({type:'shape',x,y,w:Math.max(w,.01),h:Math.max(h,.01),...(compound?{compound}:{}),paths:paths.map(ps=>({points:ps.map(([px,py])=>[px-x,py-y]),close:compound||el.tagName==='polygon'||(el.tagName==='rect'||el.tagName==='ellipse')||(!stroke.color&&!!fill)})),fill,stroke,name:'Editable SVG path'});
  }
  for(const text of svg.querySelectorAll('text')){
   const walker=document.createTreeWalker(text,NodeFilter.SHOW_TEXT);let node;
@@ -363,19 +438,25 @@ function elementBackground(el,root,pseudo){
   const inside=/absolute|fixed/.test(c.position)?[el.clientLeft,el.clientTop]:[0,0];
   box.x+=(parseFloat(c.left)||0)+inside[0];box.y+=(parseFloat(c.top)||0)+inside[1];
  }
- const fill=gradient(c.backgroundImage)||color(c.backgroundColor),sides=['Top','Right','Bottom','Left'];
- const uniform=sides.every(s=>c[`border${s}Width`]===c.borderTopWidth&&c[`border${s}Color`]===c.borderTopColor);
+ const fill=gradient(c.backgroundImage,box.w,box.h)||color(c.backgroundColor),sides=['Top','Right','Bottom','Left'];
+ const uniform=sides.every(s=>c[`border${s}Width`]===c.borderTopWidth&&c[`border${s}Color`]===c.borderTopColor&&c[`border${s}Style`]===c.borderTopStyle);
  const border=uniform?(parseFloat(c.borderTopWidth)||0):0,objects=[];
  const clip=clipPoints(c.clipPath,box.w,box.h);
  if(fill||border){
-  objects.push({type:'shape',...box,fill,...cssGeometry(c,box),...(clip?{paths:[{points:clip,close:true}]}:{}),stroke:border?{color:color(c.borderTopColor),width:border}:null,name:pseudo?'Editable decoration':`Editable ${el.className||el.tagName}`});}
+  objects.push({type:'shape',...box,fill,...cssGeometry(c,box),...(clip?{paths:[{points:clip,close:true}]}:{}),stroke:border?{color:color(c.borderTopColor),width:border,...borderDash(c.borderTopStyle)}:null,name:pseudo?'Editable decoration':`Editable ${el.className||el.tagName}`});}
  if(!uniform){
   for(const [side,points] of [['Top',[0,0,box.w,0]],['Left',[0,0,0,box.h]],['Right',[box.w,0,box.w,box.h]],['Bottom',[0,box.h,box.w,box.h]]]){
    const width=parseFloat(c[`border${side}Width`])||0;if(!width)continue;
    if(width===border&&c[`border${side}Color`]===c.borderTopColor)continue;
    const [x1,y1,x2,y2]=points;
-   objects.push({type:'shape',...box,fill:null,paths:[{points:[[x1,y1],[x2,y2]],close:false}],stroke:{color:color(c[`border${side}Color`]),width},name:'Editable accent border'});
+   objects.push({type:'shape',...box,fill:null,paths:[{points:[[x1,y1],[x2,y2]],close:false}],stroke:{color:color(c[`border${side}Color`]),width,...borderDash(c[`border${side}Style`])},name:'Editable accent border'});
   }
+ }
+ const spin=pseudo&&turn(c);
+ if(spin){ // a pseudo-element cannot be turned back in the page: computed from its matrix
+  const [ox,oy]=c.transformOrigin.split(' ').map(parseFloat),pivot=[box.x+ox+spin.e,box.y+oy+spin.f];
+  if(Math.abs(spin.sx-1)<.01&&Math.abs(spin.sy-1)<.01)
+   return turnObjects(applyOpacity(objects,opacityOf(el)*Number(c.opacity)).map(o=>({...o,x:o.x+spin.e,y:o.y+spin.f})),pivot,spin.angle);
  }
  return applyOpacity(objects,opacityOf(el)*(pseudo?Number(c.opacity):1));
 }
@@ -406,7 +487,8 @@ function measureComposition(slide,root){
   panelCount:panels.length,panelAreaRatio:Math.round(Math.min(1,panels.reduce((sum,p)=>sum+p.box.w*p.box.h,0)/(W*H))*1000)/1000,
   panels:panels.map(p=>Object.fromEntries(Object.entries(p.box).map(([k,v])=>[k,Math.round(v)])))};
 }
-function measureLayout(slide,objects,number){
+function measureLayout(slide,all,number){
+ const objects=all.map(flatBox);
  // Free area: below the title (largest text in the upper third) to the bottom margin.
  const texts=objects.filter(o=>o.type==='text'),largest=Math.max(0,...texts.map(o=>o.fontSize));
  const titles=texts.filter(o=>o.fontSize>=largest-.5&&o.y<H*.35);
@@ -453,6 +535,37 @@ function fitWords(slide,minFont,minDetail=minFont){
   (w<=avail+.5?fitted:failed).push([word.slice(0,40),Math.round(original),Math.round(size)]);
  }
  return {fitted,failed};
+}
+// The last resort (options.shrink), when the model's repair did not help: text past the slide's edge gets a smaller
+// font, the block it is in first, then the wider ones; the title only when it is the one that runs out.
+const SHRINK_FLOOR=.6,SHRINK_MIN_PX=12;
+function textHolders(root){return [root,...root.querySelectorAll('*')].filter(el=>Array.from(el.childNodes).some(n=>n.nodeType===3&&n.textContent.trim())&&!['STYLE','SCRIPT','TITLE'].includes(el.tagName.toUpperCase())&&visibleEl(el));}
+function runsOut(slide,holders){
+ const s=slide.getBoundingClientRect(),range=document.createRange();
+ return holders.filter(el=>Array.from(el.childNodes).some(n=>{
+  if(n.nodeType!==3||!n.textContent.trim())return false;range.selectNodeContents(n);
+  return Array.from(range.getClientRects()).some(b=>b.width>0&&b.height>0&&(b.left<s.left-3||b.top<s.top-3||b.right>s.right+1||b.bottom>s.bottom+4));}));
+}
+function shrinkOverflow(slide){
+ const all=textHolders(slide);let out=runsOut(slide,all);const shrunk=[];
+ for(let guard=0;out.length&&guard<20;guard++){
+  const start=out[0];let done=false;
+  for(let block=start;block&&!done;block=block===slide?null:block.parentElement){
+   const inside=textHolders(block).filter(el=>el===start||!el.closest('h1,h2')||start.closest('h1,h2'));
+   const saved=inside.map(el=>{const c=getComputedStyle(el),size=parseFloat(c.fontSize),line=parseFloat(c.lineHeight);
+    return {el,style:el.getAttribute('style'),size,line:line>0?line/size:0};});
+   for(let k=.95;k>=SHRINK_FLOOR-.001;k-=.05){
+    for(const {el,size,line} of saved){
+     el.style.setProperty('font-size',Math.min(size,Math.max(size*k,SHRINK_MIN_PX)).toFixed(2)+'px','important');
+     if(line)el.style.setProperty('line-height',line.toFixed(3),'important');
+    }
+    if(!runsOut(slide,inside).length){done=true;shrunk.push([start.textContent.replace(/\s+/g,' ').trim().slice(0,40),Math.round(k*100)]);break;}
+   }
+   if(!done)for(const {el,style} of saved){if(style===null)el.removeAttribute('style');else el.setAttribute('style',style);}
+  }
+  const left=runsOut(slide,all);if(!done||left.length>=out.length&&left[0]===start)break;out=left;
+ }
+ return shrunk;
 }
 // Collisions the model cannot see without a render: text over text, text panels overlapping
 // each other, connectors that leave one node and end in empty space.
@@ -601,7 +714,7 @@ function measureUserPhotos(slide){
   }
   const s=slide.getBoundingClientRect(),area=r.width*r.height/(s.width*s.height);
   found.push({own:+own.toFixed(3),frame:+frame.toFixed(3),off:+off.toFixed(3),fit,covered:[...new Set(covered)].slice(0,4),
-   badFrame:off>USER_TOLERANCE,area:+area.toFixed(3),small:area<USER_MIN_AREA});
+   badFrame:off>USER_TOLERANCE,area:+area.toFixed(3),small:area<USER_MIN_AREA&&!slide.querySelector('[data-infographic="process"],[data-infographic="timeline"],[data-infographic="network"]')});
  }
  return found;
 }
@@ -633,13 +746,26 @@ async function collectSlides(options={}){
   for(const slide of slides)slide.style.cssText+=`;display:${displays.get(slide)}!important;width:${W}px!important;height:${H}px!important;transform:none!important;flex-shrink:0!important;`;
   const results=[];
   for(const slide of slides){
-   const userPhotos=measureUserPhotos(slide),fit=fitWords(slide,minFont,minDetail),collisions=measureCollisions(slide),busy=measureBusy(slide);
+   const userPhotos=measureUserPhotos(slide),fit=fitWords(slide,minFont,minDetail),shrunk=options.shrink?shrinkOverflow(slide):[],collisions=measureCollisions(slide),busy=measureBusy(slide);
    const root=slide.getBoundingClientRect(),objects=[];
    const bg=getComputedStyle(slide).backgroundImage;
    const raster=bg.match(/^url\(["']?(data:image\/[^;]+;base64,[A-Za-z0-9+/=]+)["']?\)$/);
    if(raster){const img=new Image();img.src=raster[1];await img.decode();objects.push({type:'image',x:0,y:0,w:W,h:H,data:raster[1],crop:coverCrop(img.naturalWidth,img.naturalHeight,W,H),name:'Original preset raster background'});}
-   function walk(el,clips=[]){
+   function walk(el,clips=[],skipTurn=false){
     const c=getComputedStyle(el);if(c.display==='none'||c.visibility==='hidden'||c.opacity==='0'||['STYLE','SCRIPT'].includes(el.tagName))return;
+    const spin=el!==slide&&!skipTurn&&turn(c);
+    if(spin){ // measured straight, then turned as a whole; the styles come back before the next element
+     const style=el.getAttribute('style'),start=objects.length,[ox,oy]=c.transformOrigin.split(' ').map(parseFloat);
+     let pivot;
+     try{
+      el.style.setProperty('transform',`matrix(${spin.sx},0,0,${spin.sy},${spin.e},${spin.f})`,'important');el.style.setProperty('rotate','none','important');
+      el.style.setProperty('transition','none','important');
+      const b=rect(el,root),k=el.offsetWidth?b.w/(el.offsetWidth*spin.sx):1;
+      pivot=[b.x+ox*spin.sx*k,b.y+oy*spin.sy*k];
+      walk(el,[],true);
+     }finally{if(style===null)el.removeAttribute('style');else el.setAttribute('style',style);}
+     objects.push(...turnObjects(objects.splice(start),pivot,spin.angle,clips));return;
+    }
     if(el.tagName.toLowerCase()==='svg'){objects.push(...clipObjects(svgObjects(el,root),clips));return;}
     objects.push(...clipObjects(elementBackground(el,root),clips));
     const contour=overflowContour(el,root),b=rect(el,root),pathClip=clipPoints(c.clipPath,b.w,b.h);
@@ -659,13 +785,13 @@ async function collectSlides(options={}){
     for(const node of children){if(node.nodeType===3)objects.push(...textObjects(node,root));else if(node.nodeType===1)walk(node,childClips);}
    }
    walk(slide);
-   results.push({background:visibleBackground(slide),objects,fit,collisions,busy,userPhotos,composition:measureComposition(slide,root),layout:measureLayout(slide,objects,results.length+1)});
+   results.push({background:visibleBackground(slide),objects,fit,shrunk,collisions,busy,userPhotos,composition:measureComposition(slide,root),layout:measureLayout(slide,objects,results.length+1)});
   }
   return results;
  }finally{for(const [el,style] of saved){if(style===null)el.removeAttribute('style');else el.setAttribute('style',style);}}
 }
 function download(data,name,type){const blob=new Blob([data],{type}),a=document.createElement('a'),url=URL.createObjectURL(blob);a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),30000);}
-globalThis.PowerGuidePptx={buildPptx,collectSlides,ownDisplay,zipStore,shapeXML,textXML,pictureXML,clipPoints,color,coverCrop,roundedPoints,intersectPolygon,clipObjects};
+globalThis.PowerGuidePptx={buildPptx,collectSlides,ownDisplay,zipStore,shapeXML,textXML,pictureXML,clipPoints,color,coverCrop,roundedPoints,intersectPolygon,clipObjects,gradient,flatBox,turnObjects};
 if(typeof document!=='undefined'){
  normalizeFonts();
  const button=document.createElement('button');button.textContent='Скачать редактируемый PPTX';button.style.cssText='position:fixed;top:16px;right:20px;z-index:10000;border:0;border-radius:8px;background:#0E5FC4;color:white;padding:14px 22px;font:600 16px Arial;cursor:pointer;box-shadow:0 3px 12px #0002';

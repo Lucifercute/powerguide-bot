@@ -41,28 +41,31 @@ USER_FRAME_TOLERANCE = .1
 USER_MIN_AREA = .35  # the photo must be a major part of the slide, not a thumbnail
 
 
-def user_frame(width, height, fit='cover') -> str:
+def user_frame(width, height, fit='cover', beside_scheme=False) -> str:
     """The frame rule for the user's photo: the photo's own proportions, so it fills the frame
     without empty margins and loses at most a thin edge. The photo itself is never changed.
-    fit='whole': a scheme, chart or screenshot, shown entirely (object-fit: contain)."""
+    fit='whole': a scheme, chart or screenshot, shown entirely (object-fit: contain).
+    beside_scheme: the slide has a scheme too, the code gives both their places (service.scheme_zone)."""
     whole = fit == 'whole'
     return (f'рамка фото — в пропорциях самого фото {width}:{height} (≈{width / height:.2f}:1): '
             f'width и height у <img> в px, height = width × {height / width:.3f}, допуск ±{USER_FRAME_TOLERANCE:.0%}; '
-            f'площадь рамки — не меньше {USER_MIN_AREA:.0%} площади слайда, фото может доходить до краёв слайда; '
+            + ('размер и место рамки — в МЕСТО СХЕМЫ И ФОТО, правило о наименьшей площади фото здесь не действует; '
+               if beside_scheme else
+               f'площадь рамки — не меньше {USER_MIN_AREA:.0%} площади слайда, фото может доходить до краёв слайда; ')
             + ('object-fit:contain — это схема, чертёж, диаграмма или снимок экрана: показать целиком, не обрезать. '
                if whole else 'object-fit:cover. ')
             + 'Главное на фото не закрывать: текст, плашки и фигуры на фото не класть. '
             'Фото пользователя приложено к запросу, чтобы ты видел, что на нём; вставит его код как есть.')
 
 
-def slide_contract(spec, user_slide=False, picture=None) -> str:
+def slide_contract(spec, user_slide=False, picture=None, scheme=False) -> str:
     """Explicit invariants of the target slide, repeated in every request and repair.
     picture: the user's photo of this slide (with width and height in px), if any."""
     row = {'data-slide': str(spec.number), 'data-visual-type': spec.visual_type, 'data-form': spec.form,
            'icons': {n.id: n.icon for n in spec.nodes if n.icon.strip()},
            'illustration': spec.illustration or None,
            'required_user_image': f'<img data-user-slide="{spec.number}" ...>' if user_slide else None,
-           'user_image_frame': (user_frame(picture.width, picture.height, getattr(picture, 'fit', 'cover'))
+           'user_image_frame': (user_frame(picture.width, picture.height, getattr(picture, 'fit', 'cover'), scheme)
                                 if user_slide and picture else None),
            'illustration_img': f'<img data-asset-id="slide-{spec.number}-image" ...>' if spec.illustration.strip() else None}
     return ('\nTARGET_SLIDE\n' + json.dumps(row, ensure_ascii=False)
@@ -399,7 +402,7 @@ def package(deck, plan, assets, user_images, background, width, height, session_
     config = {'sessionId': session_id, 'slideCount': len(plan.slides), 'width': width, 'height': height,
               'fileName': f'presentation-{session_id}-editable.pptx',
               'fontPolicy': fonts['policy'], 'fontCoverage': fonts['coverage'],
-              **check_zones(background[0], title_field)}
+              **check_zones(background[0], title_field, width / height)}
     script = html.Element('script')
     script.text = ('globalThis.POWERGUIDE_EXPORT_CONFIG=' + json.dumps(config) + ';\n'
                    'globalThis.POWERGUIDE_PPTX_TEMPLATE=' + json.dumps(template(len(plan.slides), width, height, fonts['faces'])) + ';\n')

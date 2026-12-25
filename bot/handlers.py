@@ -688,7 +688,7 @@ async def receive_source_file(
                 return
         from bot.source_limits import over_limit
         existing = [(f.path, f.text) for f in await db.get_source_files(session_id)]
-        if (reason := over_limit(existing + [(path, text)])):
+        if (reason := await asyncio.to_thread(over_limit, existing + [(path, text)])):
             path.unlink(missing_ok=True)
             await message.answer(f"Файл «{escape(name)}» не принят: {reason}. Больший объём — в Pro-версии. "
                                  f"{presentation.PRO_STUB}.", reply_markup=sources_done_keyboard)
@@ -1024,9 +1024,13 @@ async def receive_slide_photo(message: Message, db: Database, files_dir: Path, s
         return
     data = (await message.bot.download(photo)).read()
     path = save_image(files_dir, session_id, f"Фото_слайд_{number:02d}", Image(data, "image/jpeg"))
-    replaced = await db.get_artifact(session_id, user_image_kind(number)) is not None
+    old = await db.get_artifact(session_id, user_image_kind(number))
+    replaced = old is not None
     image = UserImage(str(path), photo.width, photo.height)
     await db.save_artifact(session_id, user_image_kind(number), image.to_json(), model="user")
+    if old:
+        from bot.web.retention import drop_replaced
+        await drop_replaced(db, session_id, files_dir, UserImage.from_json(old).path)
     await db.set_waiting_for(session_id, f"{WAIT_CAPTION_PREFIX}{number}")
     await update_slide_card(message, db, session_id, number)
     await message.answer(

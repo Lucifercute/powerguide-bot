@@ -679,19 +679,98 @@ class MiniAppTests(unittest.IsolatedAsyncioTestCase):
         finally:
             self.worker.stopping.set();await asyncio.wait_for(task,5)
 
-    async def test_worker_restart_requires_button_for_running_jobs(self):
+    async def test_a_job_cut_off_by_a_restart_goes_on_by_itself_once(self):
         p=await self.create();await self.command(p,'analyze',description='Тест перезапуска')
-        await self.worker.claim(self.db)
+        await self.worker.claim(self.db)  # the worker dies here: the job stays «running»
         task=asyncio.create_task(self.worker.run())
         try:
-            for _ in range(50):
-                if (await latest_job(self.db,p['id']))['status']=='interrupted':break
+            for _ in range(100):
+                if (await latest_job(self.db,p['id']))['status']=='succeeded':break
                 await asyncio.sleep(.05)
-            self.assertEqual((await latest_job(self.db,p['id']))['status'],'interrupted')
-            self.pipeline.analyze_survey.assert_not_awaited()
-            p=await self.get(p);self.assertIn('retry',p['actions'])
+            job=await latest_job(self.db,p['id'])
+            self.assertEqual((job['status'],job['resumed']),('succeeded',1))
+            self.pipeline.analyze_survey.assert_awaited_once()
         finally:
             self.worker.stopping.set();await asyncio.wait_for(task,5)
+
+    async def test_a_stop_during_the_work_leaves_the_job_for_the_next_start(self):
+        started=asyncio.Event()
+        async def analyze(*args):
+            started.set();await asyncio.Event().wait()
+        self.pipeline.analyze_survey.side_effect=analyze
+        p=await self.create();await self.command(p,'analyze',description='Остановка')
+        task=asyncio.create_task(self.worker.run())
+        await asyncio.wait_for(started.wait(),5)
+        self.worker.stopping.set();await asyncio.wait_for(task,5)
+        self.assertEqual((await latest_job(self.db,p['id']))['status'],'running')
+        await self.worker.recover(self.db)
+        job=await latest_job(self.db,p['id'])
+        self.assertEqual((job['status'],job['resumed'],job['finished_at']),('queued',1,None))
+
+    async def test_a_job_cut_off_twice_waits_for_the_button_and_tells_the_chat(self):
+        sid=await self.db.start_session(42)
+        self.db.queue_settings=self.settings
+        async with self.db.transaction():await enqueue(self.db,sid,'analyze',self.settings)
+        self.worker.bot=AsyncMock()
+        await self.worker.claim(self.db);await self.worker.recover(self.db)
+        self.worker.bot.send_message.assert_not_awaited()
+        await self.worker.claim(self.db);await self.worker.recover(self.db)
+        self.assertEqual((await latest_job(self.db,sid))['status'],'interrupted')
+        self.worker.bot.send_message.assert_awaited_once()
+        button=self.worker.bot.send_message.await_args.kwargs['reply_markup'].inline_keyboard[0][0]
+        self.assertEqual((button.text,button.callback_data),('Продолжить','retry_step'))
+
+    async def test_a_folder_that_cannot_be_deleted_does_not_stop_the_work(self):
+        from unittest.mock import patch
+        gone=await self.create()
+        (self.settings.files_dir/str(gone['id'])).mkdir(parents=True)
+        await self.db.save_artifact(gone['id'],'delete_requested','1')
+        await self.db.finish_session(gone['id'],'cancelled')
+        p=await self.create();await self.command(p,'analyze',description='Другая презентация')
+        with patch('shutil.rmtree',side_effect=PermissionError('busy')) as rmtree, self.assertLogs('bot.web.storage',level='ERROR'):
+            await self.worker.step(self.db)
+            await asyncio.gather(*self.worker.tasks.values())
+            await self.worker.step(self.db)
+        rmtree.assert_called_once()  # the next try is later, not at every turn
+        self.assertEqual((await latest_job(self.db,p['id']))['status'],'succeeded')
+
+    async def test_a_short_step_does_not_wait_behind_other_peoples_slides(self):
+        self.settings.concurrency=1
+        async def hold(job):
+            await asyncio.Event().wait()
+        self.worker.run_job=hold
+        async def queued(user,action):
+            sid=await self.db.start_session(user)
+            async with self.db.transaction():return await enqueue(self.db,sid,action)
+        first,second=await queued(101,'generate'),await queued(102,'generate')
+        analyze=await queued(103,'analyze')
+        try:
+            await self.worker.step(self.db)
+            self.assertEqual(set(self.worker.tasks),{first,analyze})  # the slides one at a time, the short step beside them
+            self.assertNotIn(second,self.worker.tasks)
+        finally:
+            for task in self.worker.tasks.values():task.cancel()
+            await asyncio.gather(*self.worker.tasks.values(),return_exceptions=True)
+
+    async def test_a_failure_of_the_loop_does_not_stop_the_worker(self):
+        from unittest.mock import patch
+        import sqlite3
+        p=await self.create();await self.command(p,'analyze',description='Сбой базы')
+        claim=self.worker.claim;calls=[]
+        async def broken(db,name=None):
+            calls.append(1)
+            if len(calls)==1:raise sqlite3.OperationalError('database or disk is full')
+            return await claim(db,name)
+        self.worker.claim=broken
+        with patch('bot.web.worker.ERROR_PAUSE',.05), self.assertLogs('bot.web.worker',level='ERROR'):
+            task=asyncio.create_task(self.worker.run())
+            try:
+                for _ in range(100):
+                    if (await latest_job(self.db,p['id']))['status']=='succeeded':break
+                    await asyncio.sleep(.05)
+                self.assertEqual((await latest_job(self.db,p['id']))['status'],'succeeded')
+            finally:
+                self.worker.stopping.set();await asyncio.wait_for(task,5)
 
     async def test_notification_failure_keeps_completed_presentation(self):
         from aiogram import Bot
@@ -726,7 +805,7 @@ class MiniAppTests(unittest.IsolatedAsyncioTestCase):
         connections=[Database(path) for _ in range(3)]
         try:
             await asyncio.gather(*(db.connect() for db in connections))
-            self.assertEqual((await row(connections[0],'SELECT count(*) AS n FROM schema_migrations'))['n'],10)  # 3: invite codes, 4: costs and code limits, 5: numbers in the account, 6: job times, 7: slides per code, 8: languages, 9: activity log, 10: who gets the site's messages
+            self.assertEqual((await row(connections[0],'SELECT count(*) AS n FROM schema_migrations'))['n'],11)  # 3: invite codes, 4: costs and code limits, 5: numbers in the account, 6: job times, 7: slides per code, 8: languages, 9: activity log, 10: who gets the site's messages, 11: jobs resumed after a restart
             sid=await connections[0].start_session(42)
         finally:
             for db in connections:await db.close()

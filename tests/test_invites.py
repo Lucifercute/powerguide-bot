@@ -50,8 +50,9 @@ class InviteTests(unittest.IsolatedAsyncioTestCase):
     async def test_guessing_is_limited(self):
         for _ in range(access.ATTEMPTS):
             self.assertEqual(await access.redeem(self.db, 9, 'x', 'PG-AAAA-BBBB'), 'invalid')
+        self.assertEqual(await access.redeem(self.db, 9, 'x', 'PG-AAAA-BBBB'), 'limited')
         code = (await access.create_codes(self.db, 1))[0]
-        self.assertEqual(await access.redeem(self.db, 9, 'x', code), 'limited')
+        self.assertEqual(await access.redeem(self.db, 9, 'x', code), 'ok')  # a right code always passes
 
     async def test_revoke_a_batch(self):
         used, spare = await access.create_codes(self.db, 2, 'Пачка')

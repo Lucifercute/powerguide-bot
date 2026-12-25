@@ -30,11 +30,12 @@ from . import prompts
 from .browser import chrome_path, render
 from .html import (assemble, normalize_markup, package, photo_markup, photo_spec, slide_contract, text_fallback_markup,
                    text_fallback_spec, validate_markup, validate_plan)
+from .placement import SCHEME_SHARE, SCHEME_SHARE_TIGHT, scheme_box, with_photo
 from .models import SlideMarkup, SlideReview, VisualPlan
 
 log = logging.getLogger(__name__)
 
-EXPORT_VERSION = 13
+EXPORT_VERSION = 14
 # A ceiling on waiting for illustrations (11.12.2026): Google's shared image quota answers 429 at times,
 # and retries once took 19 minutes. A picture not ready in time is left out; the slide goes without it.
 IMAGE_WAIT = 210  # seconds for one illustration, retries included
@@ -47,6 +48,8 @@ LAYOUT_OMITS = ('technical_brief', 'factual_data')
 
 
 SCHEME_TYPES = {'process', 'timeline', 'network'}
+# The findings (layout.slide_issues) that mean a lack of room for the text.
+TEXT_DOES_NOT_FIT = ('Кегль ниже минимума', 'не помещается', 'Текст выходит за край', 'Тексты наезжают')
 
 
 def anchor_svg_layers(html):
@@ -92,6 +95,21 @@ def image_data(path):
     return data, mime
 
 
+def crop_to_slide(image, ratio: str):
+    """The prepared backgrounds are 16:9: for another format the middle is cut out once, before anything else, so
+    that the model, the checks and PowerPoint see one picture. A small difference is left to background-size: cover."""
+    a, b = map(float, ratio.split(':'))
+    with PILImage.open(io.BytesIO(image[0])) as im:
+        if abs(im.width / im.height / (a / b) - 1) < .05:
+            return image
+        w, h = min(im.width, round(im.height * a / b)), min(im.height, round(im.width * b / a))
+        x, y = (im.width - w) // 2, (im.height - h) // 2
+        out, jpeg = io.BytesIO(), image[1] == 'image/jpeg'
+        part = im.crop((x, y, x + w, y + h))
+        part.convert('RGB').save(out, 'JPEG', quality=95) if jpeg else part.save(out, 'PNG')
+    return out.getvalue(), image[1]
+
+
 PHOTO_PREVIEW_SIDE = 1024
 
 
@@ -104,6 +122,19 @@ def photo_preview(path):
         out = io.BytesIO()
         im.save(out, format='JPEG', quality=85)
     return out.getvalue(), 'image/jpeg'
+
+
+def bounds_report(result) -> str:
+    """What the person should look at: the slides with the font made smaller, the slides with text still cut off."""
+    cut = [str(s['slide']) for s in result.get('textBounds', []) if s['issues']]
+    small = [str(s['slide']) for s in result.get('shrunk', []) if s['items'] and str(s['slide']) not in cut]
+    lines = []
+    if small:
+        lines.append(f'Проверьте слайды {", ".join(small)}: текст не помещался, шрифт уменьшен. '
+                     'Если убрать лишний текст, шрифт можно увеличить.')
+    if cut:
+        lines.append(f'Проверьте слайды {", ".join(cut)}: часть текста выходит за край слайда. Поправьте их в PowerPoint.')
+    return '\n'.join(lines)
 
 
 class EditableService:
@@ -359,7 +390,8 @@ class EditableService:
         numbers = list(plan_slides(artifacts[PLAN.kind]))
         if not 1 <= len(numbers) <= slide_ceiling(await db.get_answers(session_id)) or numbers != list(range(1, len(numbers) + 1)):
             raise ValueError('Неверные номера или количество слайдов согласованного плана')
-        background = image_data(chosen_background(artifacts))
+        ratio = await session_ratio(db, session_id)
+        background = crop_to_slide(image_data(chosen_background(artifacts)), ratio)
         context, pictures, user_assets = await self._context(db, session_id, folder, numbers, background)
         width, height = context['canvas']['width'], context['canvas']['height']
         bgfile = folder / ('background.png' if background[1] == 'image/png' else 'background.jpg')
@@ -400,21 +432,31 @@ class EditableService:
         base = (instructions.HTML + '\nINPUT\n' + json.dumps(layout_input, ensure_ascii=False)
                 + '\nVISUAL_PLAN\n' + plan.model_dump_json())
 
-        # ТЕСТ 25.11: схемы — одна система координат для узлов и связей; размер зоны задаёт код.
-        zone_w, zone_h = width - 2 * round(width * 0.09), round(height * 0.58)
+        # ТЕСТ 25.11: схемы — одна система координат для узлов и связей; размер зоны задаёт код —
+        # по зоне контента паспорта (25.12), а с фото пользователя место делится между ними (placement).
+        style = context.get('style_description', '')
 
-        def scheme_zone(spec):
+        def scheme_zone(spec, tight=False):
             if spec.visual_type not in SCHEME_TYPES:
                 return ''
-            return (f'\nСИСТЕМА КООРДИНАТ СХЕМЫ: вся схема — один блок ровно {zone_w}×{zone_h} px (width и height в px, '
+            place, (zone_w, zone_h) = '', scheme_box(style, width, height)
+            if (photo := pictures.get(spec.number)):
+                boxes = with_photo(style, width, height, photo.width / photo.height, spec.visual_type,
+                                   SCHEME_SHARE_TIGHT if tight else SCHEME_SHARE)
+                (px, py, pw, ph), (sx, sy, zone_w, zone_h) = boxes['photo'], boxes['scheme']
+                place = (f'\nМЕСТО СХЕМЫ И ФОТО рассчитано кодом, от левого верхнего угла слайда: фото — left {px}, top {py}, '
+                         f'width {pw}, height {ph} px; блок схемы — left {sx}, top {sy}, width {zone_w}, height {zone_h} px. '
+                         f'Заголовок — над ними, не ниже {min(py, sy) - 16} px. Эти числа важнее расположения из composition.')
+            return place + (f'\nСИСТЕМА КООРДИНАТ СХЕМЫ: вся схема — один блок ровно {zone_w}×{zone_h} px (width и height в px, '
                     'position: relative, без flex-растяжения). Узлы — position: absolute с left, top, width, height в px '
                     f'этого блока. Связи — один SVG на весь блок: width {zone_w}, height {zone_h}, viewBox="0 0 {zone_w} {zone_h}". '
                     'Концы линий и наконечники вычисляй из тех же чисел, что заданы узлам: линия начинается и кончается '
                     'на краю узла, наконечник направлен по линии. Фигуры постоянной формы (круг, шестиугольник) — в px '
                     'с пропорциями самой фигуры, блок их не растягивает. Текст внутри узла переносится в его ширине.')
 
-        def prompt_for(spec, extra=''):
-            return base + slide_contract(spec, spec.number in pictures, pictures.get(spec.number)) + scheme_zone(spec) + extra
+        def prompt_for(spec, extra='', tight=False):
+            return (base + slide_contract(spec, spec.number in pictures, pictures.get(spec.number), spec.visual_type in SCHEME_TYPES)
+                    + scheme_zone(spec, tight) + extra)
 
         self.simplified = set()
         markups = await self._slides(folder, plan, [n for n in numbers if n not in photos], prompt_for, pictures, background)
@@ -455,7 +497,9 @@ class EditableService:
                                   'каждое замечание и другие видимые дефекты. '
                                   'Сохрани тексты, форму, иконки и иллюстрацию.\nЗАМЕЧАНИЯ:\n- '
                                   + '\n- '.join(issues[spec.number])
-                                  + '\nPREVIOUS_SLIDE\n' + markups[spec.number].model_dump_json())
+                                  + '\nPREVIOUS_SLIDE\n' + markups[spec.number].model_dump_json(),
+                                  # the text did not fit beside the photo: more room for the scheme
+                                  tight=any(word in i for i in issues[spec.number] for word in TEXT_DOES_NOT_FIT))
 
             def render_of(n):
                 return [('Image 2: current render of this slide.',
@@ -472,7 +516,15 @@ class EditableService:
                                                           'image_aspect_ratio': old.image_aspect_ratio})
             markups.update(redone)
         if any(s['issues'] for s in result['textBounds']):
-            raise ValueError('Текст выходит за границы слайдов: ' + json.dumps(result['textBounds'], ensure_ascii=False)[:3000])
+            # The repair did not help: a smaller font in the block that runs out, and the deck is given anyway.
+            kept = {k: result[k] for k in ('review', 'issues') if k in result}
+            async with costs.stage('files'):
+                result = {**await render(final_html, final_pptx, len(numbers), width, height, previews=True, shrink=True), **kept}
+        report = bounds_report(result)
+        if report:
+            await db.save_artifact(session_id, 'text_report', report, 'auto')
+        else:
+            await db.delete_artifact(session_id, 'text_report')
         if context.get('slide_number'):  # the user's deck numbers its slides: same place and look
             add_slide_numbers(final_pptx, context['slide_number'], (context.get('font_policy') or {}).get('body'))
         write(completed, {'html_sha256': sha(final_html.read_bytes()), 'pptx_sha256': sha(final_pptx.read_bytes()),

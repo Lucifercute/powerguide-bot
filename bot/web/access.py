@@ -22,7 +22,8 @@ from bot.web.storage import row, rows
 
 ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'  # no 0/O, 1/I/L: easy to read out and type
 PREFIX = 'PG'
-ATTEMPTS = 5  # wrong codes per hour per Telegram user or per address on the site
+ATTEMPTS = 5  # wrong codes per hour per Telegram user
+ATTEMPTS_SITE = 30  # and per address on the site: an office or a mobile network has one for many people
 GENERATIONS = 5  # finished presentations per code
 GENERATIONS_LARGE = 3  # presentations per code of up to 10 slides (10.12.2026)
 SLIDES = (MAX_SLIDES, MAX_SLIDES_LARGE)  # the slide limits a code can give; its mark: -6, -10
@@ -114,18 +115,19 @@ async def is_allowed(db, settings, user_id: int) -> bool:
 
 
 async def _find(db, key, text: str) -> tuple[str, dict | None]:
-    """The code typed, with the wrong-code limit per key: ('ok', code) or ('invalid'|'limited'|'revoked', None)."""
-    tries, now = _attempts[key], time.monotonic()
-    while tries and tries[0] < now - 3600:
-        tries.popleft()
-    if len(tries) >= ATTEMPTS:
-        return 'limited', None
+    """The code typed, with the wrong-code limit per key: ('ok', code) or ('invalid'|'limited'|'revoked', None).
+    A right code always passes: other people's mistakes at the same address do not lock it out."""
     code = None
     for plain in candidates(text):
         code = await row(db, 'SELECT rowid AS number, * FROM invite_codes WHERE code_hash=?', (digest(plain),))
         if code:
             break
     if not code:
+        tries, now = _attempts[key], time.monotonic()
+        while tries and tries[0] < now - 3600:
+            tries.popleft()
+        if len(tries) >= (ATTEMPTS_SITE if isinstance(key, tuple) else ATTEMPTS):
+            return 'limited', None
         tries.append(now)
         return 'invalid', None
     if code['revoked']:

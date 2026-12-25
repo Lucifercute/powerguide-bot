@@ -60,6 +60,12 @@ class QueueTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await chat_feed.queue_wait(self.db, 3, later))[0], 2)  # one more ahead
         self.assertEqual((await chat_feed.queue_wait(self.db, 3, mine))[0], 1)  # the later one is not ahead
 
+    async def test_a_short_step_has_its_own_places(self):
+        for _ in range(3):
+            await self.job(status='running', started=ago(1))
+        self.assertIsNotNone(await chat_feed.queue_wait(self.db, 3))
+        self.assertIsNone(await chat_feed.queue_wait(self.db, 3, action='analyze'))
+
     async def test_estimates_come_from_the_history_when_there_is_enough(self):
         sid = await self.db.start_session(7)
         from bot.pipeline import PLAN
@@ -84,11 +90,13 @@ class QueueTests(unittest.IsolatedAsyncioTestCase):
         bot = Bot('42:TEST', session=session)
         chat_feed.install(bot, self.db.path)
         self.db.queue_settings = SimpleNamespace(concurrency=1)
-        await self.job(status='running', started=ago(2))  # a short plan: 3–7 min, 2 of them gone
+        await self.job(status='running', started=ago(2))  # other people's slides do not hold up a plan
+        for _ in range(chat_feed.LANES['short'][1]):
+            await self.job(action='plan', status='running', started=ago(0))
         sid = await self.db.start_session(CHAT)
         await chat_feed.start_wait(bot, CHAT, self.db, sid, 'plan')
         texts = [t for _, (t, _) in sorted(session.chat.items())]
-        self.assertTrue(texts[1].startswith('Составляю план: вы 1-й в очереди, начнём примерно через до 5 мин, '
+        self.assertTrue(texts[1].startswith('Составляю план: вы 1-й в очереди, начнём примерно через 1–5 мин, '
                                             'сама работа займёт 2–5 мин.'), texts[1])
         await chat_feed.job_started(bot, CHAT)
         texts = [t for _, (t, _) in sorted(session.chat.items())]

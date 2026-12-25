@@ -75,10 +75,12 @@ class AccountTests(unittest.IsolatedAsyncioTestCase):
     async def test_wrong_codes_on_the_site_are_limited_per_address(self):
         code = (await access.create_codes(self.db, 1))[0]
         async with self.browser() as guess:
-            for _ in range(access.ATTEMPTS):
+            for _ in range(access.ATTEMPTS_SITE):
                 self.assertEqual((await guess.post('/api/v1/auth/code', json={'code': 'PG-AAAA-BBBB'})).status_code, 401)
-            r = await guess.post('/api/v1/auth/code', json={'code': code})
+            r = await guess.post('/api/v1/auth/code', json={'code': 'PG-AAAA-BBBB'})
             self.assertEqual(r.status_code, 429)
+            # An office or a mobile network has one address: a right code passes after other people's mistakes.
+            self.assertEqual((await guess.post('/api/v1/auth/code', json={'code': code})).status_code, 200)
         async with self.browser('10.0.0.9') as other:
             self.assertEqual((await other.post('/api/v1/auth/code', json={'code': code})).status_code, 200)
 

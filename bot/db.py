@@ -78,10 +78,16 @@ class Database:
 
     async def connect(self, *, migrate: bool = True) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        self._conn = await aiosqlite.connect(self.path)
-        self._conn.row_factory = aiosqlite.Row
-        await self._conn.execute("PRAGMA foreign_keys = ON")
-        await self._conn.execute("PRAGMA busy_timeout = 10000")
+        connection = aiosqlite.connect(self.path)
+        try:
+            self._conn = await connection
+            self._conn.row_factory = aiosqlite.Row
+            await self._conn.execute("PRAGMA foreign_keys = ON")
+            await self._conn.execute("PRAGMA busy_timeout = 10000")
+        except BaseException:  # stopped halfway: the connection's thread would keep the process alive
+            connection.stop()
+            self._conn = None
+            raise
         if migrate:
             # API, bot and worker may start together against a fresh database.
             with self.path.with_suffix('.migration.lock').open('a') as lock:

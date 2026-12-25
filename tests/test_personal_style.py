@@ -10,7 +10,7 @@ from pathlib import Path
 from pptx import Presentation
 from pptx.util import Inches, Pt
 
-from bot.editable.passport import Passport, PassportAnswer, Fonts, finish, style_note, fix_contrast, solid, contrast, measured_zones
+from bot.editable.passport import Passport, PassportAnswer, Fonts, finish, style_note, fix_contrast, distance, solid, contrast, measured_zones
 from bot.editable.reference import picked, slides_deck, layout_deck, pptx_fonts, slide_number, add_slide_numbers, kind_of, pdf_pages
 from bot.pipeline import STYLE_PASSPORT, STYLE_PASSPORT_ALT, STYLE_SAMPLE, STYLE_REF, BACKGROUND_CHOICE, BACKGROUND
 from bot.background_spec import title_color
@@ -124,6 +124,10 @@ class PassportFinishTests(unittest.TestCase):
         col = solid(p.passport)
         self.assertGreaterEqual(contrast(col['text-muted'], col['bg']), 4.5)
         self.assertGreaterEqual(contrast(col['on-primary'], col['primary']), 4.5)  # the accent got darker
+        series = [col[f'series-{i}'] for i in range(1, 6)]  # the model gave one: the code adds four
+        for i, a in enumerate(series):
+            for b in series[i + 1:] + [col['surface']]:
+                self.assertGreater(distance(a, b), 9)
         self.assertTrue(p.details.endswith('Блоки с деталями — не на primary.'))
         self.assertEqual(p.details.count('Цвет детали'), 1)
         self.assertEqual(p.substitutions[0], 'Arial Narrow → Inter')  # the most used font is the body text's

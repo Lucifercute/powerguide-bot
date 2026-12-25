@@ -67,6 +67,40 @@ class BrowserLayoutTests(unittest.IsolatedAsyncioTestCase):
             self.assertIn('наложение', [word for pair in result['collisions'][0]['text'] for word in pair])
             self.assertTrue(any('наезжают' in h for h in result['issues'][1]))
 
+    async def test_text_past_the_edge_gets_a_smaller_font_only_in_its_block(self):
+        try:chrome_path()
+        except RuntimeError:self.skipTest('Chrome required')
+        exporter = Path(__file__).resolve().parents[1]/'bot/editable/export-pptx.js'
+        items = ''.join(f'<li>Пункт {n}: пояснение на одну строку</li>' for n in range(1, 13))
+        source = f'''<!DOCTYPE html><html><head><style>body{{margin:0}}
+            .slide{{width:1600px;height:900px;position:relative;background:#fff;font-family:Arial;overflow:hidden}}
+            h1{{position:absolute;left:80px;top:40px;margin:0;font-size:48px}}
+            ul{{position:absolute;left:80px;top:200px;width:700px;margin:0;font-size:32px;line-height:64px}}
+            p{{position:absolute;left:900px;top:200px;margin:0;font-size:28px}}
+            b{{position:absolute;left:100px;top:1200px;font-size:28px}}</style></head><body><div id="presentation-viewport">
+            <section class="slide" data-slide="1" data-visual-type="text"><h1>Заголовок</h1><ul>{items}</ul><p>Соседний блок</p></section>
+            <section class="slide" data-slide="2" data-visual-type="text"><h1>Второй</h1><b>Далеко за краем</b></section>
+            </div><script>POWERGUIDE_EXPORT_CONFIG={{width:1600,height:900,slideCount:2}};
+            POWERGUIDE_PPTX_TEMPLATE={json.dumps(template(2,1600,900))};</script><script>{exporter.read_text()}</script></body></html>'''
+        with tempfile.TemporaryDirectory() as directory:
+            p = Path(directory); (p/'test.html').write_text(source, encoding='utf-8')
+            before = await render(p/'test.html', p/'test.pptx', 2, 1600, 900)
+            self.assertTrue(before['textBounds'][0]['issues'])
+            self.assertEqual(before['shrunk'][0]['items'], [])
+            after = await render(p/'test.html', p/'test.pptx', 2, 1600, 900, shrink=True)
+            with ZipFile(p/'test.pptx') as z:
+                xml = z.read('ppt/slides/slide1.xml').decode()
+        self.assertEqual(after['textBounds'][0]['issues'], [])
+        self.assertTrue(after['shrunk'][0]['items'])
+        self.assertIn('sz="2880"', xml)  # the title: 48 px, as it was
+        self.assertIn('sz="1680"', xml)  # the block next to it: 28 px
+        # Out because of its place, not its length: no font helps, the slide is given with a warning.
+        self.assertTrue(after['textBounds'][1]['issues'])
+        from bot.editable.service import bounds_report
+        report = bounds_report(after)
+        self.assertIn('слайды 1: текст не помещался', report)
+        self.assertIn('слайды 2: часть текста выходит', report)
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -20,6 +20,8 @@ from docx.table import Table
 from docx.text.paragraph import Paragraph
 from pptx import Presentation
 
+from bot.limits import LIBREOFFICE
+
 # Extension → MIME type of files the model reads itself.
 BINARY_TYPES = {
     ".pdf": "application/pdf",
@@ -79,7 +81,12 @@ async def convert_to_pdf(soffice: str, path: Path) -> Path:
     pdf = path.with_suffix(".pdf")
     pdf.unlink(missing_ok=True)
     # A separate profile per call: conversions don't clash with each other or with
-    # LibreOffice opened by hand on the same machine.
+    # LibreOffice opened by hand on the same machine. One at a time (bot.limits): the wait is not in the timeout.
+    async with LIBREOFFICE.turn():
+        return await _convert(soffice, path, pdf)
+
+
+async def _convert(soffice: str, path: Path, pdf: Path) -> Path:
     with tempfile.TemporaryDirectory(prefix="soffice-") as profile:
         process = await asyncio.create_subprocess_exec(
             soffice,

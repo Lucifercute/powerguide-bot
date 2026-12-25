@@ -18,9 +18,10 @@ class WebSettings:
     dev_auth: bool = False
     invites_enabled: bool = False
     dev_user_id: int = 1
-    concurrency: int = 3
+    concurrency: int = 3  # presentations being made at once; the short steps have their own places (chat_feed.LANES)
     editable_enabled: bool = False
     standard_enabled: bool = True
+    storage_cleanup: bool = False  # files past their time are deleted (bot.web.retention): the server only
     miniapp_url: str = ''
     frontend: Path = Path('frontend/dist')
 
@@ -44,8 +45,9 @@ class WebSettings:
             allowed_ids=frozenset(int(x.strip()) for x in os.getenv('PILOT_ALLOWED_IDS', '').split(',') if x.strip()),
             dev_auth=dev, dev_user_id=int(os.getenv('WEB_DEV_USER_ID', '1')),
             invites_enabled=os.getenv('WEB_INVITES_ENABLED', '0') == '1',
-            concurrency=max(1, min(3, int(os.getenv('PILOT_CONCURRENCY', '3')))),
+            concurrency=max(1, min(8, int(os.getenv('PILOT_CONCURRENCY', '3')))),
             editable_enabled=os.getenv('EDITABLE_PPTX_ENABLED', '0') == '1',
             standard_enabled=os.getenv('STANDARD_GENERATION_ENABLED', '0') == '1',
+            storage_cleanup=os.getenv('STORAGE_CLEANUP', '0') == '1',
             miniapp_url=os.getenv('MINIAPP_URL', ''),
         )

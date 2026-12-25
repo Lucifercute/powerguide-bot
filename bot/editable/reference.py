@@ -269,7 +269,8 @@ def _convert_pptx(src: Path, pdf: Path, layout: Path, soffice: str | None) -> No
 
 
 def _soffice(soffice, src, target, outdir):
-    with tempfile.TemporaryDirectory(prefix='soffice-') as profile:
+    from bot.limits import LIBREOFFICE
+    with LIBREOFFICE, tempfile.TemporaryDirectory(prefix='soffice-') as profile:
         subprocess.run([soffice, '--headless', '--norestore', f'-env:UserInstallation={Path(profile).as_uri()}',
                         '--convert-to', target, '--outdir', str(outdir), str(src)],
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=180)

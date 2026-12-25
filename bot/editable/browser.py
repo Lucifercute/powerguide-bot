@@ -12,6 +12,7 @@ from zipfile import ZipFile
 import aiohttp
 from lxml import etree
 from pptx import Presentation
+from bot.limits import POWERPOINT
 from .composition import composition_issues
 from .fonts import drop_unused_fonts
 from .layout import MIN_DETAIL_FONT_PX, MIN_FONT_PX, layout_issues, slide_issues
@@ -69,8 +70,14 @@ def validate_pptx(data, count, width, height):
         raise ValueError('Потерян редактируемый текст одного из слайдов')
 
 
-async def render(source: Path, output: Path, count: int, width: int, height: int, *, previews=False):
-    """No API calls. On failure keep HTML; publish PPTX only after validation."""
+async def render(source: Path, output: Path, count: int, width: int, height: int, *, previews=False, shrink=False):
+    async with POWERPOINT.turn():  # two at once at most: Chrome takes memory
+        return await _render(source, output, count, width, height, previews, shrink)
+
+
+async def _render(source, output, count, width, height, previews, shrink):
+    """No API calls. On failure keep HTML; publish PPTX only after validation.
+    shrink: text past the slide's edge gets a smaller font (the last resort, after the model's repair)."""
     with tempfile.TemporaryDirectory(prefix='powerguide-export-', ignore_cleanup_errors=True) as profile:
         process = await asyncio.create_subprocess_exec(
             chrome_path(), '--headless=new', '--no-first-run', '--no-default-browser-check',
@@ -81,11 +88,15 @@ async def render(source: Path, output: Path, count: int, width: int, height: int
         try:
             portfile = Path(profile) / 'DevToolsActivePort'
             async with asyncio.timeout(20):
-                while not portfile.exists():
+                while True:
+                    try:  # Chrome may still be writing the file: locked or empty
+                        port = int(portfile.read_text().splitlines()[0])
+                        break
+                    except (OSError, IndexError, ValueError):
+                        pass
                     if process.returncode is not None:
                         raise RuntimeError('Chrome не запустился')
                     await asyncio.sleep(.1)
-            port = int(portfile.read_text().splitlines()[0])
             async with aiohttp.ClientSession(trust_env=False) as session:
                 async with session.get(f'http://127.0.0.1:{port}/json/list') as response:
                     targets = await response.json()
@@ -103,20 +114,21 @@ async def render(source: Path, output: Path, count: int, width: int, height: int
                     result = await cdp.evaluate('''(async()=>{
                       if([...document.images].some(i=>!i.complete||!i.naturalWidth))throw Error('Broken image');
                       const cfg=POWERGUIDE_EXPORT_CONFIG, minFont=''' + str(MIN_FONT_PX) + '''*cfg.width/1600, minDetailFont=''' + str(MIN_DETAIL_FONT_PX) + '''*cfg.width/1600;
-                      const scene=await PowerGuidePptx.collectSlides({minFont,minDetailFont});
+                      const scene=await PowerGuidePptx.collectSlides({minFont,minDetailFont,shrink:''' + json.dumps(shrink) + '''});
                       const result=PowerGuidePptx.buildPptx(scene,POWERGUIDE_PPTX_TEMPLATE);
                       let binary='';for(let i=0;i<result.bytes.length;i+=32768)binary+=String.fromCharCode(...result.bytes.subarray(i,i+32768));
                       return {pptx:btoa(binary),counters:result.counters,
                         composition:scene.map(s=>s.composition),
                         fonts:[...new Set(scene.flatMap(s=>s.objects.filter(o=>o.type==='text').map(o=>o.font)))],
                         backgroundCrops:scene.map(s=>s.objects.find(o=>o.type==='image')?.crop),
-                        textBounds:scene.map((s,i)=>({slide:i+1,issues:s.objects.filter(o=>o.type==='text'&&(o.x< -3||o.y< -3||o.x+o.w>cfg.width+6||o.y+o.h>cfg.height+6)).map(o=>o.text)})),
+                        textBounds:scene.map((s,i)=>({slide:i+1,issues:s.objects.map(PowerGuidePptx.flatBox).filter(o=>o.type==='text'&&(o.x< -3||o.y< -3||o.x+o.w>cfg.width+6||o.y+o.h>cfg.height+6)).map(o=>o.text)})),
                         // Text inside the slide but closer than 3 % of the width to its edge: no margin.
-                        edgeText:scene.map((s,i)=>({slide:i+1,items:s.objects.filter(o=>{if(o.type!=='text')return false;const m=cfg.width*.03;
+                        edgeText:scene.map((s,i)=>({slide:i+1,items:s.objects.map(PowerGuidePptx.flatBox).filter(o=>{if(o.type!=='text')return false;const m=cfg.width*.03;
                           return o.x+o.w>0&&o.x<cfg.width&&o.y+o.h>0&&o.y<cfg.height&&(o.x<m||o.y<m*.6||o.x+o.w>cfg.width-m||o.y+o.h>cfg.height-m*.6);}).map(o=>o.text.slice(0,40))})),
                         smallText:scene.map((s,i)=>({slide:i+1,items:s.objects.filter(o=>o.type==='text'&&o.fontSize<(o.tier===2?minDetailFont:minFont)-.5).map(o=>[o.text.slice(0,40),Math.round(o.fontSize)])})),
                         brokenWords:scene.map((s,i)=>({slide:i+1,items:s.objects.filter(o=>o.type==='text'&&o.broken).map(o=>o.text.slice(0,60))})),
                         wordFit:scene.map((s,i)=>({slide:i+1,...s.fit})),
+                        shrunk:scene.map((s,i)=>({slide:i+1,items:s.shrunk})),
                         collisions:scene.map((s,i)=>({slide:i+1,...s.collisions})),
                         busyBackground:scene.map((s,i)=>({slide:i+1,items:s.busy||[]})),
                         userPhotos:scene.map((s,i)=>({slide:i+1,items:s.userPhotos})),

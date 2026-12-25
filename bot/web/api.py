@@ -47,6 +47,7 @@ from bot.user_images import UserImage
 from bot.web.auth import (current_user, telegram_user, issue_session, is_loopback, issue_download, download_claims,
                            telegram_language, request_language)
 from bot.web.settings import WebSettings
+from bot.web.retention import drop_replaced
 from bot.web.storage import (Conflict, QuotaExceeded, log_event, row, rows, project, latest_job,
                              update_project, enqueue, cancel, result_files)
 from bot.web.uploads import source_file, inspect_image, reference_document
@@ -463,7 +464,7 @@ def create_app(settings: WebSettings | None = None):
         job_view = {k: job[k] for k in ('id','action','status','progress','error')} if job else None
         if busy:  # «Это займёт 2–5 мин», past the upper bound — the delay line
             from bot import chat_feed
-            queue = (await chat_feed.queue_wait(db, settings.concurrency, job['id'])
+            queue = (await chat_feed.queue_wait(db, settings.concurrency, job['id'], job['action'])
                      if job['status'] == 'queued' and job['action'] != 'deliver' else None)
             job_view.update(chat_feed.job_estimate(job['action'], job.get('started_at') or job['created_at'],
                                                    await chat_feed.estimate(db, sid, job['action']), queue))
@@ -554,6 +555,7 @@ def create_app(settings: WebSettings | None = None):
     @app.post('/api/v1/projects/{sid}/commands')
     async def command(sid: int, body: Command, user=Depends(current_user), db=Depends(database)):
         removed_path = None
+        removed_image = None
         async with db.transaction():
             p = await owned(db, sid, user)
             if body.action == 'cancel':
@@ -660,6 +662,7 @@ def create_app(settings: WebSettings | None = None):
                     if body.number in photo_numbers(a[PLAN.kind]):
                         raise ValueError('Это фото-слайд: уберите его целиком')
                     await db.delete_artifact(sid, user_image_kind(body.number))
+                    removed_image = a.get(user_image_kind(body.number))
                 elif action == 'set_fit' and stage == 'plan':
                     if user_image_kind(body.number) not in a:
                         raise ValueError('У слайда нет изображения')
@@ -735,6 +738,8 @@ def create_app(settings: WebSettings | None = None):
                     removed_path.unlink(missing_ok=True)
                 except OSError:
                     log.warning('Could not remove detached source file for project %s', sid, exc_info=True)
+        if removed_image:
+            await drop_replaced(db, sid, settings.files_dir, UserImage.from_json(removed_image).path)
         if body.action == 'delete_source':
             await refresh_source_pictures(db, sid, settings.files_dir / str(sid))
         return await view(db, await project(db, sid))
@@ -785,7 +790,7 @@ def create_app(settings: WebSettings | None = None):
             path = source.path
             from bot.source_limits import over_limit
             existing = [(f.path, f.text) for f in await db.get_source_files(sid)]
-            if (reason := over_limit(existing + [(source.path, source.text)])):
+            if (reason := await asyncio.to_thread(over_limit, existing + [(source.path, source.text)])):
                 source.path.unlink(missing_ok=True)
                 raise ValueError(f'Файл не принят: {reason}. Больший объём — в Pro-версии. {PRO_STUB}.')
         elif document:
@@ -798,12 +803,15 @@ def create_app(settings: WebSettings | None = None):
             target.mkdir(parents=True, exist_ok=True)
             path = target / (secrets.token_hex(16)+suffix)
             path.write_bytes(data)
+        replaced = None
         try:
             async with db.transaction():
                 p = await owned(db, sid, user)
                 await editable(db, p, revision)
                 if p['stage'] != target_stage:
                     raise Conflict('Шаг уже изменился')
+                if kind in ('reference', 'slide'):
+                    replaced = await db.get_artifact(sid, STYLE_REF if kind == 'reference' else user_image_kind(number))
                 if kind == 'source':
                     if len(await db.get_source_files(sid)) >= 10:
                         raise ValueError('Можно загрузить не более 10 файлов')
@@ -827,6 +835,8 @@ def create_app(settings: WebSettings | None = None):
         except BaseException:
             path.unlink(missing_ok=True)
             raise
+        if replaced:
+            await drop_replaced(db, sid, settings.files_dir, replaced if kind == 'reference' else UserImage.from_json(replaced).path)
         if kind == 'source':
             await refresh_source_pictures(db, sid, folder)
         return await view(db, await project(db, sid))
