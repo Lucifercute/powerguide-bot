@@ -35,7 +35,7 @@ services:
     container_name: powerguide-worker
     command: ["/app/.venv/bin/python", "-m", "bot.web.worker"]
     # Chromium and LibreOffice run here.
-    mem_limit: 2g
+    mem_limit: 3g
 
   api:
     <<: *app
