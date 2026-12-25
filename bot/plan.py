@@ -34,6 +34,8 @@ _SLIDE_HEADER = re.compile(r"^[ \t#*_]*СЛАЙД[ \t]+(\d+)[^\n]*$", re.MULTILI
 _SECTION_HEADER = re.compile(
     r"^[ \t#*_]*(НЕ ХВАТАЕТ ДАННЫХ|ОПОРА НА СТРУКТУРУ)[ \t#*_:]*(.*)$", re.MULTILINE | re.IGNORECASE
 )
+_FIRST_SLIDE = re.compile(r"^[ \t#*_]*СЛАЙД[ \t]+1\b[^\n]*\n\s*[*_]*ЗАГОЛОВОК[ \t*_]*:", re.MULTILINE | re.IGNORECASE)
+_REQUEST_NOTE = re.compile(r"^[ \t#*_]*(ОБЪЁМ|ЯЗЫК ПРЕЗЕНТАЦИИ|LANGUAGE OF THE PRESENTATION|ОГРАНИЧЕНИЕ)[^\n:]*:", re.MULTILINE)
 _MISSING_SECTION = "НЕ ХВАТАЕТ ДАННЫХ"
 _MISSING_SLIDE = re.compile(r"^Слайд\s+(\d+)\s*[,:.—–-]?\s*(.*)$", re.IGNORECASE)
 _STRUCTURE_SLIDE = re.compile(r"^([ \t\-•*\[]*Слайд[ \t]+)(\d+)", re.IGNORECASE)
@@ -64,6 +66,19 @@ def _slide_blocks(plan: str) -> dict[int, _Block]:
         text = _SEPARATOR.sub("", plan[header.end() : end]).strip()
         blocks.setdefault(int(header.group(1)), _Block(header.start(), end, text))
     return blocks
+
+
+def only_plan(answer: str) -> str:
+    """The plan out of a model's answer that repeats its input: the brief and the data (their «НЕ ХВАТАЕТ
+    ДАННЫХ» would end the slides before the first one) come before the plan, the notes about the volume and
+    the language after it. The last «СЛАЙД 1» with a title starts the plan; without one the answer is returned as is."""
+    starts = [m.start() for m in _FIRST_SLIDE.finditer(answer)]
+    if not starts:
+        return answer
+    plan = answer[starts[-1]:]
+    sections = list(_SECTION_HEADER.finditer(plan))
+    note = _REQUEST_NOTE.search(plan, sections[-1].end()) if sections else None
+    return (plan[:note.start()] if note else plan).rstrip()
 
 
 def _missing_block(plan: str) -> _Block | None:

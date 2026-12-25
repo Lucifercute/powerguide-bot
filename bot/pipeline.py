@@ -10,7 +10,7 @@ from pydantic import BaseModel, TypeAdapter, ValidationError
 
 from bot.llm import Image, ImageLLM, LLMError, TextLLM
 from bot import i18n
-from bot.plan import (PICTURE_MAX_WORDS, PICTURE_MAX_WORDS_READING, keep_slides, normalize_plan, picture_slides,
+from bot.plan import (PICTURE_MAX_WORDS, PICTURE_MAX_WORDS_READING, keep_slides, normalize_plan, only_plan, picture_slides,
                       plan_slides, slide_fields, title_slide)
 from bot.questions import Survey
 from bot.search import SearchResult, WebSearch
@@ -643,7 +643,7 @@ class Pipeline:
             if invented:
                 log.warning("DATA result cites URLs that were not in search results: %s", sorted(invented))
         if step is PLAN:
-            result = await self.fit_plan(await self.check_plan(artifacts, strip_review_request(result), answers), answers)
+            result = await self.fit_plan(await self.check_plan(artifacts, strip_review_request(only_plan(result)), answers), answers)
             result, fixes = normalize_plan(result)
             if fixes:  # how often the model breaks the plan format: the code fixes it, the log counts it
                 log.warning("Plan format fixed by the code (%d): %s", len(fixes), "; ".join(fixes))
@@ -774,7 +774,7 @@ class Pipeline:
         except (LLMError, OSError) as e:  # OSError: no prompt file, e.g. after rolling the prompts back
             log.warning("Plan check failed, keeping the plan as is: %s", e)
             return plan
-        checked = strip_review_request(checked)
+        checked = strip_review_request(only_plan(checked))
         if not plan_slides(checked):  # the answer lost the «СЛАЙД N» structure
             log.warning("Plan check returned no slides, keeping the plan as is")
             return plan
